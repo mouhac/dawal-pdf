@@ -116,7 +116,12 @@ class _TopBar extends StatelessWidget {
           children: [
             const SizedBox(width: 6),
             _MainMenu(onOpen: onOpen),
-            _HomeTabButton(selected: app.activeTab == null, onTap: app.showHome),
+            // Toujours revenir à l'accueil principal (Récents), même depuis « Tous les outils »
+            // ou « Favoris » : sinon le clic semble ne rien faire.
+            _HomeTabButton(
+              selected: app.activeTab == null && app.homeSection == HomeSection.recents,
+              onTap: () => app.showHome(HomeSection.recents),
+            ),
             const SizedBox(width: 4),
             Expanded(
               child: ListView(
