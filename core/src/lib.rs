@@ -12,6 +12,7 @@
 //! et la manipulation de structure utilise [lopdf](https://github.com/J-F-Liu/lopdf).
 
 mod document;
+mod edit;
 mod engine;
 mod error;
 mod fonts;
@@ -28,6 +29,7 @@ mod text;
 
 pub use document::{PageSize, PdfDocument, RenderedPage};
 pub use engine::{EnginePreference, RenderBackend, RenderEngine, pdfium_available};
+pub use edit::{TextLine, replace_line, text_lines};
 pub use error::{DawalError, Result};
 pub use images::{PageImage, list_images, replace_image};
 pub use matcher::{CharRange, Matcher, SearchOptions};

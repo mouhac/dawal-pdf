@@ -153,6 +153,23 @@ impl PdfDocument {
         Ok(report)
     }
 
+    /// Lignes de texte éditables d'une page (outil « Modifier le texte »).
+    pub fn text_lines(&self, page: usize) -> Result<Vec<crate::edit::TextLine>> {
+        crate::edit::text_lines(&self.data, page)
+    }
+
+    /// Réécrit une ligne de texte en place (outil « Modifier le texte »). `expected` est le
+    /// texte de la ligne tel qu'il était affiché. Rien n'est écrit sur le disque avant
+    /// [`Self::save_as`].
+    pub fn replace_line(&mut self, page: usize, index: usize, expected: &str, new_text: &str) -> Result<ReplaceReport> {
+        let (bytes, report) = crate::edit::replace_line(&self.data, page, index, expected, new_text)?;
+        if report.replaced > 0 {
+            self.reload(bytes)?;
+            self.modified = true;
+        }
+        Ok(report)
+    }
+
     fn reload(&mut self, bytes: Vec<u8>) -> Result<()> {
         let data = Arc::new(bytes);
         self.engine = open_engine(data.clone(), self.pref)?;

@@ -32,10 +32,10 @@ use crate::matcher::{Matcher, SearchOptions};
 /// Police standard PDF utilisée quand la police d'origine n'a pas les glyphes voulus.
 /// On choisit la plus proche : famille (sans empattement, avec, à chasse fixe) et style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct Fallback {
-    family: u8, // 0 Helvetica, 1 Times, 2 Courier
-    bold: bool,
-    italic: bool,
+pub(crate) struct Fallback {
+    pub(crate) family: u8, // 0 Helvetica, 1 Times, 2 Courier
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
 }
 
 impl Fallback {
@@ -205,25 +205,25 @@ pub fn replace_text(
     Ok((out, report))
 }
 
-struct PageRewrite {
+pub(crate) struct PageRewrite {
     content: Vec<u8>,
     fallbacks: BTreeSet<Fallback>,
     /// Polices installées à intégrer dans la page (une par police d'origine).
     embedded: Vec<EmbedPlan>,
     replaced: usize,
-    system_font: usize,
-    compatible_font: usize,
-    substituted: usize,
+    pub(crate) system_font: usize,
+    pub(crate) compatible_font: usize,
+    pub(crate) substituted: usize,
 }
 
 /// Police active et ce qu'on sait d'elle.
 #[derive(Clone)]
-struct FontState {
-    name: Vec<u8>,
+pub(crate) struct FontState {
+    pub(crate) name: Vec<u8>,
     size: f32,
 }
 
-struct FontInfo<'a> {
+pub(crate) struct FontInfo<'a> {
     encoding: Encoding<'a>,
     /// Longueur des codes en octets (2 pour les polices CID Identity-H).
     code_len: usize,
@@ -235,7 +235,7 @@ struct FontInfo<'a> {
     /// Largeurs des polices CID (tableau /W), en millièmes d'em.
     cid_widths: HashMap<u32, f32>,
     default_cid_width: f32,
-    fallback: Fallback,
+    pub(crate) fallback: Fallback,
     /// Description de la police pour la retrouver parmi les polices installées.
     request: Option<FontRequest>,
 }
@@ -454,7 +454,7 @@ fn times_width(c: char) -> f32 {
 
 /// Élément d'un opérateur de texte après découpage.
 #[derive(Clone, Debug)]
-enum Unit {
+pub(crate) enum Unit {
     /// Un code de glyphe et le texte qu'il représente.
     Code { bytes: Vec<u8>, text: String },
     /// Ajustement d'espacement d'un tableau TJ (en millièmes d'em).
@@ -512,20 +512,20 @@ impl Default for TextParams {
 }
 
 /// Un opérateur d'affichage de texte, avec la géométrie de chacun de ses glyphes.
-struct Segment {
-    op_index: usize,
-    font: FontState,
+pub(crate) struct Segment {
+    pub(crate) op_index: usize,
+    pub(crate) font: FontState,
     tc: f64,
     tw: f64,
     th: f64,
-    units: Vec<Unit>,
+    pub(crate) units: Vec<Unit>,
     /// Origine et fin (espace appareil) de chaque unité `Code`.
-    geo: Vec<Option<(Point, Point)>>,
+    pub(crate) geo: Vec<Option<(Point, Point)>>,
     start: Point,
     end: Point,
     /// Direction de la ligne de base et taille de police (espace appareil).
-    dir: Vec2,
-    size_dev: f64,
+    pub(crate) dir: Vec2,
+    pub(crate) size_dev: f64,
     /// Longueur appareil d'une unité d'espace texte le long de la ligne.
     scale: f64,
     /// Positionné par Td/Tm/BT… (sinon il continue le texte précédent).
@@ -714,10 +714,38 @@ fn page_text(segs: &[Segment]) -> (Vec<char>, Vec<Option<(usize, usize)>>) {
 }
 
 /// Une occurrence à remplacer : du glyphe `from` au glyphe `to` (inclus).
-struct Edit {
-    from: (usize, usize),
-    to: (usize, usize),
-    text: String,
+pub(crate) struct Edit {
+    pub(crate) from: (usize, usize),
+    pub(crate) to: (usize, usize),
+    pub(crate) text: String,
+}
+
+/// Page décodée et interprétée, prête à être modifiée.
+pub(crate) struct PagePrep<'a> {
+    pub(crate) fonts: BTreeMap<Vec<u8>, FontInfo<'a>>,
+    font_names: HashSet<Vec<u8>>,
+    pub(crate) operations: Vec<Operation>,
+    pub(crate) segs: Vec<Segment>,
+    /// Codes déjà utilisés par police (= glyphes présents dans les sous-ensembles).
+    used: HashMap<Vec<u8>, HashSet<u32>>,
+}
+
+pub(crate) fn prepare_page(doc: &Document, page_id: ObjectId) -> Result<Option<PagePrep<'_>>> {
+    let fonts = load_fonts(doc, page_id)?;
+    let font_names: HashSet<Vec<u8>> = doc.get_page_fonts(page_id)?.into_keys().collect();
+    let content_data = doc.get_page_content(page_id);
+    let Ok(content) = Content::decode(&content_data) else { return Ok(None) };
+    let segs = interpret_segments(&content.operations, &fonts);
+    let mut used: HashMap<Vec<u8>, HashSet<u32>> = HashMap::new();
+    for s in &segs {
+        let set = used.entry(s.font.name.clone()).or_default();
+        for u in &s.units {
+            if let Unit::Code { bytes, .. } = u {
+                set.insert(FontInfo::code_value(bytes));
+            }
+        }
+    }
+    Ok(Some(PagePrep { fonts, font_names, operations: content.operations, segs, used }))
 }
 
 fn rewrite_page(
@@ -728,26 +756,11 @@ fn rewrite_page(
     targets: Option<&HashSet<usize>>,
 ) -> Result<Option<PageRewrite>> {
     let options = matcher.options();
-    let fonts = load_fonts(doc, page_id)?;
-    let font_names: HashSet<Vec<u8>> = doc.get_page_fonts(page_id)?.into_keys().collect();
-    let content_data = doc.get_page_content(page_id);
-    let Ok(content) = Content::decode(&content_data) else { return Ok(None) };
-    let mut segs = interpret_segments(&content.operations, &fonts);
-
-    // Codes déjà utilisés par police (= glyphes présents dans les sous-ensembles).
-    let mut used: HashMap<Vec<u8>, HashSet<u32>> = HashMap::new();
-    for s in &segs {
-        let set = used.entry(s.font.name.clone()).or_default();
-        for u in &s.units {
-            if let Unit::Code { bytes, .. } = u {
-                set.insert(FontInfo::code_value(bytes));
-            }
-        }
-    }
+    let Some(prep) = prepare_page(doc, page_id)? else { return Ok(None) };
 
     // Recherche sur le texte de la page entière : une expression peut traverser
     // plusieurs opérateurs, blocs BT…ET et polices (Word écrit souvent mot par mot).
-    let (chars, map) = page_text(&segs);
+    let (chars, map) = page_text(&prep.segs);
     let text: String = chars.iter().collect();
     let mut edits: Vec<Edit> = Vec::new();
     for (nth, r) in matcher.find_all(&text).into_iter().enumerate() {
@@ -770,7 +783,17 @@ fn rewrite_page(
     if edits.is_empty() {
         return Ok(None);
     }
+    apply_edits(prep, &edits, None).map(Some)
+}
 
+/// Applique des modifications (triées dans l'ordre du flux, sans chevauchement) au
+/// contenu de la page et renvoie le nouveau flux.
+///
+/// `shift_scope` : segments que le recalage du reste de la ligne peut décaler (`None` :
+/// tous ceux qui suivent le texte modifié sur la même ligne). L'édition d'une ligne le
+/// limite à la ligne elle-même : la cellule voisine d'un tableau ne bouge pas.
+pub(crate) fn apply_edits(prep: PagePrep<'_>, edits: &[Edit], shift_scope: Option<&HashSet<usize>>) -> Result<PageRewrite> {
+    let PagePrep { fonts, font_names, operations, mut segs, used } = prep;
     // Décalage (espace appareil) que chaque occurrence impose au reste de la ligne.
     let mut substituted = 0;
     let mut system_font = 0;
@@ -856,7 +879,8 @@ fn rewrite_page(
                 let size = ps.size_dev.max(s.size_dev);
                 d.cross(ps.dir).abs() < size * 0.3 && d.dot(ps.dir) > -size * 0.5 && d.dot(ps.dir) < size * 0.9
             });
-            if !flowing {
+            let in_scope = shift_scope.is_none_or(|scope| scope.contains(&i));
+            if !flowing || !in_scope {
                 current = 0.0;
             } else if current.abs() > 1e-3 {
                 kerns.insert(i, current);
@@ -879,8 +903,8 @@ fn rewrite_page(
     let changed: HashSet<usize> =
         edits.iter().flat_map(|e| e.from.0..=e.to.0).chain(kerns.keys().copied()).collect();
     let by_op: HashMap<usize, usize> = segs.iter().enumerate().map(|(i, s)| (s.op_index, i)).collect();
-    let mut out_ops: Vec<Operation> = Vec::with_capacity(content.operations.len() + 8);
-    for (oi, op) in content.operations.into_iter().enumerate() {
+    let mut out_ops: Vec<Operation> = Vec::with_capacity(operations.len() + 8);
+    for (oi, op) in operations.into_iter().enumerate() {
         if let Some(&si) = by_op.get(&oi)
             && changed.contains(&si)
         {
@@ -895,7 +919,7 @@ fn rewrite_page(
 
     let content = Content { operations: out_ops }.encode()?;
     let embedded = plans.into_values().flatten().filter(|p| !p.is_empty()).collect();
-    Ok(Some(PageRewrite { content, fallbacks, embedded, replaced: edits.len(), system_font, compatible_font, substituted }))
+    Ok(PageRewrite { content, fallbacks, embedded, replaced: edits.len(), system_font, compatible_font, substituted })
 }
 
 /// Premier nom `DawalF<n>` libre dans les ressources de la page (un PDF déjà modifié par
@@ -984,7 +1008,7 @@ fn emit_text_op(out: &mut Vec<Operation>, op: &Operation, units: Vec<Unit>, stat
 }
 
 /// Écrit le nouveau contenu d'une page dans la mise à jour incrémentale.
-fn apply_page_change(inc: &mut IncrementalDocument, page_id: ObjectId, change: PageRewrite) -> Result<()> {
+pub(crate) fn apply_page_change(inc: &mut IncrementalDocument, page_id: ObjectId, change: PageRewrite) -> Result<()> {
     let mut stream = Stream::new(Dictionary::new(), change.content);
     let _ = stream.compress();
     let stream_id = inc.new_document.add_object(stream);
