@@ -13,6 +13,12 @@ pub enum DawalError {
     InvalidPdf,
     #[error("Ce PDF est protégé par un mot de passe ou son chiffrement n'est pas pris en charge.")]
     Encrypted,
+    #[error("Ce PDF est protégé : saisissez son mot de passe pour l'ouvrir.")]
+    PasswordRequired,
+    #[error("Mot de passe incorrect.")]
+    WrongPassword,
+    #[error("Action non autorisée par le propriétaire du document : {0}. Saisissez le mot de passe des droits.")]
+    PermissionDenied(String),
     #[error("La page {page} n'existe pas (le document a {count} page(s)).")]
     PageOutOfRange { page: usize, count: usize },
     #[error("Plage de pages invalide : « {0} ».")]

@@ -10,6 +10,10 @@
 //!   dawal replace fichier.pdf "requête" "remplacement" sortie.pdf [options]
 //!   dawal ocr-models [dossier] [--arabe]       (télécharge les modèles OCR, ~31 Mo, +8 Mo arabe)
 //!   dawal ocr     fichier.pdf sortie.pdf [pages] (pages : "1-4,6" ; défaut : pages sans texte)
+//!   dawal protect fichier.pdf sortie.pdf [--ouverture MDP] [--droits MDP] [--no-print] [--low-print]
+//!                 [--no-copy] [--no-modify] [--no-annotate] [--no-assemble]   (AES-256)
+//!   dawal unprotect fichier.pdf sortie.pdf MDP
+//!   dawal security fichier.pdf [MDP]
 
 use dawal_core::*;
 use std::process::ExitCode;
@@ -175,6 +179,59 @@ fn run(args: &[String]) -> Result<()> {
             );
             doc.save_as(out)?;
             println!("→ {out}");
+        }
+        Some("protect") => {
+            let input = args.get(1).ok_or_else(usage)?;
+            let out = args.get(2).ok_or_else(usage)?;
+            let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+            let has = |f: &str| args.iter().any(|a| a == f);
+            let permissions = PdfPermissions {
+                print: !has("--no-print"),
+                print_high_quality: !has("--no-print") && !has("--low-print"),
+                modify: !has("--no-modify"),
+                copy: !has("--no-copy"),
+                annotate: !has("--no-annotate"),
+                fill_forms: !has("--no-annotate"),
+                assemble: !has("--no-assemble"),
+            };
+            let data = std::fs::read(input).map_err(|source| DawalError::Io { path: input.into(), source })?;
+            let options = ProtectOptions {
+                open_password: value("--ouverture"),
+                owner_password: value("--droits"),
+                permissions: Some(permissions),
+            };
+            let bytes = protect_pdf(&data, &options)?;
+            std::fs::write(out, bytes).map_err(|source| DawalError::Io { path: out.into(), source })?;
+            println!("protégé (AES 256 bits) → {out}");
+        }
+        Some("unprotect") => {
+            let input = args.get(1).ok_or_else(usage)?;
+            let out = args.get(2).ok_or_else(usage)?;
+            let data = std::fs::read(input).map_err(|source| DawalError::Io { path: input.into(), source })?;
+            let bytes = remove_protection(&data, args.get(3).map(String::as_str).unwrap_or(""))?;
+            std::fs::write(out, bytes).map_err(|source| DawalError::Io { path: out.into(), source })?;
+            println!("protection retirée → {out}");
+        }
+        Some("security") => {
+            let doc = PdfDocument::open_with_password(
+                args.get(1).ok_or_else(usage)?,
+                args.get(2).map(String::as_str),
+                EnginePreference::Auto,
+            )?;
+            let s = doc.security();
+            if !s.encrypted {
+                println!("non protégé");
+            } else {
+                let p = s.permissions;
+                println!("chiffrement : {}", s.method);
+                println!("mot de passe d'ouverture : {}", if s.open_password { "oui" } else { "non" });
+                println!("droits du propriétaire : {}", if s.owner { "oui" } else { "non" });
+                println!(
+                    "impression {} (haute qualité {}), copie {}, modification {}, commentaires {}, formulaires {}, pages {}",
+                    p.print, p.print_high_quality, p.copy, p.modify, p.annotate, p.fill_forms, p.assemble
+                );
+                println!("{} page(s)", doc.page_count());
+            }
         }
         _ => return Err(usage()),
     }

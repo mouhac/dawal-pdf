@@ -307,6 +307,7 @@ dependencies = [
  "ab_glyph",
  "flate2",
  "fontdb",
+ "getrandom 0.4.4",
  "hayro",
  "image",
  "lopdf",

@@ -35,6 +35,8 @@ pub struct PdfDocument {
     text: Mutex<Option<Arc<TextIndex>>>,
     /// Modifications non enregistrées.
     modified: bool,
+    /// PDF protégé (déchiffré en mémoire) ou protection à appliquer à l'enregistrement.
+    security: Option<crate::security::Security>,
 }
 
 impl PdfDocument {
@@ -45,9 +47,17 @@ impl PdfDocument {
 
     /// Ouvre un PDF depuis le disque avec un choix de moteur explicite.
     pub fn open_with(path: impl AsRef<Path>, pref: EnginePreference) -> Result<Self> {
+        Self::open_with_password(path, None, pref)
+    }
+
+    /// Ouvre un PDF, protégé ou non. Sans mot de passe, un PDF qui en demande un renvoie
+    /// [`DawalError::PasswordRequired`] ; un mot de passe faux, [`DawalError::WrongPassword`].
+    /// `password` peut être le mot de passe d'ouverture ou celui des droits (qui donne
+    /// tous les droits).
+    pub fn open_with_password(path: impl AsRef<Path>, password: Option<&str>, pref: EnginePreference) -> Result<Self> {
         let path = path.as_ref();
         let bytes = std::fs::read(path).map_err(io_err(path))?;
-        let mut doc = Self::from_bytes_with(bytes, pref)?;
+        let mut doc = Self::from_bytes_with_password(bytes, password, pref)?;
         doc.path = Some(path.to_path_buf());
         Ok(doc)
     }
@@ -58,9 +68,20 @@ impl PdfDocument {
     }
 
     pub fn from_bytes_with(bytes: Vec<u8>, pref: EnginePreference) -> Result<Self> {
+        Self::from_bytes_with_password(bytes, None, pref)
+    }
+
+    pub fn from_bytes_with_password(bytes: Vec<u8>, password: Option<&str>, pref: EnginePreference) -> Result<Self> {
+        // PDF chiffré : déchiffré en mémoire, la sécurité est réappliquée à l'enregistrement.
+        let (bytes, security) = if crate::security::is_encrypted_file(&bytes) {
+            let (plain, sec) = crate::security::unlock(&bytes, password.filter(|p| !p.is_empty()))?;
+            (plain, Some(sec))
+        } else {
+            (bytes, None)
+        };
         let data = Arc::new(bytes);
         let engine = open_engine(data.clone(), pref)?;
-        Ok(Self { path: None, data, engine, pref, text: Mutex::new(None), modified: false })
+        Ok(Self { path: None, data, engine, pref, text: Mutex::new(None), modified: false, security })
     }
 
     /// Moteur réellement utilisé (utile pour l'afficher dans l'interface).
@@ -145,6 +166,7 @@ impl PdfDocument {
         options: &SearchOptions,
         targets: Option<&[ReplaceTarget]>,
     ) -> Result<ReplaceReport> {
+        self.check_modify()?;
         let (bytes, report) = replace_text(&self.data, query, replacement, options, targets)?;
         if report.replaced > 0 {
             self.reload(bytes)?;
@@ -162,6 +184,7 @@ impl PdfDocument {
     /// texte de la ligne tel qu'il était affiché. Rien n'est écrit sur le disque avant
     /// [`Self::save_as`].
     pub fn replace_line(&mut self, page: usize, index: usize, expected: &str, new_text: &str) -> Result<ReplaceReport> {
+        self.check_modify()?;
         let (bytes, report) = crate::edit::replace_line(&self.data, page, index, expected, new_text)?;
         if report.replaced > 0 {
             self.reload(bytes)?;
@@ -201,6 +224,7 @@ impl PdfDocument {
 
     /// Remplace une image (toutes ses apparitions) par un fichier JPEG/PNG/WebP/BMP.
     pub fn replace_image(&mut self, object: (u32, u16), new_image: &[u8]) -> Result<()> {
+        self.check_modify()?;
         let bytes = crate::images::replace_image(&self.data, object, new_image)?;
         self.reload(bytes)?;
         self.modified = true;
@@ -232,6 +256,7 @@ impl PdfDocument {
         pages: Option<&[usize]>,
         progress: Option<&mut dyn FnMut(usize, usize)>,
     ) -> Result<crate::ocr::OcrReport> {
+        self.check_modify()?;
         let targets = match pages {
             Some(p) => p.to_vec(),
             None => self.pages_without_text()?,
@@ -253,6 +278,71 @@ impl PdfDocument {
         self.modified
     }
 
+    /// Sécurité du document : chiffrement, mot de passe d'ouverture, droits.
+    pub fn security(&self) -> crate::security::SecurityInfo {
+        self.security.as_ref().map_or_else(crate::security::SecurityInfo::none, |s| s.info())
+    }
+
+    /// Les droits du propriétaire permettent-ils de modifier le document ?
+    pub fn can_modify(&self) -> bool {
+        self.security.as_ref().is_none_or(|s| s.can_modify())
+    }
+
+    fn check_modify(&self) -> Result<()> {
+        if self.can_modify() { Ok(()) } else { Err(DawalError::PermissionDenied("modifier ce document".into())) }
+    }
+
+    /// Donne le mot de passe des droits d'un document déjà ouvert : lève les restrictions
+    /// pour cette session (impression, copie, modification, retrait de la protection).
+    pub fn unlock_permissions(&mut self, password: &str) -> Result<()> {
+        let Some(sec) = &self.security else { return Ok(()) };
+        if sec.owner {
+            return Ok(());
+        }
+        // Le document en mémoire est en clair : on vérifie sur sa version chiffrée.
+        let encrypted = crate::security::encrypt(&self.data, sec)?;
+        let (_, unlocked) = crate::security::unlock(&encrypted, Some(password))?;
+        if !unlocked.owner {
+            return Err(DawalError::WrongPassword);
+        }
+        self.security = Some(unlocked);
+        Ok(())
+    }
+
+    /// Protège le document (AES-256) : appliqué à l'enregistrement. Remplace une protection
+    /// existante, ce qui exige les droits du propriétaire.
+    pub fn protect(&mut self, options: &crate::security::ProtectOptions) -> Result<()> {
+        if self.security.as_ref().is_some_and(|s| !s.owner) {
+            return Err(DawalError::PermissionDenied("changer la protection".into()));
+        }
+        self.security = Some(crate::security::new_security(options)?);
+        self.modified = true;
+        Ok(())
+    }
+
+    /// Retire la protection (le fichier enregistré ne sera plus chiffré).
+    pub fn remove_protection(&mut self) -> Result<()> {
+        match &self.security {
+            None => Ok(()),
+            Some(s) if !s.owner && !s.info().stored_permissions.is_unrestricted() => {
+                Err(DawalError::PermissionDenied("retirer la protection".into()))
+            }
+            Some(_) => {
+                self.security = None;
+                self.modified = true;
+                Ok(())
+            }
+        }
+    }
+
+    /// Octets à écrire sur le disque : rechiffrés si le document est protégé.
+    pub fn output_bytes(&self) -> Result<Vec<u8>> {
+        match &self.security {
+            Some(sec) => crate::security::encrypt(&self.data, sec),
+            None => Ok(self.data.to_vec()),
+        }
+    }
+
     /// Signatures numériques du document.
     pub fn signature_info(&self) -> SignatureInfo {
         document_signature_info(&self.data)
@@ -262,7 +352,8 @@ impl PdfDocument {
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
         let tmp = path.with_extension("pdf.dawal-tmp");
-        std::fs::write(&tmp, self.data.as_slice()).map_err(io_err(&tmp))?;
+        let bytes = self.output_bytes()?;
+        std::fs::write(&tmp, &bytes).map_err(io_err(&tmp))?;
         std::fs::rename(&tmp, path).map_err(io_err(path))?;
         self.path = Some(path.to_path_buf());
         self.modified = false;

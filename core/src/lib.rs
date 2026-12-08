@@ -27,6 +27,7 @@ mod ops;
 mod ranges;
 mod recents;
 mod replace;
+mod security;
 mod system;
 mod text;
 
@@ -42,6 +43,7 @@ pub use ocr::{
     OCR_DPI, OCR_MODELS, OcrModelFile, OcrPack, OcrPage, OcrReport, OcrWord, download_ocr_models, download_ocr_packs,
     model_search_dirs, models_dir, ocr_arabic_available, ocr_models_available, ocr_pack_size, recognize_image,
 };
+pub use security::{PdfPermissions, ProtectOptions, SecurityInfo, protect_pdf, remove_protection, security_info};
 pub use ops::{merge_pdfs, merge_pdfs_bytes, split_every, split_pdf};
 pub use ranges::{PageRange, parse_page_ranges};
 pub use recents::{MAX_RECENTS, RecentFile, RecentStore, config_dir};
