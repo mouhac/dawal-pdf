@@ -14,7 +14,9 @@ sealed class AppTab {
 
 class DocumentTab extends AppTab {
   DocumentTab(this.path);
-  final String path;
+
+  /// Modifiable : « Enregistrer sous… » fait suivre l'onglet au nouveau fichier.
+  String path;
 
   @override
   String get title => path.split(RegExp(r'[\\/]')).last;
@@ -121,6 +123,15 @@ class AppState extends ChangeNotifier {
       // L'historique est un confort : on n'empêche jamais l'ouverture.
     }
     await refreshRecents();
+  }
+
+  /// Appelé après « Enregistrer sous… » : l'onglet affiche désormais le nouveau fichier.
+  Future<void> documentSavedAs(String oldPath, String newPath, int pageCount) async {
+    for (final t in tabs.whereType<DocumentTab>().where((t) => _samePath(t.path, oldPath))) {
+      t.path = newPath;
+    }
+    notifyListeners();
+    await documentOpened(newPath, pageCount);
   }
 
   Future<void> toggleFavorite(RecentFileDto r) async {

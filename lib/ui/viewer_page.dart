@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +14,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'widgets/common.dart';
 import 'page_cache.dart';
+import 'search_panel.dart';
 
 /// 1 point PDF = 1/72 pouce ; Windows affiche 96 px logiques par pouce à 100 %.
 const double _ptToPx = 96 / 72;
@@ -42,23 +44,59 @@ class _ViewerPageState extends State<ViewerPage> {
   bool _showThumbnails = true;
 
   final _scroll = ScrollController();
+  final _hScroll = ScrollController();
   final _pageField = TextEditingController(text: '1');
   final _focus = FocusNode();
+
+  // Recherche / remplacement
+  late final DocumentSearch _search = DocumentSearch(
+    startPage: () => _currentPage,
+    onReveal: _revealCurrentHit,
+  );
+  final _queryField = TextEditingController();
+  final _replaceField = TextEditingController();
+  final _queryFocus = FocusNode();
+  final _replaceFocus = FocusNode();
+  bool _searchOpen = false;
+  bool _replaceOpen = false;
+  bool _resultsOpen = true;
+  bool _replacing = false;
+
+  // Modifications / enregistrement
+  SignatureInfoDto _signature = const SignatureInfoDto(signed: false, signatures: 0);
+  bool _signedEditAccepted = false;
+  bool _modified = false;
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    _search.addListener(_onSearchChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _open(widget.path));
   }
 
   @override
   void dispose() {
+    _search.removeListener(_onSearchChanged);
+    _search.dispose();
+    _queryField.dispose();
+    _replaceField.dispose();
+    _queryFocus.dispose();
+    _replaceFocus.dispose();
     _scroll.dispose();
+    _hScroll.dispose();
     _pageField.dispose();
     _focus.dispose();
     super.dispose();
   }
+
+  void _onSearchChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Chemin actuel du document (change après « Enregistrer sous… »).
+  String get _path => _doc?.path ?? widget.path;
 
   // ---------- Ouverture ----------
 
@@ -74,12 +112,22 @@ class _ViewerPageState extends State<ViewerPage> {
         _doc = doc;
         _sizes = doc.pageSizes();
         _cache = PageImageCache(doc);
+        _signature = doc.signatureInfo();
+        _signedEditAccepted = false;
+        _modified = doc.isModified;
         _currentPage = 0;
         _pageField.text = '1';
         _fitWidth = true;
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
-      _focus.requestFocus();
+      _search.document = doc;
+      if (_searchOpen && _search.query.isNotEmpty) {
+        _search.run();
+        _queryFocus.requestFocus();
+      } else {
+        _search.clearResults();
+        _focus.requestFocus();
+      }
       AppScope.read(context).documentOpened(path, doc.pageCount);
     } catch (e) {
       if (mounted) setState(() => _openError = e);
@@ -97,6 +145,10 @@ class _ViewerPageState extends State<ViewerPage> {
     final z = (_viewportWidth - 2 * _pageGap) / (_maxPageWidthPt * _ptToPx);
     return z.clamp(0.1, 8.0);
   }
+
+  /// Largeur du contenu défilant : la vue, ou la page la plus large si le zoom la dépasse.
+  double get _contentWidth =>
+      math.max(_viewportWidth, _maxPageWidthPt * _effectiveZoom * _ptToPx + 2 * _pageGap);
 
   Size _pageSizePx(int i) {
     final s = _sizes[i];
@@ -153,6 +205,9 @@ class _ViewerPageState extends State<ViewerPage> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) _scroll.jumpTo(math.min(_offsetOfPage(page), _scroll.position.maxScrollExtent));
+      // Page plus large que la vue : on la centre horizontalement.
+      if (_hScroll.hasClients) _hScroll.jumpTo(_hScroll.position.maxScrollExtent / 2);
+      if (_search.hasHits) _revealCurrentHit();
     });
   }
 
@@ -163,6 +218,181 @@ class _ViewerPageState extends State<ViewerPage> {
       _setZoom(_zoomSteps.lastWhere((z) => z < _effectiveZoom - 0.01, orElse: () => _zoomSteps.first));
 
   void _toggleFit() => setState(() => _fitWidth = true);
+
+  // ---------- Recherche ----------
+
+  void _openSearch({bool replace = false}) {
+    if (_doc == null) return;
+    final wasOpen = _searchOpen;
+    setState(() {
+      _searchOpen = true;
+      if (replace) _replaceOpen = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final focusReplace = replace && _queryField.text.isNotEmpty;
+      final field = focusReplace ? _replaceField : _queryField;
+      (focusReplace ? _replaceFocus : _queryFocus).requestFocus();
+      field.selection = TextSelection(baseOffset: 0, extentOffset: field.text.length);
+    });
+    if (!wasOpen && _search.query.isNotEmpty) _search.run();
+  }
+
+  void _closeSearch() {
+    setState(() => _searchOpen = false);
+    _search.clearResults(); // efface les surlignages, garde la requête pour la prochaine fois
+    _focus.requestFocus();
+  }
+
+  /// Fait défiler la vue jusqu'à l'occurrence courante (si elle n'est pas déjà visible).
+  void _revealCurrentHit() {
+    // Après la mise en page : l'ouverture du panneau de résultats change le zoom « largeur ».
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final hit = _search.currentHit;
+      if (hit == null || !_scroll.hasClients || hit.page >= _sizes.length) return;
+      final f = _effectiveZoom * _ptToPx;
+      final pageTop = _offsetOfPage(hit.page) + _pageGap;
+      final r = hit.rects.isEmpty ? null : hit.rects.first;
+      final top = pageTop + (r?.y ?? 0) * f;
+      final bottom = top + (r?.height ?? 0) * f;
+      // Horizontalement d'abord (seulement si la page dépasse la largeur de la vue).
+      if (r != null && _hScroll.hasClients && _hScroll.position.maxScrollExtent > 0) {
+        final h = _hScroll.position;
+        final left = (_contentWidth - _pageSizePx(hit.page).width) / 2 + r.x * f;
+        final right = left + r.width * f;
+        if (left < h.pixels + 24 || right > h.pixels + h.viewportDimension - 24) {
+          _hScroll.jumpTo((left - h.viewportDimension * 0.3).clamp(0.0, h.maxScrollExtent));
+        }
+      }
+      final pos = _scroll.position;
+      final view = pos.viewportDimension;
+      final topMargin = _searchOpen
+          ? (_replaceOpen ? 150.0 : 90.0)
+          : 40.0; // la barre flottante masque le haut
+      if (top >= pos.pixels + topMargin && bottom <= pos.pixels + view - 40) return;
+      final target = (top - view * 0.35).clamp(0.0, pos.maxScrollExtent);
+      final distance = (target - pos.pixels).abs();
+      if (distance > view * 3) {
+        _scroll.jumpTo(target); // longue distance : pas d'animation interminable
+      } else {
+        _scroll.animateTo(target, duration: const Duration(milliseconds: 240), curve: Curves.easeOutCubic);
+      }
+    });
+  }
+
+  /// Avant la première modification d'un document signé, on demande confirmation.
+  Future<bool> _ensureEditAllowed() async {
+    if (!_signature.signed || _signedEditAccepted) return true;
+    final ok = await confirmEditSignedDocument(context, _signature.signatures);
+    if (ok) _signedEditAccepted = true;
+    return ok;
+  }
+
+  /// Après un remplacement : nouveau rendu des pages et nouvelle recherche.
+  void _afterEdit(DawalDocument doc, {int? keepIndex}) {
+    setState(() {
+      _cache = PageImageCache(doc); // un nouveau cache force le re-rendu de toutes les pages
+      _modified = doc.isModified;
+    });
+    _search.run(keepIndex: keepIndex);
+  }
+
+  Future<void> _replaceCurrent() async {
+    final doc = _doc;
+    final hit = _search.currentHit;
+    if (doc == null || hit == null || _replacing) return;
+    if (!await _ensureEditAllowed()) return;
+    final index = _search.current;
+    setState(() => _replacing = true);
+    try {
+      final report = await doc.replace(
+        query: _search.query,
+        replacement: _replaceField.text,
+        options: _search.options,
+        targets: [hit],
+      );
+      if (!mounted) return;
+      if (report.replaced == 0) {
+        showError(context, 'Cette occurrence n\'a pas pu être remplacée.');
+      } else if (report.substituted > 0) {
+        showInfo(context, 'Occurrence remplacée avec une police de substitution.');
+      }
+      _afterEdit(doc, keepIndex: index);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _replacing = false);
+    }
+    _replaceFocus.requestFocus();
+  }
+
+  Future<void> _replaceAll() async {
+    final doc = _doc;
+    if (doc == null || !_search.hasHits || _replacing) return;
+    if (!await _ensureEditAllowed()) return;
+    setState(() => _replacing = true);
+    try {
+      final report = await doc.replace(
+        query: _search.query,
+        replacement: _replaceField.text,
+        options: _search.options,
+      );
+      if (!mounted) return;
+      final n = report.replaced;
+      final msg = n == 0
+          ? 'Aucune occurrence remplacée'
+          : n == 1
+          ? '1 occurrence remplacée'
+          : '${formatCount(n)} occurrences remplacées';
+      final subst = report.substituted > 0
+          ? ', dont ${formatCount(report.substituted)} avec une police de substitution'
+          : '';
+      showInfo(context, '$msg$subst.');
+      _afterEdit(doc);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _replacing = false);
+    }
+  }
+
+  // ---------- Enregistrement ----------
+
+  Future<void> _save({bool saveAs = false}) async {
+    final doc = _doc;
+    if (doc == null || _saving) return;
+    final oldPath = _path;
+    var target = oldPath;
+    if (saveAs) {
+      final sep = oldPath.lastIndexOf(RegExp(r'[\\/]'));
+      final location = await getSaveLocation(
+        acceptedTypeGroups: const [pdfTypeGroup],
+        initialDirectory: sep > 0 ? oldPath.substring(0, sep) : null,
+        suggestedName: oldPath.substring(sep + 1),
+        confirmButtonText: 'Enregistrer',
+      );
+      if (location == null || !mounted) return;
+      target = location.path;
+      if (!target.toLowerCase().endsWith('.pdf')) target = '$target.pdf';
+    } else if (!_modified) {
+      showInfo(context, 'Aucune modification à enregistrer.');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await doc.saveAs(path: target);
+      if (!mounted) return;
+      setState(() => _modified = doc.isModified);
+      final name = target.split(RegExp(r'[\\/]')).last;
+      showInfo(context, 'Document enregistré : $name');
+      if (target != oldPath) {
+        AppScope.read(context).documentSavedAs(oldPath, target, doc.pageCount);
+      }
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
 
   // ---------- UI ----------
 
@@ -179,6 +409,15 @@ class _ViewerPageState extends State<ViewerPage> {
         ctrl(LogicalKeyboardKey.digit0, control: true): _toggleFit,
         ctrl(LogicalKeyboardKey.home, control: true): () => _goToPage(0),
         ctrl(LogicalKeyboardKey.end, control: true): () => _goToPage(_sizes.length - 1),
+        ctrl(LogicalKeyboardKey.keyF, control: true): _openSearch,
+        ctrl(LogicalKeyboardKey.keyH, control: true): () => _openSearch(replace: true),
+        ctrl(LogicalKeyboardKey.keyS, control: true): _save,
+        ctrl(LogicalKeyboardKey.keyS, control: true, shift: true): () => _save(saveAs: true),
+        if (_searchOpen) ...{
+          ctrl(LogicalKeyboardKey.escape): _closeSearch,
+          ctrl(LogicalKeyboardKey.f3): _search.next,
+          ctrl(LogicalKeyboardKey.f3, shift: true): _search.previous,
+        },
       },
       child: Focus(
         focusNode: _focus,
@@ -230,7 +469,61 @@ class _ViewerPageState extends State<ViewerPage> {
               label: 'Fusionner',
               onTap: () => AppScope.read(context).openTool(ToolKind.merge),
             ),
+            sep(),
+            Tooltip(
+              message: 'Rechercher (Ctrl+F) · Remplacer (Ctrl+H)',
+              child: TextButton.icon(
+                onPressed: () => _searchOpen ? _closeSearch() : _openSearch(),
+                icon: const Icon(LucideIcons.search, size: 19),
+                label: const Text('Rechercher'),
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.onSurface,
+                  backgroundColor: _searchOpen ? palette.surfaceHigh : null,
+                ),
+              ),
+            ),
+            if (_signature.signed) ...[
+              const SizedBox(width: 6),
+              _StatusPill(
+                icon: LucideIcons.fileSignature,
+                label: 'Signé',
+                color: const Color(0xFF3B9C5A),
+                tooltip: _signature.signatures > 1
+                    ? 'Document signé numériquement (${_signature.signatures} signatures)'
+                    : 'Document signé numériquement',
+              ),
+            ],
             const Spacer(),
+            if (_modified) ...[
+              const _StatusPill(
+                icon: LucideIcons.circle,
+                label: 'Modifié',
+                color: Color(0xFFE08A12),
+                tooltip: 'Modifications non enregistrées',
+                dot: true,
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: _saving
+                    ? const SizedBox.square(
+                        dimension: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(LucideIcons.save, size: 17),
+                label: const Text('Enregistrer'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ],
+            IconButton(
+              tooltip: 'Enregistrer sous… (Ctrl+Maj+S)',
+              onPressed: _saving ? null : () => _save(saveAs: true),
+              icon: const Icon(LucideIcons.fileDown),
+            ),
+            sep(),
             IconButton(
               tooltip: 'Page précédente',
               onPressed: _currentPage > 0 ? () => _goToPage(_currentPage - 1) : null,
@@ -298,6 +591,7 @@ class _ViewerPageState extends State<ViewerPage> {
     if (_loading) return const Center(child: CircularProgressIndicator());
     final doc = _doc;
     if (doc == null) return _ErrorState(error: _openError, onRetry: () => _open(widget.path));
+    final showResults = _searchOpen && _resultsOpen && _search.query.isNotEmpty;
     return Row(
       children: [
         if (_showThumbnails) ...[
@@ -314,8 +608,9 @@ class _ViewerPageState extends State<ViewerPage> {
                 _viewportWidth = constraints.maxWidth;
               }
               final dpr = MediaQuery.devicePixelRatioOf(context);
-              final renderScale = _effectiveZoom * _ptToPx * dpr;
-              return Listener(
+              final pxPerPt = _effectiveZoom * _ptToPx;
+              final renderScale = pxPerPt * dpr;
+              final viewer = Listener(
                 // Ctrl + molette = zoom, comme dans Acrobat.
                 onPointerSignal: (event) {
                   if (event is PointerScrollEvent && HardwareKeyboard.instance.isControlPressed) {
@@ -324,32 +619,89 @@ class _ViewerPageState extends State<ViewerPage> {
                 },
                 child: ColoredBox(
                   color: DawalPalette.of(context).background,
-                  child: Scrollbar(
-                    controller: _scroll,
-                    thumbVisibility: true,
-                    child: ListView.builder(
+                  // Quand le zoom dépasse la largeur de la vue, on défile aussi horizontalement
+                  // (sinon la page serait écrasée et les surlignages décalés).
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                    child: Scrollbar(
                       controller: _scroll,
-                      padding: const EdgeInsets.symmetric(vertical: _pageGap / 2),
-                      itemCount: _sizes.length,
-                      itemExtentBuilder: (i, _) =>
-                          i < _sizes.length ? _pageSizePx(i).height + _pageGap : null,
-                      itemBuilder: (context, i) {
-                        final size = _pageSizePx(i);
-                        return Center(
+                      thumbVisibility: true,
+                      notificationPredicate: (n) => n.metrics.axis == Axis.vertical,
+                      child: Scrollbar(
+                        controller: _hScroll,
+                        notificationPredicate: (n) => n.depth == 0 && n.metrics.axis == Axis.horizontal,
+                        child: SingleChildScrollView(
+                          controller: _hScroll,
+                          scrollDirection: Axis.horizontal,
                           child: SizedBox(
-                            width: size.width,
-                            height: size.height,
-                            child: _PageTile(cache: _cache!, index: i, scale: renderScale),
+                            width: _contentWidth,
+                            height: constraints.maxHeight,
+                            child: ListView.builder(
+                              controller: _scroll,
+                              padding: const EdgeInsets.symmetric(vertical: _pageGap / 2),
+                              itemCount: _sizes.length,
+                              itemExtentBuilder: (i, _) =>
+                                  i < _sizes.length ? _pageSizePx(i).height + _pageGap : null,
+                              itemBuilder: (context, i) {
+                                final size = _pageSizePx(i);
+                                final pageHits = _search.hitsByPage[i];
+                                return Center(
+                                  child: SizedBox(
+                                    width: size.width,
+                                    height: size.height,
+                                    child: pageHits == null
+                                        ? _PageTile(cache: _cache!, index: i, scale: renderScale)
+                                        : CustomPaint(
+                                            foregroundPainter: HitHighlightPainter(
+                                              hits: [for (final h in pageHits) _search.hits[h]],
+                                              current: _search.currentHit?.page == i
+                                                  ? _search.currentHit
+                                                  : null,
+                                              pxPerPt: pxPerPt,
+                                            ),
+                                            child: _PageTile(cache: _cache!, index: i, scale: renderScale),
+                                          ),
+                                  ),
+                                );
+                              },
+                            ),
                           ),
-                        );
-                      },
+                        ),
+                      ),
                     ),
                   ),
                 ),
               );
+              return Stack(
+                children: [
+                  Positioned.fill(child: viewer),
+                  if (_searchOpen)
+                    Positioned(
+                      top: 12,
+                      right: 22,
+                      child: FindPanel(
+                        search: _search,
+                        queryController: _queryField,
+                        replaceController: _replaceField,
+                        queryFocus: _queryFocus,
+                        replaceFocus: _replaceFocus,
+                        replaceOpen: _replaceOpen,
+                        resultsOpen: _resultsOpen,
+                        replacing: _replacing,
+                        onToggleReplace: () => setState(() => _replaceOpen = !_replaceOpen),
+                        onToggleResults: () => setState(() => _resultsOpen = !_resultsOpen),
+                        onClose: _closeSearch,
+                        onReplace: _replaceCurrent,
+                        onReplaceAll: _replaceAll,
+                      ),
+                    ),
+                ],
+              );
             },
           ),
         ),
+        if (showResults)
+          SearchResultsPanel(search: _search, onClose: () => setState(() => _resultsOpen = false)),
       ],
     );
   }
@@ -567,6 +919,55 @@ class _EngineMenu extends StatelessWidget {
         avatar: const Icon(LucideIcons.cpu, size: 16),
         label: Text(label),
         visualDensity: VisualDensity.compact,
+      ),
+    );
+  }
+}
+
+/// Petite pastille d'état dans la barre du lecteur (« Modifié », « Signé »).
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.tooltip,
+    this.dot = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final String tooltip;
+  final bool dot;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: color.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            dot
+                ? Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                  )
+                : Icon(icon, size: 14, color: color),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
       ),
     );
   }
