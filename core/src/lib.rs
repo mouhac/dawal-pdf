@@ -21,6 +21,8 @@ mod links;
 mod matcher;
 #[cfg(feature = "ocr")]
 mod ocr;
+#[cfg(feature = "ocr")]
+mod paddle;
 mod ops;
 mod ranges;
 mod recents;
@@ -37,8 +39,8 @@ pub use links::{LinkTarget, OutlineItem, PageLink, normalize_uri, open_url};
 pub use matcher::{CharRange, Matcher, SearchOptions};
 #[cfg(feature = "ocr")]
 pub use ocr::{
-    OCR_DPI, OCR_MODELS, OcrModelFile, OcrPage, OcrReport, OcrWord, download_ocr_models, model_search_dirs, models_dir,
-    ocr_models_available, recognize_image,
+    OCR_DPI, OCR_MODELS, OcrModelFile, OcrPack, OcrPage, OcrReport, OcrWord, download_ocr_models, download_ocr_packs,
+    model_search_dirs, models_dir, ocr_arabic_available, ocr_models_available, ocr_pack_size, recognize_image,
 };
 pub use ops::{merge_pdfs, merge_pdfs_bytes, split_every, split_pdf};
 pub use ranges::{PageRange, parse_page_ranges};

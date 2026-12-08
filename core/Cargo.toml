@@ -33,9 +33,9 @@ unicode-normalization = "0.1.26"
 fontdb = "0.24"
 ttf-parser = "0.25"
 subsetter = { version = "0.2.6", default-features = false }
-# OCR (« Reconnaître le texte ») 100 % Rust : moteur ocrs (MIT/Apache-2.0) sur le runtime rten.
-# Modèles ONNX téléchargés à la demande (voir `dawal ocr-models`), jamais embarqués dans le binaire.
-ocrs = { version = "0.14", optional = true, default-features = false, features = ["onnx"] }
+# OCR (« Reconnaître le texte ») 100 % Rust : modèles PaddleOCR (PP-OCRv6, arabe PP-OCRv5) exécutés
+# par le runtime rten (MIT/Apache-2.0), sans DLL. Modèles ONNX téléchargés à la demande
+# (voir `dawal ocr-models`), jamais embarqués dans le binaire.
 rten = { version = "0.28", optional = true, default-features = false, features = ["onnx_format"] }
 rten-tensor = { version = "0.28", optional = true }
 # Téléchargement des modèles : client HTTPS minimal, rustls + ring (pas d'OpenSSL ni d'aws-lc).
@@ -51,7 +51,7 @@ default = ["pdfium", "ocr", "bundled-fonts"]
 # Polices libres compatibles (Carlito, Arimo…) compilées dans le cœur, ~12 Mo.
 bundled-fonts = []
 pdfium = ["dep:pdfium-render"]
-ocr = ["dep:ocrs", "dep:rten", "dep:rten-tensor", "dep:ureq", "dep:rustls"]
+ocr = ["dep:rten", "dep:rten-tensor", "dep:ureq", "dep:rustls"]
 
 [dev-dependencies]
 tempfile = "3"
@@ -70,13 +70,7 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.rten-gemm]
 opt-level = 3
-[profile.dev.package.rten-imageproc]
-opt-level = 3
-[profile.dev.package.ocrs]
-opt-level = 3
 [profile.dev.package.rten-base]
 opt-level = 3
 [profile.dev.package.rten-parallel]
-opt-level = 3
-[profile.dev.package.rten-sequence]
 opt-level = 3

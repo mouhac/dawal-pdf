@@ -8,7 +8,7 @@
 //!   dawal text    fichier.pdf [page]
 //!   dawal search  fichier.pdf "requête" [--case] [--word] [--accents] [--regex]
 //!   dawal replace fichier.pdf "requête" "remplacement" sortie.pdf [options]
-//!   dawal ocr-models [dossier]                 (télécharge les modèles OCR, ~12 Mo)
+//!   dawal ocr-models [dossier] [--arabe]       (télécharge les modèles OCR, ~31 Mo, +8 Mo arabe)
 //!   dawal ocr     fichier.pdf sortie.pdf [pages] (pages : "1-4,6" ; défaut : pages sans texte)
 
 use dawal_core::*;
@@ -128,12 +128,16 @@ fn run(args: &[String]) -> Result<()> {
         #[cfg(feature = "ocr")]
         Some("ocr-models") => {
             let dir = args.get(1).map(std::path::PathBuf::from);
-            println!("Modèles OCR (ocrs) :");
-            for m in OCR_MODELS {
+            // « dawal ocr-models [dossier] [--arabe] »
+            let arabic = args.iter().any(|a| a == "--arabe" || a == "--arabic");
+            let dir = dir.filter(|d| !d.as_os_str().to_string_lossy().starts_with("--"));
+            let packs: &[OcrPack] = if arabic { &[OcrPack::Base, OcrPack::Arabic] } else { &[OcrPack::Base] };
+            println!("Modèles OCR (PaddleOCR) :");
+            for m in OCR_MODELS.iter().filter(|m| packs.contains(&m.pack)) {
                 println!("  {} ({:.1} Mo) ← {}", m.name, m.size as f64 / 1e6, m.url);
             }
             let mut last = String::new();
-            let dir = download_ocr_models(dir.as_deref(), &mut |name, got, total| {
+            let dir = download_ocr_packs(dir.as_deref(), packs, &mut |name, got, total| {
                 let line = format!("  {name} : {:.1} / {:.1} Mo", got as f64 / 1e6, total as f64 / 1e6);
                 if line != last {
                     eprint!("\r{line}   ");

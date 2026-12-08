@@ -81,9 +81,9 @@ fn scanned_pdf(font: &FontVec, rotate: bool) -> Scan {
     let fx = draw_text(&mut img, font, "Facture", 72.0 * k, 90.0 * k, 22.0 * k);
     draw_text(&mut img, font, "numero 4521", 72.0 * k + fx.2 + 6.0 * k, 90.0 * k, 22.0 * k);
     let body = [
-        "Le present document est une copie scannee.",
-        "Montant total a payer avant le 31 janvier.",
-        "Merci de votre confiance et a bientot.",
+        "Le présent document est une copie scannée.",
+        "Montant total à payer avant le 31 janvier.",
+        "Reçu à Dakar, Sénégal : merci de votre confiance !",
     ];
     for (i, line) in body.iter().enumerate() {
         draw_text(&mut img, font, line, 72.0 * k, (160.0 + 24.0 * i as f32) * k, 13.0 * k);
@@ -196,6 +196,12 @@ fn check_scan(rotate: bool) {
     // Recherche sur plusieurs mots (espaces de la couche invisible) et dans le corps du texte.
     assert_eq!(doc.search("facture numero", &SearchOptions::default(), 10).unwrap().len(), 1);
     assert!(!doc.search("janvier", &SearchOptions::default(), 10).unwrap().is_empty());
+    // Lettres accentuées reconnues telles quelles (PP-OCRv6).
+    let text = report.pages[0].text();
+    for word in ["présent", "scannée.", "à", "Reçu", "Sénégal"] {
+        assert!(text.split_whitespace().any(|w| w == word), "« {word} » absent de : {text}");
+    }
+    assert_eq!(doc.search("Sénégal", &SearchOptions::default(), 10).unwrap().len(), 1);
 
     // Le résultat enregistré se relit tel quel.
     let dir = tempfile::tempdir().unwrap();

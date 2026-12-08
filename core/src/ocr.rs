@@ -1,19 +1,18 @@
 //! Reconnaissance de texte (OCR) des pages scannées, façon « Rendre le texte modifiable ».
 //!
 //! 1. La page est rendue en image (~300 DPI) par hayro, sans passer par le PNG.
-//! 2. Le moteur [ocrs](https://github.com/robertknight/ocrs) (Rust pur, runtime rten) détecte
-//!    les mots puis reconnaît chaque ligne.
+//! 2. Le moteur PaddleOCR ([`crate::paddle`], Rust pur sur le runtime rten) détecte les
+//!    lignes puis reconnaît chaque ligne, lettres accentuées comprises (PP-OCRv6). Si le
+//!    modèle arabe est installé, chaque ligne est aussi lue en arabe et la lecture la plus
+//!    sûre est gardée : un document bilingue français/arabe est reconnu correctement.
 //! 3. Une couche de texte **invisible** (`3 Tr`) est ajoutée par mise à jour incrémentale :
 //!    chaque mot est placé exactement sur son image (taille de police = hauteur du mot,
 //!    mise à l'échelle horizontale `Tz` = largeur du mot). La recherche et la sélection
 //!    tombent ainsi au bon endroit, et l'aspect de la page ne change pas.
 //!
-//! Les modèles (`text-detection.onnx`, `text-recognition.onnx`, ~12 Mo au total) ne sont
-//! pas embarqués : ils sont cherchés dans [`models_dir`] et téléchargés uniquement sur
+//! Les modèles (PaddlePaddle, Apache-2.0, ~31 Mo + 8 Mo pour l'arabe) ne sont pas
+//! embarqués : ils sont cherchés dans [`models_dir`] et téléchargés uniquement sur
 //! demande explicite ([`download_ocr_models`]).
-//!
-//! Limite actuelle : les modèles ocrs ne reconnaissent que l'alphabet latin **sans accents**
-//! (ASCII). L'arabe, par exemple, n'est pas reconnu.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -26,11 +25,9 @@ use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use lopdf::{Dictionary, Document, IncrementalDocument, Object, ObjectId, Stream, dictionary};
-use ocrs::{ImageSource, OcrEngine, OcrEngineParams, TextItem};
-use rten_tensor::prelude::*;
-use rten_tensor::{NdTensor, NdTensorView};
 
 use crate::error::{DawalError, Result, io_err};
+use crate::paddle::{DetParams, Detector, LineResult, PxRect, Recognizer, Rgba, TextBox};
 use crate::text::TextRect;
 
 /// Résolution de rendu des pages avant reconnaissance.
@@ -39,31 +36,64 @@ pub const OCR_DPI: f32 = 300.0;
 /// Nom de la police ajoutée aux ressources des pages pour la couche invisible.
 const FONT_RESOURCE: &str = "DawalOCR";
 
+/// Paquet de modèles : la base (détection + latin, français accentué compris) est
+/// nécessaire ; l'arabe est facultatif.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcrPack {
+    /// Détection + reconnaissance PP-OCRv6 (latin accentué, anglais, chiffres…).
+    Base,
+    /// Reconnaissance arabe (arabic_PP-OCRv5 : arabe, persan, ourdou + chiffres).
+    Arabic,
+}
+
 /// Un fichier de modèle OCR.
 #[derive(Debug, Clone, Copy)]
 pub struct OcrModelFile {
     pub name: &'static str,
     pub url: &'static str,
-    /// Taille attendue en octets (vérifiée après téléchargement).
+    /// Taille attendue en octets (vérifiée après téléchargement ; 0 = non vérifiée).
     pub size: u64,
+    pub pack: OcrPack,
 }
 
-/// Modèles ocrs officiels (entraînés sur HierText, CC-BY-SA 4.0), hébergés par l'auteur d'ocrs.
-pub const OCR_MODELS: [OcrModelFile; 2] = [
+/// Modèles officiels PaddlePaddle (Apache-2.0), en ONNX sur Hugging Face.
+pub const OCR_MODELS: [OcrModelFile; 5] = [
     OcrModelFile {
-        name: "text-detection.onnx",
-        url: "https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.onnx",
-        size: 2_499_479,
+        name: "ppocr-det.onnx",
+        url: "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/main/inference.onnx",
+        size: 9_880_512,
+        pack: OcrPack::Base,
     },
     OcrModelFile {
-        name: "text-recognition.onnx",
-        url: "https://ocrs-models.s3-accelerate.amazonaws.com/text-recognition.onnx",
-        size: 9_713_177,
+        name: "ppocr-rec.onnx",
+        url: "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/main/inference.onnx",
+        size: 21_159_378,
+        pack: OcrPack::Base,
+    },
+    OcrModelFile {
+        name: "ppocr-rec.yml",
+        url: "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/main/inference.yml",
+        size: 0,
+        pack: OcrPack::Base,
+    },
+    OcrModelFile {
+        name: "ppocr-rec-arabic.onnx",
+        url: "https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
+        size: 7_998_947,
+        pack: OcrPack::Arabic,
+    },
+    OcrModelFile {
+        name: "ppocr-rec-arabic.yml",
+        url: "https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
+        size: 0,
+        pack: OcrPack::Arabic,
     },
 ];
 
-/// Alphabet du modèle de reconnaissance ocrs (doit rester identique à celui d'ocrs 0.14).
-const OCRS_ALPHABET: &str = " 0123456789!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~EABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+/// Taille (approximative pour les dictionnaires) d'un paquet, en octets.
+pub fn ocr_pack_size(pack: OcrPack) -> u64 {
+    OCR_MODELS.iter().filter(|m| m.pack == pack).map(|m| m.size.max(150_000)).sum()
+}
 
 /// Dossiers où chercher les modèles, par ordre de priorité :
 /// `DAWAL_MODELS_DIR`, puis `<config>/models`, puis `models/` à côté de l'exécutable.
@@ -78,33 +108,48 @@ pub fn model_search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn has_models(dir: &Path) -> bool {
-    OCR_MODELS.iter().all(|m| dir.join(m.name).is_file())
+fn has_pack(dir: &Path, pack: OcrPack) -> bool {
+    OCR_MODELS.iter().filter(|m| m.pack == pack).all(|m| dir.join(m.name).is_file())
 }
 
-/// Dossier des modèles : le premier qui les contient tous, sinon celui où les télécharger.
+/// Dossier des modèles : le premier qui contient la base, sinon celui où la télécharger.
 pub fn models_dir() -> PathBuf {
     let dirs = model_search_dirs();
-    dirs.iter().find(|d| has_models(d)).cloned().unwrap_or_else(|| dirs[0].clone())
+    dirs.iter().find(|d| has_pack(d, OcrPack::Base)).cloned().unwrap_or_else(|| dirs[0].clone())
 }
 
-/// Les modèles OCR sont-ils présents (l'OCR est-il utilisable hors ligne) ?
+/// Les modèles de base sont-ils présents (l'OCR est-il utilisable hors ligne) ?
 pub fn ocr_models_available() -> bool {
-    has_models(&models_dir())
+    has_pack(&models_dir(), OcrPack::Base)
 }
 
-/// Télécharge les modèles manquants dans `dir` (par défaut [`models_dir`]).
+/// Le modèle arabe est-il installé ?
+pub fn ocr_arabic_available() -> bool {
+    has_pack(&models_dir(), OcrPack::Arabic)
+}
+
+/// Télécharge les modèles de base manquants dans `dir` (par défaut [`models_dir`]).
+pub fn download_ocr_models(dir: Option<&Path>, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<PathBuf> {
+    download_ocr_packs(dir, &[OcrPack::Base], progress)
+}
+
+/// Télécharge les paquets demandés (fichiers manquants seulement).
 ///
 /// `progress(nom, reçus, total)` est appelé régulièrement. Chaque fichier est écrit dans un
-/// fichier temporaire puis renommé : une coupure réseau ne laisse jamais de modèle tronqué.
+/// fichier temporaire puis renommé : une coupure réseau ne laisse jamais de modèle tronqué,
+/// et les fichiers déjà reçus ne sont pas retéléchargés à la tentative suivante.
 /// Renvoie le dossier utilisé.
-pub fn download_ocr_models(dir: Option<&Path>, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<PathBuf> {
+pub fn download_ocr_packs(
+    dir: Option<&Path>,
+    packs: &[OcrPack],
+    progress: &mut dyn FnMut(&str, u64, u64),
+) -> Result<PathBuf> {
     let dir = dir.map(Path::to_path_buf).unwrap_or_else(models_dir);
     std::fs::create_dir_all(&dir).map_err(io_err(&dir))?;
     let agent = http_agent()?;
-    for model in OCR_MODELS {
+    for model in OCR_MODELS.iter().filter(|m| packs.contains(&m.pack)) {
         let target = dir.join(model.name);
-        if target.metadata().is_ok_and(|m| m.len() == model.size) {
+        if target.metadata().is_ok_and(|m| if model.size > 0 { m.len() == model.size } else { m.len() > 0 }) {
             progress(model.name, model.size, model.size);
             continue;
         }
@@ -129,7 +174,7 @@ pub fn download_ocr_models(dir: Option<&Path>, progress: &mut dyn FnMut(&str, u6
         }
         file.sync_all().map_err(io_err(&tmp))?;
         drop(file);
-        if received != model.size {
+        if (model.size > 0 && received != model.size) || received == 0 {
             let _ = std::fs::remove_file(&tmp);
             return Err(DawalError::System(format!(
                 "{} incomplet : {received} octets reçus sur {} attendus",
@@ -167,17 +212,16 @@ fn http_agent() -> Result<ureq::Agent> {
     let config = ureq::Agent::config_builder()
         .tls_config(tls.build())
         .timeout_connect(Some(std::time::Duration::from_secs(20)))
-        .timeout_recv_body(Some(std::time::Duration::from_secs(60)))
+        .timeout_recv_body(Some(std::time::Duration::from_secs(120)))
         .build();
     Ok(config.into())
 }
 
 /// Moteur chargé (les modèles ne sont lus qu'une fois par processus).
 struct Engine {
-    ocr: OcrEngine,
-    /// Second exemplaire du modèle de reconnaissance, pour calculer la confiance par mot
-    /// (ocrs ne l'expose pas).
-    recognition: rten::Model,
+    detector: Detector,
+    latin: Recognizer,
+    arabic: Option<Recognizer>,
 }
 
 static ENGINE: Mutex<Option<Arc<Engine>>> = Mutex::new(None);
@@ -188,7 +232,7 @@ fn engine() -> Result<Arc<Engine>> {
         return Ok(e.clone());
     }
     let dir = models_dir();
-    if !has_models(&dir) {
+    if !has_pack(&dir, OcrPack::Base) {
         return Err(DawalError::EngineUnavailable(format!(
             "modèles OCR absents de « {} » (lancez « dawal ocr-models » pour les télécharger)",
             dir.display()
@@ -199,13 +243,25 @@ fn engine() -> Result<Arc<Engine>> {
         rten::Model::load_file(&path)
             .map_err(|e| DawalError::EngineUnavailable(format!("modèle OCR illisible « {} » : {e}", path.display())))
     };
-    let ocr = OcrEngine::new(OcrEngineParams {
-        detection_model: Some(load(OCR_MODELS[0].name)?),
-        recognition_model: Some(load(OCR_MODELS[1].name)?),
-        ..Default::default()
-    })
-    .map_err(|e| DawalError::EngineUnavailable(format!("moteur OCR : {e}")))?;
-    let engine = Arc::new(Engine { ocr, recognition: load(OCR_MODELS[1].name)? });
+    let dict = |name: &str| -> Result<Vec<String>> {
+        let path = dir.join(name);
+        let text = std::fs::read_to_string(&path).map_err(io_err(&path))?;
+        let d = crate::paddle::parse_dict(&text);
+        if d.is_empty() {
+            return Err(DawalError::EngineUnavailable(format!("dictionnaire OCR vide « {} »", path.display())));
+        }
+        Ok(d)
+    };
+    let arabic = if has_pack(&dir, OcrPack::Arabic) {
+        Some(Recognizer::new(load("ppocr-rec-arabic.onnx")?, dict("ppocr-rec-arabic.yml")?))
+    } else {
+        None
+    };
+    let engine = Arc::new(Engine {
+        detector: Detector::new(load("ppocr-det.onnx")?),
+        latin: Recognizer::new(load("ppocr-rec.onnx")?, dict("ppocr-rec.yml")?),
+        arabic,
+    });
     *guard = Some(engine.clone());
     Ok(engine)
 }
@@ -291,91 +347,94 @@ pub(crate) fn render_page_pixels(pdf: &Pdf, index: usize, scale: f32) -> Result<
     Ok(PagePixels { width, height, scale, rgba: pixmap.data_as_u8_slice().to_vec() })
 }
 
-/// Reconnaît le texte d'une image RGB ou RGBA (`channels` = 3 ou 4).
+/// Reconnaît le texte d'une image RGBA (fond opaque).
 /// Les rectangles renvoyés sont en pixels de l'image.
 pub fn recognize_image(pixels: &[u8], width: u32, height: u32) -> Result<Vec<OcrWord>> {
+    if pixels.len() < width as usize * height as usize * 4 || width == 0 || height == 0 {
+        return Err(DawalError::Render("OCR : image RGBA attendue".into()));
+    }
     let engine = engine()?;
-    let err = |e: &dyn std::fmt::Display| DawalError::Render(format!("OCR : {e}"));
-    let source = ImageSource::from_bytes(pixels, (width, height)).map_err(|e| err(&e))?;
-    let input = engine.ocr.prepare_input(source).map_err(|e| err(&e))?;
-    let word_rects = engine.ocr.detect_words(&input).map_err(|e| err(&e))?;
-    let line_rects = engine.ocr.find_text_lines(&input, &word_rects);
-    let lines = engine.ocr.recognize_text(&input, &line_rects).map_err(|e| err(&e))?;
+    let err = |e: String| DawalError::Render(format!("OCR : {e}"));
+    let img = Rgba { data: pixels, width, height };
+    let boxes = engine.detector.detect(&img, &DetParams::default()).map_err(err)?;
 
     let mut words = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        let Some(line) = line else { continue };
-        let line_words: Vec<_> = line.words().collect();
-        if line_words.is_empty() {
-            continue;
+    let mut line = 0usize;
+    let mut prev: Option<PxRect> = None;
+    for r in &boxes {
+        let aabb = r.aabb();
+        if prev.is_some_and(|p| !crate::paddle::same_line(&p, &aabb)) {
+            line += 1;
         }
-        let confidences = engine
-            .ocr
-            .prepare_recognition_input(&input, &line_rects[index])
-            .ok()
-            .and_then(|img| word_confidences(&engine.recognition, img.view()))
-            .filter(|c| c.len() == line_words.len());
-        for (i, word) in line_words.iter().enumerate() {
-            let text = word.to_string();
-            let r = word.bounding_rect();
-            let confidence = confidences.as_ref().map_or(0.5, |c| c[i]);
+        prev = Some(aabb);
+        let latin = engine.latin.recognize(&img, r).map_err(err)?;
+        let mut best = (latin, false);
+        if let Some(ar) = &engine.arabic {
+            // Lecture arabe seulement si la lecture latine est hésitante (deux fois plus lent sinon).
+            if best.0.confidence() < 0.93 {
+                let arabic = ar.recognize(&img, r).map_err(err)?;
+                if crate::paddle::has_arabic(&arabic.text()) && arabic.confidence() >= best.0.confidence() {
+                    best = (arabic, true);
+                }
+            }
+        }
+        let (result, rtl) = best;
+        for (text, rect, confidence) in split_words(&result, r, rtl) {
             if is_noise(&text, confidence) {
                 continue;
             }
-            words.push(OcrWord {
-                text,
-                rect: TextRect {
-                    x: r.left() as f32,
-                    y: r.top() as f32,
-                    width: r.width().max(1) as f32,
-                    height: r.height().max(1) as f32,
-                },
-                confidence,
-                line: index,
-            });
+            words.push(OcrWord { text, rect, confidence, line });
         }
     }
     Ok(words)
 }
 
+/// Découpe une ligne reconnue en mots, avec le cadre de chaque mot (déduit des colonnes du
+/// modèle où chaque lettre a été lue). Pour l'arabe (`rtl`), les mots sont rendus dans
+/// l'ordre de lecture (de droite à gauche) et leurs lettres dans l'ordre logique.
+fn split_words(line: &LineResult, r: &TextBox, rtl: bool) -> Vec<(String, TextRect, f32)> {
+    let mut groups: Vec<Vec<&crate::paddle::DecodedChar>> = vec![Vec::new()];
+    for c in &line.chars {
+        if c.ch.trim().is_empty() {
+            if !groups.last().is_some_and(|g| g.is_empty()) {
+                groups.push(Vec::new());
+            }
+        } else {
+            groups.last_mut().unwrap().push(c);
+        }
+    }
+    groups.retain(|g| !g.is_empty());
+    // Largeur moyenne d'une lettre : écart médian entre colonnes de lettres voisines.
+    let mut gaps: Vec<f32> = groups
+        .iter()
+        .flat_map(|g| g.windows(2).map(|w| (w[1].step - w[0].step) as f32 * line.step_px))
+        .collect();
+    gaps.sort_by(f32::total_cmp);
+    let char_w = gaps.get(gaps.len() / 2).copied().unwrap_or(r.h * 0.5).clamp(r.h * 0.2, r.h * 1.2);
+    let x_of = |step: usize| (step as f32 + 0.5) * line.step_px;
+    let (lo, hi) = (0.0, r.w);
+    let mut out: Vec<(String, TextRect, f32)> = groups
+        .iter()
+        .map(|g| {
+            let left = (x_of(g[0].step) - 0.6 * char_w).clamp(lo, hi);
+            let right = (x_of(g[g.len() - 1].step) + 0.6 * char_w).clamp(left + 1.0, hi.max(left + 1.0));
+            let visual: String = g.iter().map(|c| c.ch.as_str()).collect();
+            let text = if rtl { crate::paddle::visual_to_logical(&visual) } else { visual };
+            let conf = g.iter().map(|c| c.prob).sum::<f32>() / g.len() as f32;
+            let b = r.bounds(left, right);
+            (text, TextRect { x: b.x, y: b.y, width: b.w, height: b.h }, conf)
+        })
+        .collect();
+    if rtl {
+        out.reverse();
+    }
+    out
+}
+
 /// Bruit typique des scans (trames de sécurité, taches) : lettres isolées ou mots dont le
 /// modèle lui-même doute fortement. On ne les ajoute pas à la couche texte.
 fn is_noise(text: &str, confidence: f32) -> bool {
-    confidence < 0.25 || (text.chars().count() <= 2 && confidence < 0.5)
-}
-
-/// Confiance par mot d'une ligne : décodage CTC glouton du modèle de reconnaissance, puis
-/// moyenne des probabilités des lettres retenues, mot par mot.
-fn word_confidences(model: &rten::Model, line: NdTensorView<f32, 2>) -> Option<Vec<f32>> {
-    let [h, w] = line.shape();
-    let input: NdTensor<f32, 4> = line.to_tensor().into_shape([1, 1, h, w]);
-    let output = model.run_one(input.into(), None).ok()?;
-    let seq: NdTensor<f32, 3> = output.try_into().ok()?; // [seq, batch, classe]
-    let alphabet: Vec<char> = OCRS_ALPHABET.chars().collect();
-    let mut words: Vec<Vec<f32>> = vec![Vec::new()];
-    let mut prev = 0usize;
-    for t in 0..seq.size(0) {
-        let row = seq.slice((t, 0));
-        let (best, logp) = row
-            .iter()
-            .enumerate()
-            .fold((0usize, f32::NEG_INFINITY), |acc, (i, &v)| if v > acc.1 { (i, v) } else { acc });
-        if best != 0 && best != prev {
-            // Classe 0 = « blanc » CTC ; les suivantes suivent l'alphabet.
-            match alphabet.get(best - 1) {
-                Some(' ') => words.push(Vec::new()),
-                Some(_) => words.last_mut()?.push(logp.exp()),
-                None => {}
-            }
-        }
-        prev = best;
-    }
-    let out: Vec<f32> = words
-        .into_iter()
-        .filter(|w| !w.is_empty())
-        .map(|w| w.iter().sum::<f32>() / w.len() as f32)
-        .collect();
-    Some(out)
+    confidence < 0.3 || (text.chars().count() <= 1 && confidence < 0.6 && !text.chars().all(|c| c.is_alphanumeric()))
 }
 
 /// Reconnaît le texte d'une page du PDF (rendue à `dpi`). Rectangles en points PDF,
