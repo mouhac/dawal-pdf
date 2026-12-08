@@ -5,6 +5,9 @@
 //!   dawal merge   sortie.pdf a.pdf b.pdf [...]
 //!   dawal split   fichier.pdf "1-3,5,8-" dossier_sortie
 //!   dawal split-every fichier.pdf <n> dossier_sortie
+//!   dawal text    fichier.pdf [page]
+//!   dawal search  fichier.pdf "requête" [--case] [--word] [--accents] [--regex]
+//!   dawal replace fichier.pdf "requête" "remplacement" sortie.pdf [options]
 
 use dawal_core::*;
 use std::process::ExitCode;
@@ -48,9 +51,59 @@ fn run(args: &[String]) -> Result<()> {
                 println!("{}", p.display());
             }
         }
+        Some("text") => {
+            let doc = PdfDocument::open(args.get(1).ok_or_else(usage)?)?;
+            let index = doc.text_index()?;
+            let only: Option<usize> = args.get(2).and_then(|p| p.parse().ok());
+            for (i, p) in index.pages.iter().enumerate() {
+                if only.is_some_and(|o| o != i + 1) {
+                    continue;
+                }
+                println!("--- page {} ---\n{}", i + 1, p.text());
+            }
+        }
+        Some("search") => {
+            let doc = PdfDocument::open(args.get(1).ok_or_else(usage)?)?;
+            let hits = doc.search(args.get(2).ok_or_else(usage)?, &options(args), 10_000)?;
+            println!("trouvé {} fois", hits.len());
+            for h in hits {
+                let r = h.rects.first();
+                println!(
+                    "  p.{} « …{}[{}]{}… » {:?}",
+                    h.page + 1,
+                    h.before,
+                    h.matched,
+                    h.after,
+                    r.map(|r| (r.x.round(), r.y.round(), r.width.round(), r.height.round()))
+                );
+            }
+        }
+        Some("replace") => {
+            let mut doc = PdfDocument::open(args.get(1).ok_or_else(usage)?)?;
+            let query = args.get(2).ok_or_else(usage)?;
+            let opts = options(args);
+            let found = doc.search(query, &opts, 100_000)?.len();
+            let sig = doc.signature_info();
+            if sig.signed {
+                println!("Attention : document signé ({} signature(s)).", sig.signatures);
+            }
+            let report = doc.replace(query, args.get(3).ok_or_else(usage)?, &opts, None)?;
+            println!(
+                "trouvé {found} fois, remplacé {} fois (dont {} en police de substitution), pages {:?}",
+                report.replaced,
+                report.substituted,
+                report.pages.iter().map(|p| p + 1).collect::<Vec<_>>()
+            );
+            doc.save_as(args.get(4).ok_or_else(usage)?)?;
+        }
         _ => return Err(usage()),
     }
     Ok(())
+}
+
+fn options(args: &[String]) -> SearchOptions {
+    let has = |f: &str| args.iter().any(|a| a == f);
+    SearchOptions { case_sensitive: has("--case"), whole_word: has("--word"), match_accents: has("--accents"), regex: has("--regex"), preserve_case: !has("--keep") }
 }
 
 fn main() -> ExitCode {

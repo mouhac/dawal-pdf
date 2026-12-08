@@ -7,19 +7,28 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// `true` si pdfium.dll a été trouvé (sinon seul hayro est utilisable).
-bool pdfiumAvailable() => RustLib.instance.api.crateApiDocumentPdfiumAvailable();
+bool pdfiumAvailable() =>
+    RustLib.instance.api.crateApiDocumentPdfiumAvailable();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>>
 abstract class DawalDocument implements RustOpaqueInterface {
   /// Nom lisible du moteur réellement utilisé, ex. « hayro (Rust) ».
   String get engineLabel;
 
+  /// Modifications non enregistrées ?
+  bool get isModified;
+
   /// Ouvre un PDF depuis son chemin (exécuté hors du thread UI).
-  static Future<DawalDocument> open({required String path, required EngineChoice engine}) =>
-      RustLib.instance.api.crateApiDocumentDawalDocumentOpen(path: path, engine: engine);
+  static Future<DawalDocument> open({
+    required String path,
+    required EngineChoice engine,
+  }) => RustLib.instance.api.crateApiDocumentDawalDocumentOpen(
+    path: path,
+    engine: engine,
+  );
 
   int get pageCount;
 
@@ -28,10 +37,37 @@ abstract class DawalDocument implements RustOpaqueInterface {
   String? get path;
 
   /// Rend la page `index` (0-indexée). `scale` 1.0 = 72 DPI.
-  Future<RenderedPageDto> renderPage({required int index, required double scale});
+  Future<RenderedPageDto> renderPage({
+    required int index,
+    required double scale,
+  });
 
   /// Miniature d'au plus `max_width` pixels de large.
-  Future<RenderedPageDto> renderThumbnail({required int index, required int maxWidth});
+  Future<RenderedPageDto> renderThumbnail({
+    required int index,
+    required int maxWidth,
+  });
+
+  /// Remplace toutes les occurrences (ou seulement `targets`, liste de (page, rang)).
+  /// La modification reste en mémoire jusqu'à `save_as`.
+  Future<ReplaceReportDto> replace({
+    required String query,
+    required String replacement,
+    required SearchOptionsDto options,
+    List<SearchHitDto>? targets,
+  });
+
+  /// Enregistre le document (mise à jour incrémentale : la révision signée reste intacte).
+  Future<void> saveAs({required String path});
+
+  /// Recherche dans tout le document (le texte est extrait une fois puis mis en cache).
+  Future<List<SearchHitDto>> search({
+    required String query,
+    required SearchOptionsDto options,
+    required int limit,
+  });
+
+  SignatureInfoDto signatureInfo();
 
   bool get usesPdfium;
 }
@@ -69,7 +105,11 @@ class RenderedPageDto {
   final int height;
   final Uint8List png;
 
-  const RenderedPageDto({required this.width, required this.height, required this.png});
+  const RenderedPageDto({
+    required this.width,
+    required this.height,
+    required this.png,
+  });
 
   @override
   int get hashCode => width.hashCode ^ height.hashCode ^ png.hashCode;
@@ -82,4 +122,171 @@ class RenderedPageDto {
           width == other.width &&
           height == other.height &&
           png == other.png;
+}
+
+/// Bilan d'un remplacement.
+class ReplaceReportDto {
+  final int replaced;
+
+  /// Dont écrites avec la police de substitution (glyphes absents de la police d'origine).
+  final int substituted;
+  final Uint32List pages;
+
+  const ReplaceReportDto({
+    required this.replaced,
+    required this.substituted,
+    required this.pages,
+  });
+
+  @override
+  int get hashCode => replaced.hashCode ^ substituted.hashCode ^ pages.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReplaceReportDto &&
+          runtimeType == other.runtimeType &&
+          replaced == other.replaced &&
+          substituted == other.substituted &&
+          pages == other.pages;
+}
+
+/// Une occurrence trouvée.
+class SearchHitDto {
+  /// Page (0-indexée).
+  final int page;
+
+  /// Rang de l'occurrence sur sa page (sert au « Remplacer » un par un).
+  final int nthOnPage;
+  final List<TextRectDto> rects;
+  final String before;
+  final String matched;
+  final String after;
+
+  const SearchHitDto({
+    required this.page,
+    required this.nthOnPage,
+    required this.rects,
+    required this.before,
+    required this.matched,
+    required this.after,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^
+      nthOnPage.hashCode ^
+      rects.hashCode ^
+      before.hashCode ^
+      matched.hashCode ^
+      after.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchHitDto &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          nthOnPage == other.nthOnPage &&
+          rects == other.rects &&
+          before == other.before &&
+          matched == other.matched &&
+          after == other.after;
+}
+
+/// Options de recherche (voir `dawal_core::SearchOptions`).
+class SearchOptionsDto {
+  /// Respecter majuscules / minuscules.
+  final bool caseSensitive;
+
+  /// Mots entiers uniquement.
+  final bool wholeWord;
+
+  /// Distinguer les accents (par défaut « ecole » trouve « école »).
+  final bool matchAccents;
+
+  /// Expression régulière.
+  final bool regex;
+
+  /// Au remplacement, reprendre la casse de chaque occurrence (« CISSE » → « DIOP »).
+  final bool preserveCase;
+
+  const SearchOptionsDto({
+    required this.caseSensitive,
+    required this.wholeWord,
+    required this.matchAccents,
+    required this.regex,
+    required this.preserveCase,
+  });
+
+  static Future<SearchOptionsDto> default_() =>
+      RustLib.instance.api.crateApiDocumentSearchOptionsDtoDefault();
+
+  @override
+  int get hashCode =>
+      caseSensitive.hashCode ^
+      wholeWord.hashCode ^
+      matchAccents.hashCode ^
+      regex.hashCode ^
+      preserveCase.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchOptionsDto &&
+          runtimeType == other.runtimeType &&
+          caseSensitive == other.caseSensitive &&
+          wholeWord == other.wholeWord &&
+          matchAccents == other.matchAccents &&
+          regex == other.regex &&
+          preserveCase == other.preserveCase;
+}
+
+/// État des signatures numériques.
+class SignatureInfoDto {
+  final bool signed;
+  final int signatures;
+
+  const SignatureInfoDto({required this.signed, required this.signatures});
+
+  @override
+  int get hashCode => signed.hashCode ^ signatures.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SignatureInfoDto &&
+          runtimeType == other.runtimeType &&
+          signed == other.signed &&
+          signatures == other.signatures;
+}
+
+/// Rectangle en points PDF, origine en haut à gauche de la page affichée.
+/// Multiplier par le zoom pour le superposer à l'image rendue.
+class TextRectDto {
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+
+  const TextRectDto({
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+  });
+
+  @override
+  int get hashCode =>
+      x.hashCode ^ y.hashCode ^ width.hashCode ^ height.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextRectDto &&
+          runtimeType == other.runtimeType &&
+          x == other.x &&
+          y == other.y &&
+          width == other.width &&
+          height == other.height;
 }

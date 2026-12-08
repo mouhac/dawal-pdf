@@ -25,7 +25,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     required super.portManager,
   });
 
-  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_DawalDocumentPtr => wire
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_DawalDocumentPtr => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument;
 
   @protected
@@ -39,12 +40,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DawalDocument
+  dco_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+    dynamic raw,
+  );
+
+  @protected
+  DawalDocument
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     dynamic raw,
   );
 
   @protected
-  DawalDocument dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+  DawalDocument
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     dynamic raw,
   );
 
@@ -53,6 +61,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  SearchOptionsDto dco_decode_box_autoadd_search_options_dto(dynamic raw);
 
   @protected
   EngineChoice dco_decode_engine_choice(dynamic raw);
@@ -73,13 +84,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageSizeDto> dco_decode_list_page_size_dto(dynamic raw);
 
   @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
   List<RecentFileDto> dco_decode_list_recent_file_dto(dynamic raw);
 
   @protected
+  List<SearchHitDto> dco_decode_list_search_hit_dto(dynamic raw);
+
+  @protected
+  List<TextRectDto> dco_decode_list_text_rect_dto(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  List<SearchHitDto>? dco_decode_opt_list_search_hit_dto(dynamic raw);
 
   @protected
   PageSizeDto dco_decode_page_size_dto(dynamic raw);
@@ -92,6 +115,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RenderedPageDto dco_decode_rendered_page_dto(dynamic raw);
+
+  @protected
+  ReplaceReportDto dco_decode_replace_report_dto(dynamic raw);
+
+  @protected
+  SearchHitDto dco_decode_search_hit_dto(dynamic raw);
+
+  @protected
+  SearchOptionsDto dco_decode_search_options_dto(dynamic raw);
+
+  @protected
+  SignatureInfoDto dco_decode_signature_info_dto(dynamic raw);
+
+  @protected
+  TextRectDto dco_decode_text_rect_dto(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -119,12 +157,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DawalDocument
+  sse_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DawalDocument
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     SseDeserializer deserializer,
   );
 
   @protected
-  DawalDocument sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+  DawalDocument
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     SseDeserializer deserializer,
   );
 
@@ -133,6 +178,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  SearchOptionsDto sse_decode_box_autoadd_search_options_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   EngineChoice sse_decode_engine_choice(SseDeserializer deserializer);
@@ -153,25 +203,60 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageSizeDto> sse_decode_list_page_size_dto(SseDeserializer deserializer);
 
   @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
-  List<RecentFileDto> sse_decode_list_recent_file_dto(SseDeserializer deserializer);
+  List<RecentFileDto> sse_decode_list_recent_file_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SearchHitDto> sse_decode_list_search_hit_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TextRectDto> sse_decode_list_text_rect_dto(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  List<SearchHitDto>? sse_decode_opt_list_search_hit_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PageSizeDto sse_decode_page_size_dto(SseDeserializer deserializer);
 
   @protected
-  PdfHandlerStatusDto sse_decode_pdf_handler_status_dto(SseDeserializer deserializer);
+  PdfHandlerStatusDto sse_decode_pdf_handler_status_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RecentFileDto sse_decode_recent_file_dto(SseDeserializer deserializer);
 
   @protected
   RenderedPageDto sse_decode_rendered_page_dto(SseDeserializer deserializer);
+
+  @protected
+  ReplaceReportDto sse_decode_replace_report_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchHitDto sse_decode_search_hit_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchOptionsDto sse_decode_search_options_dto(SseDeserializer deserializer);
+
+  @protected
+  SignatureInfoDto sse_decode_signature_info_dto(SseDeserializer deserializer);
+
+  @protected
+  TextRectDto sse_decode_text_rect_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -189,22 +274,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
-  void sse_encode_AnyhowException(AnyhowException self, SseSerializer serializer);
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     DawalDocument self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+  void
+  sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     DawalDocument self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+    DawalDocument self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     DawalDocument self,
     SseSerializer serializer,
   );
@@ -214,6 +312,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_search_options_dto(
+    SearchOptionsDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_engine_choice(EngineChoice self, SseSerializer serializer);
@@ -231,28 +335,91 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_page_size_dto(List<PageSizeDto> self, SseSerializer serializer);
+  void sse_encode_list_page_size_dto(
+    List<PageSizeDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_list_recent_file_dto(List<RecentFileDto> self, SseSerializer serializer);
+  void sse_encode_list_prim_u_8_strict(
+    Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_recent_file_dto(
+    List<RecentFileDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_search_hit_dto(
+    List<SearchHitDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_text_rect_dto(
+    List<TextRectDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_list_search_hit_dto(
+    List<SearchHitDto>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_page_size_dto(PageSizeDto self, SseSerializer serializer);
 
   @protected
-  void sse_encode_pdf_handler_status_dto(PdfHandlerStatusDto self, SseSerializer serializer);
+  void sse_encode_pdf_handler_status_dto(
+    PdfHandlerStatusDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_recent_file_dto(RecentFileDto self, SseSerializer serializer);
 
   @protected
-  void sse_encode_rendered_page_dto(RenderedPageDto self, SseSerializer serializer);
+  void sse_encode_rendered_page_dto(
+    RenderedPageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_replace_report_dto(
+    ReplaceReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_search_hit_dto(SearchHitDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_options_dto(
+    SearchOptionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_signature_info_dto(
+    SignatureInfoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_text_rect_dto(TextRectDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

@@ -1,6 +1,6 @@
 //! API « lecteur » exposée à Flutter.
 
-use dawal_core::{EnginePreference, PdfDocument, RenderBackend};
+use dawal_core::{EnginePreference, PdfDocument, RenderBackend, ReplaceTarget, SearchOptions};
 use flutter_rust_bridge::frb;
 
 /// Dimensions d'une page en points PDF (rotation appliquée).
@@ -34,6 +34,72 @@ impl From<EngineChoice> for EnginePreference {
             EngineChoice::Pdfium => EnginePreference::Only(RenderBackend::Pdfium),
         }
     }
+}
+
+/// Options de recherche (voir `dawal_core::SearchOptions`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SearchOptionsDto {
+    /// Respecter majuscules / minuscules.
+    pub case_sensitive: bool,
+    /// Mots entiers uniquement.
+    pub whole_word: bool,
+    /// Distinguer les accents (par défaut « ecole » trouve « école »).
+    pub match_accents: bool,
+    /// Expression régulière.
+    pub regex: bool,
+    /// Au remplacement, reprendre la casse de chaque occurrence (« CISSE » → « DIOP »).
+    pub preserve_case: bool,
+}
+
+impl From<SearchOptionsDto> for SearchOptions {
+    fn from(o: SearchOptionsDto) -> Self {
+        SearchOptions {
+            case_sensitive: o.case_sensitive,
+            whole_word: o.whole_word,
+            match_accents: o.match_accents,
+            regex: o.regex,
+            preserve_case: o.preserve_case,
+        }
+    }
+}
+
+/// Rectangle en points PDF, origine en haut à gauche de la page affichée.
+/// Multiplier par le zoom pour le superposer à l'image rendue.
+#[derive(Debug, Clone, Copy)]
+pub struct TextRectDto {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Une occurrence trouvée.
+#[derive(Debug, Clone)]
+pub struct SearchHitDto {
+    /// Page (0-indexée).
+    pub page: u32,
+    /// Rang de l'occurrence sur sa page (sert au « Remplacer » un par un).
+    pub nth_on_page: u32,
+    pub rects: Vec<TextRectDto>,
+    pub before: String,
+    pub matched: String,
+    pub after: String,
+}
+
+/// Bilan d'un remplacement.
+#[derive(Debug, Clone)]
+pub struct ReplaceReportDto {
+    pub replaced: u32,
+    /// Dont écrites avec la police de substitution (glyphes absents de la police d'origine).
+    pub substituted: u32,
+    pub pages: Vec<u32>,
+}
+
+/// État des signatures numériques.
+#[derive(Debug, Clone, Copy)]
+pub struct SignatureInfoDto {
+    pub signed: bool,
+    pub signatures: u32,
 }
 
 /// `true` si pdfium.dll a été trouvé (sinon seul hayro est utilisable).
@@ -94,5 +160,70 @@ impl DawalDocument {
     pub fn render_thumbnail(&self, index: u32, max_width: u32) -> anyhow::Result<RenderedPageDto> {
         let r = self.inner.render_thumbnail(index as usize, max_width)?;
         Ok(RenderedPageDto { width: r.width, height: r.height, png: r.png })
+    }
+
+    /// Recherche dans tout le document (le texte est extrait une fois puis mis en cache).
+    pub fn search(&self, query: String, options: SearchOptionsDto, limit: u32) -> anyhow::Result<Vec<SearchHitDto>> {
+        let hits = self.inner.search(&query, &options.into(), limit as usize)?;
+        let mut out = Vec::with_capacity(hits.len());
+        let mut last_page = usize::MAX;
+        let mut nth = 0u32;
+        for h in hits {
+            if h.page != last_page {
+                last_page = h.page;
+                nth = 0;
+            }
+            out.push(SearchHitDto {
+                page: h.page as u32,
+                nth_on_page: nth,
+                rects: h
+                    .rects
+                    .iter()
+                    .map(|r| TextRectDto { x: r.x as f64, y: r.y as f64, width: r.width as f64, height: r.height as f64 })
+                    .collect(),
+                before: h.before,
+                matched: h.matched,
+                after: h.after,
+            });
+            nth += 1;
+        }
+        Ok(out)
+    }
+
+    /// Remplace toutes les occurrences (ou seulement `targets`, liste de (page, rang)).
+    /// La modification reste en mémoire jusqu'à `save_as`.
+    pub fn replace(
+        &mut self,
+        query: String,
+        replacement: String,
+        options: SearchOptionsDto,
+        targets: Option<Vec<SearchHitDto>>,
+    ) -> anyhow::Result<ReplaceReportDto> {
+        let targets: Option<Vec<ReplaceTarget>> = targets.map(|t| {
+            t.iter().map(|h| ReplaceTarget { page: h.page as usize, nth: h.nth_on_page as usize }).collect()
+        });
+        let r = self.inner.replace(&query, &replacement, &options.into(), targets.as_deref())?;
+        Ok(ReplaceReportDto {
+            replaced: r.replaced as u32,
+            substituted: r.substituted as u32,
+            pages: r.pages.iter().map(|p| *p as u32).collect(),
+        })
+    }
+
+    /// Modifications non enregistrées ?
+    #[frb(sync, getter)]
+    pub fn is_modified(&self) -> bool {
+        self.inner.is_modified()
+    }
+
+    #[frb(sync)]
+    pub fn signature_info(&self) -> SignatureInfoDto {
+        let s = self.inner.signature_info();
+        SignatureInfoDto { signed: s.signed, signatures: s.signatures as u32 }
+    }
+
+    /// Enregistre le document (mise à jour incrémentale : la révision signée reste intacte).
+    pub fn save_as(&mut self, path: String) -> anyhow::Result<()> {
+        Ok(self.inner.save_as(&path)?)
     }
 }

@@ -25,6 +25,10 @@ pub enum DawalError {
     System(String),
     #[error("Moteur de rendu indisponible : {0}")]
     EngineUnavailable(String),
+    #[error("Recherche invalide : {0}")]
+    InvalidQuery(String),
+    #[error("Modification impossible : {0}")]
+    Edit(String),
     #[error("Erreur de structure PDF : {0}")]
     Structure(#[from] lopdf::Error),
 }

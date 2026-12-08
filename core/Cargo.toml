@@ -24,6 +24,8 @@ serde_json = "1"
 # Rien n'est lié à la compilation : sans la DLL, Dawal reste 100 % Rust (hayro).
 pdfium-render = { version = "0.9", optional = true, default-features = false, features = ["pdfium_latest", "thread_safe", "image_latest"] }
 image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
+regex = "1.13.2"
+unicode-normalization = "0.1.26"
 
 [target.'cfg(windows)'.dependencies]
 # Accès au registre Windows (association .pdf, « applications par défaut »), Rust pur.

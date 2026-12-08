@@ -1,8 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::engine::{EnginePreference, RenderBackend, RenderEngine, open_engine};
 use crate::error::{DawalError, Result, io_err};
+use crate::matcher::{Matcher, SearchOptions};
+use crate::replace::{ReplaceReport, ReplaceTarget, SignatureInfo, document_signature_info, replace_text};
+use crate::text::{SearchHit, TextIndex};
 
 /// Taille d'une page en points PDF (1 pt = 1/72 de pouce), rotation déjà appliquée.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +30,11 @@ pub struct PdfDocument {
     path: Option<PathBuf>,
     data: Arc<Vec<u8>>,
     engine: Box<dyn RenderEngine>,
+    pref: EnginePreference,
+    /// Texte extrait, calculé à la première recherche puis gardé en cache.
+    text: Mutex<Option<Arc<TextIndex>>>,
+    /// Modifications non enregistrées.
+    modified: bool,
 }
 
 impl PdfDocument {
@@ -52,7 +60,7 @@ impl PdfDocument {
     pub fn from_bytes_with(bytes: Vec<u8>, pref: EnginePreference) -> Result<Self> {
         let data = Arc::new(bytes);
         let engine = open_engine(data.clone(), pref)?;
-        Ok(Self { path: None, data, engine })
+        Ok(Self { path: None, data, engine, pref, text: Mutex::new(None), modified: false })
     }
 
     /// Moteur réellement utilisé (utile pour l'afficher dans l'interface).
@@ -107,6 +115,70 @@ impl PdfDocument {
             scale = max_width as f32 / size.width.max(1.0);
         }
         self.engine.render(index, scale)
+    }
+}
+
+impl PdfDocument {
+    /// Texte de toutes les pages avec positions (extrait une seule fois).
+    pub fn text_index(&self) -> Result<Arc<TextIndex>> {
+        let mut guard = self.text.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(index) = guard.as_ref() {
+            return Ok(index.clone());
+        }
+        let index = Arc::new(TextIndex::extract(self.data.clone())?);
+        *guard = Some(index.clone());
+        Ok(index)
+    }
+
+    /// Recherche dans tout le document (au plus `limit` résultats).
+    pub fn search(&self, query: &str, options: &SearchOptions, limit: usize) -> Result<Vec<SearchHit>> {
+        let matcher = Matcher::new(query, options)?;
+        Ok(self.text_index()?.search(&matcher, limit))
+    }
+
+    /// Remplace du texte dans le document en mémoire. Rien n'est écrit sur le disque
+    /// avant [`Self::save_as`].
+    pub fn replace(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        options: &SearchOptions,
+        targets: Option<&[ReplaceTarget]>,
+    ) -> Result<ReplaceReport> {
+        let (bytes, report) = replace_text(&self.data, query, replacement, options, targets)?;
+        if report.replaced > 0 {
+            self.reload(bytes)?;
+            self.modified = true;
+        }
+        Ok(report)
+    }
+
+    fn reload(&mut self, bytes: Vec<u8>) -> Result<()> {
+        let data = Arc::new(bytes);
+        self.engine = open_engine(data.clone(), self.pref)?;
+        self.data = data;
+        *self.text.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(())
+    }
+
+    pub fn is_modified(&self) -> bool {
+        self.modified
+    }
+
+    /// Signatures numériques du document.
+    pub fn signature_info(&self) -> SignatureInfo {
+        document_signature_info(&self.data)
+    }
+
+    /// Enregistre le document (écriture atomique : fichier temporaire puis renommage).
+    pub fn save_as(&mut self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        let tmp = path.with_extension("pdf.dawal-tmp");
+        std::fs::write(&tmp, self.data.as_slice()).map_err(io_err(&tmp))?;
+        std::fs::rename(&tmp, path).map_err(io_err(path))?;
+        self.path = Some(path.to_path_buf());
+        self.modified = false;
+        Ok(())
     }
 }
 

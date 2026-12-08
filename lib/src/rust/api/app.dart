@@ -9,32 +9,50 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`
 
-Future<List<RecentFileDto>> recentFiles() => RustLib.instance.api.crateApiAppRecentFiles();
+Future<List<RecentFileDto>> recentFiles() =>
+    RustLib.instance.api.crateApiAppRecentFiles();
 
 Future<void> recentTouch({required String path, required int pageCount}) =>
-    RustLib.instance.api.crateApiAppRecentTouch(path: path, pageCount: pageCount);
+    RustLib.instance.api.crateApiAppRecentTouch(
+      path: path,
+      pageCount: pageCount,
+    );
 
-Future<void> recentSetFavorite({required String path, required bool favorite}) =>
-    RustLib.instance.api.crateApiAppRecentSetFavorite(path: path, favorite: favorite);
+Future<void> recentSetFavorite({
+  required String path,
+  required bool favorite,
+}) => RustLib.instance.api.crateApiAppRecentSetFavorite(
+  path: path,
+  favorite: favorite,
+);
 
-Future<void> recentRemove({required String path}) => RustLib.instance.api.crateApiAppRecentRemove(path: path);
+Future<void> recentRemove({required String path}) =>
+    RustLib.instance.api.crateApiAppRecentRemove(path: path);
 
 /// Efface l'historique (les favoris sont conservés).
 Future<void> recentClear() => RustLib.instance.api.crateApiAppRecentClear();
 
-PdfHandlerStatusDto pdfHandlerState() => RustLib.instance.api.crateApiAppPdfHandlerState();
+PdfHandlerStatusDto pdfHandlerState() =>
+    RustLib.instance.api.crateApiAppPdfHandlerState();
 
 /// Enregistre l'exécutable courant comme lecteur PDF puis ouvre la page des Paramètres Windows
 /// où l'utilisateur confirme « Dawal PDF » comme application par défaut.
-Future<void> makeDefaultPdfApp() => RustLib.instance.api.crateApiAppMakeDefaultPdfApp();
+Future<void> makeDefaultPdfApp() =>
+    RustLib.instance.api.crateApiAppMakeDefaultPdfApp();
 
-Future<void> removePdfAssociation() => RustLib.instance.api.crateApiAppRemovePdfAssociation();
+Future<void> removePdfAssociation() =>
+    RustLib.instance.api.crateApiAppRemovePdfAssociation();
 
 /// Miniature PNG de la première page de `path`, mise en cache sur disque
 /// (`%APPDATA%\DawalPDF\thumbs`). La clé tient compte de la date de modification :
 /// si le PDF change, une nouvelle miniature est produite.
-Future<Uint8List> fileThumbnail({required String path, required int maxWidth}) =>
-    RustLib.instance.api.crateApiAppFileThumbnail(path: path, maxWidth: maxWidth);
+Future<Uint8List> fileThumbnail({
+  required String path,
+  required int maxWidth,
+}) => RustLib.instance.api.crateApiAppFileThumbnail(
+  path: path,
+  maxWidth: maxWidth,
+);
 
 /// État de l'association .pdf sous Windows.
 class PdfHandlerStatusDto {
@@ -42,10 +60,15 @@ class PdfHandlerStatusDto {
   final bool registered;
   final bool isDefault;
 
-  const PdfHandlerStatusDto({required this.supported, required this.registered, required this.isDefault});
+  const PdfHandlerStatusDto({
+    required this.supported,
+    required this.registered,
+    required this.isDefault,
+  });
 
   @override
-  int get hashCode => supported.hashCode ^ registered.hashCode ^ isDefault.hashCode;
+  int get hashCode =>
+      supported.hashCode ^ registered.hashCode ^ isDefault.hashCode;
 
   @override
   bool operator ==(Object other) =>

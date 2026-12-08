@@ -178,18 +178,51 @@ class _RecentsView extends StatelessWidget {
             const SizedBox(height: 20),
             if (!favoritesOnly) ...[
               if (wide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Expanded(child: _RecommendedCard()),
-                    const SizedBox(width: 20),
-                    SizedBox(width: 340, height: 330, child: _SidePromoCard(app: app)),
-                  ],
+                Builder(
+                  builder: (context) {
+                    // Largeur intérieure de la carte Outils = zone - marges - colonne de droite.
+                    final cardInner = c.maxWidth - 64 - 20 - _sideColumnWidth - 48;
+                    final layout = _ToolsLayout.forWidth(cardInner);
+                    return SizedBox(
+                      height: layout.cardHeight,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _RecommendedCard(layout: layout)),
+                          const SizedBox(width: 20),
+                          SizedBox(
+                            width: _sideColumnWidth,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: _DefaultAppCard(app: app)),
+                                const SizedBox(height: 20),
+                                const Expanded(child: _TipsCard()),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 )
               else ...[
-                const _RecommendedCard(),
+                SizedBox(
+                  height: _ToolsLayout.forWidth(c.maxWidth - 64 - 48).cardHeight,
+                  child: _RecommendedCard(layout: _ToolsLayout.forWidth(c.maxWidth - 64 - 48)),
+                ),
                 const SizedBox(height: 20),
-                _SidePromoCard(app: app),
+                SizedBox(
+                  height: 230,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: _DefaultAppCard(app: app)),
+                      const SizedBox(width: 20),
+                      const Expanded(child: _TipsCard()),
+                    ],
+                  ),
+                ),
               ],
               const SizedBox(height: 32),
             ],
@@ -209,8 +242,39 @@ class _RecentsView extends StatelessWidget {
   }
 }
 
+const double _sideColumnWidth = 340;
+
+/// Géométrie de la carte « Outils recommandés », calculée une fois pour que toutes les cartes
+/// de la rangée aient exactement la même hauteur.
+class _ToolsLayout {
+  const _ToolsLayout({required this.innerWidth, required this.cols, required this.showOpenCard});
+
+  static const double tileHeight = 150;
+  static const double gap = 8;
+  static const double openCardWidth = 220;
+
+  final double innerWidth;
+  final int cols;
+  final bool showOpenCard;
+
+  factory _ToolsLayout.forWidth(double innerWidth) {
+    final showOpen = innerWidth > 760;
+    final grid = innerWidth - (showOpen ? openCardWidth + 16 : 0);
+    return _ToolsLayout(innerWidth: innerWidth, cols: grid > 780 ? 3 : 2, showOpenCard: showOpen);
+  }
+
+  double get gridWidth => innerWidth - (showOpenCard ? openCardWidth + 16 : 0);
+  double get tileWidth => (gridWidth - (cols - 1) * gap) / cols;
+  int get rows => (recommendedTools.length / cols).ceil();
+  double get gridHeight => rows * tileHeight + (rows - 1) * gap;
+
+  /// Marges (22 + 22) + titre (24) + espace (16) + grille.
+  double get cardHeight => 22 + 24 + 16 + gridHeight + 22;
+}
+
 class _RecommendedCard extends StatelessWidget {
-  const _RecommendedCard();
+  const _RecommendedCard({required this.layout});
+  final _ToolsLayout layout;
 
   @override
   Widget build(BuildContext context) {
@@ -221,48 +285,47 @@ class _RecommendedCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Outils recommandés pour vous',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            SizedBox(
+              height: 24,
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Outils recommandés pour vous',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                    ),
                   ),
-                ),
-                LinkText('Voir tous les outils', onTap: () => app.showHome(HomeSection.allTools)),
-              ],
+                  LinkText('Voir tous les outils', onTap: () => app.showHome(HomeSection.allTools)),
+                ],
+              ),
             ),
             const SizedBox(height: 16),
-            LayoutBuilder(
-              builder: (context, c) {
-                final openCardWidth = c.maxWidth > 760 ? 220.0 : 0.0;
-                final gridWidth = c.maxWidth - openCardWidth - (openCardWidth > 0 ? 16 : 0);
-                final cols = gridWidth > 780 ? 3 : 2;
-                final tileWidth = (gridWidth - (cols - 1) * 8) / cols;
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: gridWidth,
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final k in recommendedTools)
-                            SizedBox(
-                              width: tileWidth,
-                              child: ToolTile(tool: toolInfo(k), onOpen: () => app.openTool(k)),
-                            ),
-                        ],
-                      ),
+            SizedBox(
+              height: layout.gridHeight,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: layout.gridWidth,
+                    child: Wrap(
+                      spacing: _ToolsLayout.gap,
+                      runSpacing: _ToolsLayout.gap,
+                      children: [
+                        for (final k in recommendedTools)
+                          SizedBox(
+                            width: layout.tileWidth,
+                            height: _ToolsLayout.tileHeight,
+                            child: ToolTile(tool: toolInfo(k), onOpen: () => app.openTool(k)),
+                          ),
+                      ],
                     ),
-                    if (openCardWidth > 0) ...[
-                      const SizedBox(width: 16),
-                      SizedBox(width: openCardWidth, height: 250, child: const _OpenFileCard()),
-                    ],
+                  ),
+                  if (layout.showOpenCard) ...[
+                    const SizedBox(width: 16),
+                    const SizedBox(width: _ToolsLayout.openCardWidth, child: _OpenFileCard()),
                   ],
-                );
-              },
+                ],
+              ),
             ),
           ],
         ),
@@ -309,24 +372,23 @@ class _OpenFileCard extends StatelessWidget {
   }
 }
 
-/// Carte de droite : propose de faire de Dawal PDF le lecteur par défaut (Windows),
-/// sinon rappelle les raccourcis utiles.
-class _SidePromoCard extends StatelessWidget {
-  const _SidePromoCard({required this.app});
+/// Carte « Lecteur par défaut » : propose de faire de Dawal PDF le lecteur des .pdf (Windows).
+class _DefaultAppCard extends StatelessWidget {
+  const _DefaultAppCard({required this.app});
   final AppState app;
 
   @override
   Widget build(BuildContext context) {
     final palette = DawalPalette.of(context);
     final state = pdfHandlerState();
-    final askDefault = state.supported && !state.isDefault;
+    final done = state.supported && state.isDefault;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
           Positioned(
-            right: -55,
-            bottom: -55,
+            right: -50,
+            bottom: -50,
             child: Container(
               width: 130,
               height: 130,
@@ -337,35 +399,116 @@ class _SidePromoCard extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 24, 48, 24),
+            padding: const EdgeInsets.fromLTRB(24, 22, 56, 22),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const DawalLogo(size: 40),
-                const SizedBox(height: 20),
-                Text(
-                  askDefault ? 'Ouvrez tous vos PDF avec Dawal' : 'Astuces',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                Row(
+                  children: [
+                    const DawalLogo(size: 32),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        done ? 'Lecteur PDF par défaut' : 'Ouvrez tous vos PDF avec Dawal',
+                        style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  askDefault
-                      ? 'Faites de Dawal PDF votre lecteur par défaut : un double-clic sur un PDF '
-                            'dans l\'Explorateur l\'ouvrira directement ici.'
-                      : 'Ctrl+O pour ouvrir, Ctrl+W pour fermer un onglet, Ctrl+molette pour zoomer. '
-                            'Vous pouvez aussi glisser des PDF dans la fenêtre.',
-                  style: TextStyle(color: palette.muted, height: 1.4),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: Text(
+                    !state.supported
+                        ? 'Sous Windows, Dawal peut devenir votre lecteur PDF : un double-clic sur un fichier l\'ouvre ici.'
+                        : done
+                        ? 'Dawal PDF ouvre vos fichiers PDF. Un double-clic dans l\'Explorateur les affiche ici.'
+                        : 'Un double-clic sur un PDF dans l\'Explorateur l\'ouvrira directement dans Dawal.',
+                    style: TextStyle(color: palette.muted, height: 1.4),
+                    overflow: TextOverflow.fade,
+                  ),
                 ),
-                const SizedBox(height: 20),
-                if (askDefault)
+                if (state.supported && !done)
                   OutlinedButton(
                     onPressed: () => setAsDefaultPdfApp(context),
                     child: const Text('Définir par défaut'),
+                  )
+                else if (done)
+                  const Row(
+                    children: [
+                      Icon(LucideIcons.circleCheck, color: Color(0xFF6CC24A), size: 20),
+                      SizedBox(width: 8),
+                      Text('Activé'),
+                    ],
                   ),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Carte « Astuces » : raccourcis clavier utiles.
+class _TipsCard extends StatelessWidget {
+  const _TipsCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DawalPalette.of(context);
+    Widget tip(String keys, String what) => Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: palette.surfaceHigh,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: palette.border),
+            ),
+            child: Text(keys, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              what,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: palette.muted),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 22, 24, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(LucideIcons.lightbulb, color: Color(0xFFF2B53A), size: 22),
+                SizedBox(width: 10),
+                Text('Astuces', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Expanded(
+              child: ClipRect(
+                child: Column(
+                  children: [
+                    tip('Ctrl + O', 'Ouvrir un PDF'),
+                    tip('Glisser', 'Déposez des PDF dans la fenêtre'),
+                    tip('Ctrl + molette', 'Zoomer dans le document'),
+                    tip('Ctrl + W', 'Fermer l\'onglet'),
+                    tip('Ctrl + Tab', 'Onglet suivant'),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
