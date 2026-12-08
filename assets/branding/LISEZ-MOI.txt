@@ -1,8 +1,6 @@
 Logo de Dawal PDF
 =================
 
-1. Placez votre logo ici sous le nom « logo.png » (carré, idéalement 512 x 512, fond transparent).
-   Il remplace automatiquement l'icône provisoire dans l'application (accueil, barre, À propos).
-
-2. Pour l'icône de l'exécutable Windows (barre des tâches, Explorateur), remplacez aussi
-   windows/runner/resources/app_icon.ico (format .ico multi-tailles : 16, 32, 48, 256 px).
+- logo.png (512 x 512, fond transparent) : logo affiché dans l'application (accueil, barre, À propos).
+- windows/runner/resources/app_icon.ico : icône de l'exécutable Windows (16 à 256 px).
+- docs/branding/ : logo 1024 px et planche d'identité visuelle (pour GitHub).

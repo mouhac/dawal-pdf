@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 /// Couleurs de marque Dawal PDF. À ajuster quand le logo définitif sera prêt.
 abstract final class DawalColors {
-  static const brand = Color(0xFFE5483B); // rouge Dawal
+  static const brand = Color(0xFF7A2BEB); // violet Dawal (logo)
   static const link = Color(0xFF4EA1FF);
 
   // Thème sombre (par défaut, comme les lecteurs PDF pro).

@@ -1,4 +1,8 @@
-# Dawal PDF
+<p align="center"><img src="docs/branding/logo-1024.png" width="160" alt="Logo Dawal PDF"></p>
+
+<h1 align="center">Dawal PDF</h1>
+
+<p align="center"><img src="docs/branding/identite-visuelle.png" width="720" alt="Identité visuelle de Dawal PDF"></p>
 
 Lecteur et éditeur PDF natif pour Windows. **Cœur 100 % Rust**, interface **Flutter**,
 reliés par [flutter_rust_bridge](https://github.com/fzyzcjy/flutter_rust_bridge) 2.13.
