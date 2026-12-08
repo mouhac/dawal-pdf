@@ -10,8 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`
 
 /// `true` si pdfium.dll a été trouvé (sinon seul hayro est utilisable).
-bool pdfiumAvailable() =>
-    RustLib.instance.api.crateApiDocumentPdfiumAvailable();
+bool pdfiumAvailable() => RustLib.instance.api.crateApiDocumentPdfiumAvailable();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>>
 abstract class DawalDocument implements RustOpaqueInterface {
@@ -19,13 +18,8 @@ abstract class DawalDocument implements RustOpaqueInterface {
   String get engineLabel;
 
   /// Ouvre un PDF depuis son chemin (exécuté hors du thread UI).
-  static Future<DawalDocument> open({
-    required String path,
-    required EngineChoice engine,
-  }) => RustLib.instance.api.crateApiDocumentDawalDocumentOpen(
-    path: path,
-    engine: engine,
-  );
+  static Future<DawalDocument> open({required String path, required EngineChoice engine}) =>
+      RustLib.instance.api.crateApiDocumentDawalDocumentOpen(path: path, engine: engine);
 
   int get pageCount;
 
@@ -34,16 +28,10 @@ abstract class DawalDocument implements RustOpaqueInterface {
   String? get path;
 
   /// Rend la page `index` (0-indexée). `scale` 1.0 = 72 DPI.
-  Future<RenderedPageDto> renderPage({
-    required int index,
-    required double scale,
-  });
+  Future<RenderedPageDto> renderPage({required int index, required double scale});
 
   /// Miniature d'au plus `max_width` pixels de large.
-  Future<RenderedPageDto> renderThumbnail({
-    required int index,
-    required int maxWidth,
-  });
+  Future<RenderedPageDto> renderThumbnail({required int index, required int maxWidth});
 
   bool get usesPdfium;
 }
@@ -81,11 +69,7 @@ class RenderedPageDto {
   final int height;
   final Uint8List png;
 
-  const RenderedPageDto({
-    required this.width,
-    required this.height,
-    required this.png,
-  });
+  const RenderedPageDto({required this.width, required this.height, required this.png});
 
   @override
   int get hashCode => width.hashCode ^ height.hashCode ^ png.hashCode;

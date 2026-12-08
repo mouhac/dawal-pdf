@@ -1,0 +1,139 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+/// Outils disponibles (ou prévus) dans Dawal PDF.
+enum ToolKind {
+  merge,
+  split,
+  edit,
+  organize,
+  fillSign,
+  compress,
+  create,
+  export,
+  protect,
+  ocr,
+  watermark,
+  compare,
+}
+
+class ToolInfo {
+  const ToolInfo({
+    required this.kind,
+    required this.title,
+    required this.description,
+    required this.icon,
+    required this.color,
+    this.available = false,
+  });
+
+  final ToolKind kind;
+  final String title;
+  final String description;
+  final IconData icon;
+  final Color color;
+
+  /// `false` : affiché avec le badge « Bientôt », pas encore cliquable.
+  final bool available;
+}
+
+const tools = <ToolInfo>[
+  ToolInfo(
+    kind: ToolKind.merge,
+    title: 'Fusionner des fichiers',
+    description: 'Combiner plusieurs PDF en un seul document, dans l\'ordre de votre choix.',
+    icon: LucideIcons.combine,
+    color: Color(0xFF8B7CF6),
+    available: true,
+  ),
+  ToolInfo(
+    kind: ToolKind.split,
+    title: 'Diviser un PDF',
+    description: 'Découper un document par plages de pages ou par paquets de N pages.',
+    icon: LucideIcons.scissors,
+    color: Color(0xFF39B5A4),
+    available: true,
+  ),
+  ToolInfo(
+    kind: ToolKind.edit,
+    title: 'Modifier un PDF',
+    description: 'Modifier ou ajouter du texte, des images, des liens.',
+    icon: LucideIcons.squarePen,
+    color: Color(0xFFE5483B),
+  ),
+  ToolInfo(
+    kind: ToolKind.organize,
+    title: 'Organiser les pages',
+    description: 'Supprimer, faire pivoter, extraire, insérer ou réorganiser des pages.',
+    icon: LucideIcons.layoutGrid,
+    color: Color(0xFF6CC24A),
+  ),
+  ToolInfo(
+    kind: ToolKind.fillSign,
+    title: 'Remplir et signer',
+    description: 'Remplir des formulaires et ajouter votre signature ou vos initiales.',
+    icon: LucideIcons.signature,
+    color: Color(0xFFB678F0),
+  ),
+  ToolInfo(
+    kind: ToolKind.compress,
+    title: 'Compresser un PDF',
+    description: 'Réduire la taille du fichier pour l\'envoyer plus facilement.',
+    icon: LucideIcons.fileArchive,
+    color: Color(0xFFF2A33A),
+  ),
+  ToolInfo(
+    kind: ToolKind.create,
+    title: 'Créer un PDF',
+    description: 'Créer un PDF à partir d\'images ou de documents.',
+    icon: LucideIcons.filePlus,
+    color: Color(0xFFE5483B),
+  ),
+  ToolInfo(
+    kind: ToolKind.export,
+    title: 'Exporter un PDF',
+    description: 'Convertir en images, en texte ou en document Word.',
+    icon: LucideIcons.fileOutput,
+    color: Color(0xFF4EA1FF),
+  ),
+  ToolInfo(
+    kind: ToolKind.protect,
+    title: 'Protéger un PDF',
+    description: 'Ajouter un mot de passe et limiter l\'impression ou la copie.',
+    icon: LucideIcons.lockKeyhole,
+    color: Color(0xFF9AA0AA),
+  ),
+  ToolInfo(
+    kind: ToolKind.ocr,
+    title: 'Reconnaître le texte (OCR)',
+    description: 'Rendre un document scanné consultable et copiable.',
+    icon: LucideIcons.scanText,
+    color: Color(0xFF2FB1D6),
+  ),
+  ToolInfo(
+    kind: ToolKind.watermark,
+    title: 'Filigrane et numéros',
+    description: 'Ajouter un filigrane, un en-tête, un pied de page ou des numéros de page.',
+    icon: LucideIcons.stamp,
+    color: Color(0xFFE3679A),
+  ),
+  ToolInfo(
+    kind: ToolKind.compare,
+    title: 'Comparer des fichiers',
+    description: 'Repérer les différences entre deux versions d\'un PDF.',
+    icon: LucideIcons.gitCompare,
+    color: Color(0xFF7BA4F5),
+  ),
+];
+
+ToolInfo toolInfo(ToolKind kind) => tools.firstWhere((t) => t.kind == kind);
+
+/// Les six outils mis en avant sur la page d'accueil.
+const recommendedTools = [
+  ToolKind.merge,
+  ToolKind.split,
+  ToolKind.edit,
+  ToolKind.organize,
+  ToolKind.fillSign,
+  ToolKind.compress,
+];

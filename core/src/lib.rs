@@ -16,9 +16,16 @@ mod engine;
 mod error;
 mod ops;
 mod ranges;
+mod recents;
+mod system;
 
 pub use document::{PageSize, PdfDocument, RenderedPage};
 pub use engine::{EnginePreference, RenderBackend, RenderEngine, pdfium_available};
 pub use error::{DawalError, Result};
 pub use ops::{merge_pdfs, merge_pdfs_bytes, split_every, split_pdf};
 pub use ranges::{PageRange, parse_page_ranges};
+pub use recents::{MAX_RECENTS, RecentFile, RecentStore, config_dir};
+pub use system::{
+    APP_NAME, PROG_ID, PdfHandlerStatus, open_default_apps_settings, pdf_handler_status, register_pdf_handler,
+    unregister_pdf_handler,
+};

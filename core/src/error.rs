@@ -21,6 +21,8 @@ pub enum DawalError {
     NothingToDo,
     #[error("Échec du rendu de la page : {0}")]
     Render(String),
+    #[error("Intégration système : {0}")]
+    System(String),
     #[error("Moteur de rendu indisponible : {0}")]
     EngineUnavailable(String),
     #[error("Erreur de structure PDF : {0}")]

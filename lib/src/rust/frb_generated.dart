@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/app.dart';
 import 'api/document.dart';
 import 'api/tools.dart';
 
@@ -10,8 +11,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'frb_generated.dart';
-import 'frb_generated.io.dart'
-    if (dart.library.js_interop) 'frb_generated.web.dart';
+import 'frb_generated.io.dart' if (dart.library.js_interop) 'frb_generated.web.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -50,12 +50,10 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   static void dispose() => instance.disposeImpl();
 
   @override
-  ApiImplConstructor<RustLibApiImpl, RustLibWire> get apiImplConstructor =>
-      RustLibApiImpl.new;
+  ApiImplConstructor<RustLibApiImpl, RustLibWire> get apiImplConstructor => RustLibApiImpl.new;
 
   @override
-  WireConstructor<RustLibWire> get wireConstructor =>
-      RustLibWire.fromExternalLibrary;
+  WireConstructor<RustLibWire> get wireConstructor => RustLibWire.fromExternalLibrary;
 
   @override
   Future<void> executeRustInitializers() async {
@@ -63,28 +61,24 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   }
 
   @override
-  ExternalLibraryLoaderConfig get defaultExternalLibraryLoaderConfig =>
-      kDefaultExternalLibraryLoaderConfig;
+  ExternalLibraryLoaderConfig get defaultExternalLibraryLoaderConfig => kDefaultExternalLibraryLoaderConfig;
 
   @override
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 316997178;
+  int get rustContentHash => 1795266188;
 
-  static const kDefaultExternalLibraryLoaderConfig =
-      ExternalLibraryLoaderConfig(
-        stem: 'rust_lib_dawal_pdf',
-        ioDirectory: 'rust/target/release/',
-        webPrefix: 'pkg/',
-        wasmBindgenName: 'wasm_bindgen',
-      );
+  static const kDefaultExternalLibraryLoaderConfig = ExternalLibraryLoaderConfig(
+    stem: 'rust_lib_dawal_pdf',
+    ioDirectory: 'rust/target/release/',
+    webPrefix: 'pkg/',
+    wasmBindgenName: 'wasm_bindgen',
+  );
 }
 
 abstract class RustLibApi extends BaseApi {
-  String crateApiDocumentDawalDocumentEngineLabel({
-    required DawalDocument that,
-  });
+  String crateApiDocumentDawalDocumentEngineLabel({required DawalDocument that});
 
   Future<DawalDocument> crateApiDocumentDawalDocumentOpen({
     required String path,
@@ -93,9 +87,7 @@ abstract class RustLibApi extends BaseApi {
 
   int crateApiDocumentDawalDocumentPageCount({required DawalDocument that});
 
-  List<PageSizeDto> crateApiDocumentDawalDocumentPageSizes({
-    required DawalDocument that,
-  });
+  List<PageSizeDto> crateApiDocumentDawalDocumentPageSizes({required DawalDocument that});
 
   String? crateApiDocumentDawalDocumentPath({required DawalDocument that});
 
@@ -113,14 +105,29 @@ abstract class RustLibApi extends BaseApi {
 
   bool crateApiDocumentDawalDocumentUsesPdfium({required DawalDocument that});
 
+  Future<Uint8List> crateApiAppFileThumbnail({required String path, required int maxWidth});
+
   Future<void> crateApiInitApp();
 
-  Future<int> crateApiToolsMergePdfs({
-    required List<String> inputs,
-    required String output,
-  });
+  Future<void> crateApiAppMakeDefaultPdfApp();
+
+  Future<int> crateApiToolsMergePdfs({required List<String> inputs, required String output});
+
+  PdfHandlerStatusDto crateApiAppPdfHandlerState();
 
   bool crateApiDocumentPdfiumAvailable();
+
+  Future<void> crateApiAppRecentClear();
+
+  Future<List<RecentFileDto>> crateApiAppRecentFiles();
+
+  Future<void> crateApiAppRecentRemove({required String path});
+
+  Future<void> crateApiAppRecentSetFavorite({required String path, required bool favorite});
+
+  Future<void> crateApiAppRecentTouch({required String path, required int pageCount});
+
+  Future<void> crateApiAppRemovePdfAssociation();
 
   Future<List<String>> crateApiToolsSplitPdfByRanges({
     required String input,
@@ -134,19 +141,13 @@ abstract class RustLibApi extends BaseApi {
     required String outDir,
   });
 
-  String? crateApiToolsValidateRanges({
-    required String ranges,
-    required int pageCount,
-  });
+  String? crateApiToolsValidateRanges({required String ranges, required int pageCount});
 
-  RustArcIncrementStrongCountFnType
-  get rust_arc_increment_strong_count_DawalDocument;
+  RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_DawalDocument;
 
-  RustArcDecrementStrongCountFnType
-  get rust_arc_decrement_strong_count_DawalDocument;
+  RustArcDecrementStrongCountFnType get rust_arc_decrement_strong_count_DawalDocument;
 
-  CrossPlatformFinalizerArg
-  get rust_arc_decrement_strong_count_DawalDocumentPtr;
+  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_DawalDocumentPtr;
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -158,9 +159,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
-  String crateApiDocumentDawalDocumentEngineLabel({
-    required DawalDocument that,
-  }) {
+  String crateApiDocumentDawalDocumentEngineLabel({required DawalDocument that}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
@@ -171,10 +170,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
         },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_String,
-          decodeErrorData: null,
-        ),
+        codec: SseCodec(decodeSuccessData: sse_decode_String, decodeErrorData: null),
         constMeta: kCrateApiDocumentDawalDocumentEngineLabelConstMeta,
         argValues: [that],
         apiImpl: this,
@@ -183,10 +179,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiDocumentDawalDocumentEngineLabelConstMeta =>
-      const TaskConstMeta(
-        debugName: "DawalDocument_engine_label",
-        argNames: ["that"],
-      );
+      const TaskConstMeta(debugName: "DawalDocument_engine_label", argNames: ["that"]);
 
   @override
   Future<DawalDocument> crateApiDocumentDawalDocumentOpen({
@@ -199,12 +192,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(path, serializer);
           sse_encode_engine_choice(engine, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 2,
-            port: port_,
-          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -219,10 +207,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiDocumentDawalDocumentOpenConstMeta =>
-      const TaskConstMeta(
-        debugName: "DawalDocument_open",
-        argNames: ["path", "engine"],
-      );
+      const TaskConstMeta(debugName: "DawalDocument_open", argNames: ["path", "engine"]);
 
   @override
   int crateApiDocumentDawalDocumentPageCount({required DawalDocument that}) {
@@ -236,10 +221,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
         },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_u_32,
-          decodeErrorData: null,
-        ),
+        codec: SseCodec(decodeSuccessData: sse_decode_u_32, decodeErrorData: null),
         constMeta: kCrateApiDocumentDawalDocumentPageCountConstMeta,
         argValues: [that],
         apiImpl: this,
@@ -248,15 +230,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiDocumentDawalDocumentPageCountConstMeta =>
-      const TaskConstMeta(
-        debugName: "DawalDocument_page_count",
-        argNames: ["that"],
-      );
+      const TaskConstMeta(debugName: "DawalDocument_page_count", argNames: ["that"]);
 
   @override
-  List<PageSizeDto> crateApiDocumentDawalDocumentPageSizes({
-    required DawalDocument that,
-  }) {
+  List<PageSizeDto> crateApiDocumentDawalDocumentPageSizes({required DawalDocument that}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
@@ -267,10 +244,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
         },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_list_page_size_dto,
-          decodeErrorData: null,
-        ),
+        codec: SseCodec(decodeSuccessData: sse_decode_list_page_size_dto, decodeErrorData: null),
         constMeta: kCrateApiDocumentDawalDocumentPageSizesConstMeta,
         argValues: [that],
         apiImpl: this,
@@ -279,10 +253,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiDocumentDawalDocumentPageSizesConstMeta =>
-      const TaskConstMeta(
-        debugName: "DawalDocument_page_sizes",
-        argNames: ["that"],
-      );
+      const TaskConstMeta(debugName: "DawalDocument_page_sizes", argNames: ["that"]);
 
   @override
   String? crateApiDocumentDawalDocumentPath({required DawalDocument that}) {
@@ -296,10 +267,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
         },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_opt_String,
-          decodeErrorData: null,
-        ),
+        codec: SseCodec(decodeSuccessData: sse_decode_opt_String, decodeErrorData: null),
         constMeta: kCrateApiDocumentDawalDocumentPathConstMeta,
         argValues: [that],
         apiImpl: this,
@@ -326,12 +294,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_u_32(index, serializer);
           sse_encode_f_64(scale, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 6,
-            port: port_,
-          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_rendered_page_dto,
@@ -345,10 +308,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiDocumentDawalDocumentRenderPageConstMeta =>
-      const TaskConstMeta(
-        debugName: "DawalDocument_render_page",
-        argNames: ["that", "index", "scale"],
-      );
+      const TaskConstMeta(debugName: "DawalDocument_render_page", argNames: ["that", "index", "scale"]);
 
   @override
   Future<RenderedPageDto> crateApiDocumentDawalDocumentRenderThumbnail({
@@ -366,12 +326,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_u_32(index, serializer);
           sse_encode_u_32(maxWidth, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 7,
-            port: port_,
-          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_rendered_page_dto,
@@ -384,11 +339,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiDocumentDawalDocumentRenderThumbnailConstMeta =>
-      const TaskConstMeta(
-        debugName: "DawalDocument_render_thumbnail",
-        argNames: ["that", "index", "maxWidth"],
-      );
+  TaskConstMeta get kCrateApiDocumentDawalDocumentRenderThumbnailConstMeta => const TaskConstMeta(
+    debugName: "DawalDocument_render_thumbnail",
+    argNames: ["that", "index", "maxWidth"],
+  );
 
   @override
   bool crateApiDocumentDawalDocumentUsesPdfium({required DawalDocument that}) {
@@ -402,10 +356,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
         },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_bool,
-          decodeErrorData: null,
-        ),
+        codec: SseCodec(decodeSuccessData: sse_decode_bool, decodeErrorData: null),
         constMeta: kCrateApiDocumentDawalDocumentUsesPdfiumConstMeta,
         argValues: [that],
         apiImpl: this,
@@ -414,10 +365,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiDocumentDawalDocumentUsesPdfiumConstMeta =>
-      const TaskConstMeta(
-        debugName: "DawalDocument_uses_pdfium",
-        argNames: ["that"],
-      );
+      const TaskConstMeta(debugName: "DawalDocument_uses_pdfium", argNames: ["that"]);
+
+  @override
+  Future<Uint8List> crateApiAppFileThumbnail({required String path, required int maxWidth}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          sse_encode_u_32(maxWidth, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9, port: port_);
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiAppFileThumbnailConstMeta,
+        argValues: [path, maxWidth],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppFileThumbnailConstMeta =>
+      const TaskConstMeta(debugName: "file_thumbnail", argNames: ["path", "maxWidth"]);
 
   @override
   Future<void> crateApiInitApp() {
@@ -425,17 +397,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 9,
-            port: port_,
-          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10, port: port_);
         },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
-          decodeErrorData: null,
-        ),
+        codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: null),
         constMeta: kCrateApiInitAppConstMeta,
         argValues: [],
         apiImpl: this,
@@ -443,31 +407,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiInitAppConstMeta =>
-      const TaskConstMeta(debugName: "init_app", argNames: []);
+  TaskConstMeta get kCrateApiInitAppConstMeta => const TaskConstMeta(debugName: "init_app", argNames: []);
 
   @override
-  Future<int> crateApiToolsMergePdfs({
-    required List<String> inputs,
-    required String output,
-  }) {
+  Future<void> crateApiAppMakeDefaultPdfApp() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11, port: port_);
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
+        constMeta: kCrateApiAppMakeDefaultPdfAppConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppMakeDefaultPdfAppConstMeta =>
+      const TaskConstMeta(debugName: "make_default_pdf_app", argNames: []);
+
+  @override
+  Future<int> crateApiToolsMergePdfs({required List<String> inputs, required String output}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_list_String(inputs, serializer);
           sse_encode_String(output, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 10,
-            port: port_,
-          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12, port: port_);
         },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_u_32,
-          decodeErrorData: sse_decode_AnyhowException,
-        ),
+        codec: SseCodec(decodeSuccessData: sse_decode_u_32, decodeErrorData: sse_decode_AnyhowException),
         constMeta: kCrateApiToolsMergePdfsConstMeta,
         argValues: [inputs, output],
         apiImpl: this,
@@ -475,10 +446,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiToolsMergePdfsConstMeta => const TaskConstMeta(
-    debugName: "merge_pdfs",
-    argNames: ["inputs", "output"],
-  );
+  TaskConstMeta get kCrateApiToolsMergePdfsConstMeta =>
+      const TaskConstMeta(debugName: "merge_pdfs", argNames: ["inputs", "output"]);
+
+  @override
+  PdfHandlerStatusDto crateApiAppPdfHandlerState() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_pdf_handler_status_dto, decodeErrorData: null),
+        constMeta: kCrateApiAppPdfHandlerStateConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppPdfHandlerStateConstMeta =>
+      const TaskConstMeta(debugName: "pdf_handler_state", argNames: []);
 
   @override
   bool crateApiDocumentPdfiumAvailable() {
@@ -486,12 +474,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
         },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_bool,
-          decodeErrorData: null,
-        ),
+        codec: SseCodec(decodeSuccessData: sse_decode_bool, decodeErrorData: null),
         constMeta: kCrateApiDocumentPdfiumAvailableConstMeta,
         argValues: [],
         apiImpl: this,
@@ -501,6 +486,125 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiDocumentPdfiumAvailableConstMeta =>
       const TaskConstMeta(debugName: "pdfium_available", argNames: []);
+
+  @override
+  Future<void> crateApiAppRecentClear() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15, port: port_);
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
+        constMeta: kCrateApiAppRecentClearConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppRecentClearConstMeta =>
+      const TaskConstMeta(debugName: "recent_clear", argNames: []);
+
+  @override
+  Future<List<RecentFileDto>> crateApiAppRecentFiles() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16, port: port_);
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_list_recent_file_dto, decodeErrorData: null),
+        constMeta: kCrateApiAppRecentFilesConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppRecentFilesConstMeta =>
+      const TaskConstMeta(debugName: "recent_files", argNames: []);
+
+  @override
+  Future<void> crateApiAppRecentRemove({required String path}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17, port: port_);
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
+        constMeta: kCrateApiAppRecentRemoveConstMeta,
+        argValues: [path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppRecentRemoveConstMeta =>
+      const TaskConstMeta(debugName: "recent_remove", argNames: ["path"]);
+
+  @override
+  Future<void> crateApiAppRecentSetFavorite({required String path, required bool favorite}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          sse_encode_bool(favorite, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18, port: port_);
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
+        constMeta: kCrateApiAppRecentSetFavoriteConstMeta,
+        argValues: [path, favorite],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppRecentSetFavoriteConstMeta =>
+      const TaskConstMeta(debugName: "recent_set_favorite", argNames: ["path", "favorite"]);
+
+  @override
+  Future<void> crateApiAppRecentTouch({required String path, required int pageCount}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          sse_encode_u_32(pageCount, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19, port: port_);
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
+        constMeta: kCrateApiAppRecentTouchConstMeta,
+        argValues: [path, pageCount],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppRecentTouchConstMeta =>
+      const TaskConstMeta(debugName: "recent_touch", argNames: ["path", "pageCount"]);
+
+  @override
+  Future<void> crateApiAppRemovePdfAssociation() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20, port: port_);
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
+        constMeta: kCrateApiAppRemovePdfAssociationConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppRemovePdfAssociationConstMeta =>
+      const TaskConstMeta(debugName: "remove_pdf_association", argNames: []);
 
   @override
   Future<List<String>> crateApiToolsSplitPdfByRanges({
@@ -515,12 +619,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(input, serializer);
           sse_encode_String(ranges, serializer);
           sse_encode_String(outDir, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 12,
-            port: port_,
-          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_String,
@@ -534,10 +633,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiToolsSplitPdfByRangesConstMeta =>
-      const TaskConstMeta(
-        debugName: "split_pdf_by_ranges",
-        argNames: ["input", "ranges", "outDir"],
-      );
+      const TaskConstMeta(debugName: "split_pdf_by_ranges", argNames: ["input", "ranges", "outDir"]);
 
   @override
   Future<List<String>> crateApiToolsSplitPdfEvery({
@@ -552,12 +648,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(input, serializer);
           sse_encode_u_32(every, serializer);
           sse_encode_String(outDir, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 13,
-            port: port_,
-          );
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_String,
@@ -570,28 +661,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiToolsSplitPdfEveryConstMeta => const TaskConstMeta(
-    debugName: "split_pdf_every",
-    argNames: ["input", "every", "outDir"],
-  );
+  TaskConstMeta get kCrateApiToolsSplitPdfEveryConstMeta =>
+      const TaskConstMeta(debugName: "split_pdf_every", argNames: ["input", "every", "outDir"]);
 
   @override
-  String? crateApiToolsValidateRanges({
-    required String ranges,
-    required int pageCount,
-  }) {
+  String? crateApiToolsValidateRanges({required String ranges, required int pageCount}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(ranges, serializer);
           sse_encode_u_32(pageCount, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
         },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_opt_String,
-          decodeErrorData: null,
-        ),
+        codec: SseCodec(decodeSuccessData: sse_decode_opt_String, decodeErrorData: null),
         constMeta: kCrateApiToolsValidateRangesConstMeta,
         argValues: [ranges, pageCount],
         apiImpl: this,
@@ -600,17 +683,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiToolsValidateRangesConstMeta =>
-      const TaskConstMeta(
-        debugName: "validate_ranges",
-        argNames: ["ranges", "pageCount"],
-      );
+      const TaskConstMeta(debugName: "validate_ranges", argNames: ["ranges", "pageCount"]);
 
-  RustArcIncrementStrongCountFnType
-  get rust_arc_increment_strong_count_DawalDocument => wire
+  RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_DawalDocument => wire
       .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument;
 
-  RustArcDecrementStrongCountFnType
-  get rust_arc_decrement_strong_count_DawalDocument => wire
+  RustArcDecrementStrongCountFnType get rust_arc_decrement_strong_count_DawalDocument => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument;
 
   @protected
@@ -638,8 +716,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  DawalDocument
-  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+  DawalDocument dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     dynamic raw,
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -677,6 +754,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
+  }
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
@@ -695,6 +778,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RecentFileDto> dco_decode_list_recent_file_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_recent_file_dto).toList();
+  }
+
+  @protected
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
@@ -704,11 +793,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PageSizeDto dco_decode_page_size_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
-    return PageSizeDto(
-      width: dco_decode_f_64(arr[0]),
-      height: dco_decode_f_64(arr[1]),
+    if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return PageSizeDto(width: dco_decode_f_64(arr[0]), height: dco_decode_f_64(arr[1]));
+  }
+
+  @protected
+  PdfHandlerStatusDto dco_decode_pdf_handler_status_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3) throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return PdfHandlerStatusDto(
+      supported: dco_decode_bool(arr[0]),
+      registered: dco_decode_bool(arr[1]),
+      isDefault: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  RecentFileDto dco_decode_recent_file_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7) throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return RecentFileDto(
+      path: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      sizeBytes: dco_decode_u_64(arr[2]),
+      pageCount: dco_decode_u_32(arr[3]),
+      lastOpened: dco_decode_i_64(arr[4]),
+      favorite: dco_decode_bool(arr[5]),
+      exists: dco_decode_bool(arr[6]),
     );
   }
 
@@ -716,8 +829,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RenderedPageDto dco_decode_rendered_page_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 3) throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return RenderedPageDto(
       width: dco_decode_u_32(arr[0]),
       height: dco_decode_u_32(arr[1]),
@@ -729,6 +841,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int dco_decode_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
+  }
+
+  @protected
+  BigInt dco_decode_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeU64(raw);
   }
 
   @protected
@@ -781,8 +899,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  DawalDocument
-  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+  DawalDocument sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -825,6 +942,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
+  }
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -837,9 +960,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<PageSizeDto> sse_decode_list_page_size_dto(
-    SseDeserializer deserializer,
-  ) {
+  List<PageSizeDto> sse_decode_list_page_size_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -855,6 +976,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
     return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
+  List<RecentFileDto> sse_decode_list_recent_file_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RecentFileDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_recent_file_dto(deserializer));
+    }
+    return ans_;
   }
 
   @protected
@@ -877,6 +1010,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PdfHandlerStatusDto sse_decode_pdf_handler_status_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_supported = sse_decode_bool(deserializer);
+    var var_registered = sse_decode_bool(deserializer);
+    var var_isDefault = sse_decode_bool(deserializer);
+    return PdfHandlerStatusDto(
+      supported: var_supported,
+      registered: var_registered,
+      isDefault: var_isDefault,
+    );
+  }
+
+  @protected
+  RecentFileDto sse_decode_recent_file_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_path = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_sizeBytes = sse_decode_u_64(deserializer);
+    var var_pageCount = sse_decode_u_32(deserializer);
+    var var_lastOpened = sse_decode_i_64(deserializer);
+    var var_favorite = sse_decode_bool(deserializer);
+    var var_exists = sse_decode_bool(deserializer);
+    return RecentFileDto(
+      path: var_path,
+      name: var_name,
+      sizeBytes: var_sizeBytes,
+      pageCount: var_pageCount,
+      lastOpened: var_lastOpened,
+      favorite: var_favorite,
+      exists: var_exists,
+    );
+  }
+
+  @protected
   RenderedPageDto sse_decode_rendered_page_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_width = sse_decode_u_32(deserializer);
@@ -889,6 +1056,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int sse_decode_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint32();
+  }
+
+  @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getBigUint64();
   }
 
   @protected
@@ -909,51 +1082,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_AnyhowException(
-    AnyhowException self,
-    SseSerializer serializer,
-  ) {
+  void sse_encode_AnyhowException(AnyhowException self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.message, serializer);
   }
 
   @protected
-  void
-  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+  void sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     DawalDocument self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_usize(
-      (self as DawalDocumentImpl).frbInternalSseEncode(move: true),
-      serializer,
-    );
+    sse_encode_usize((self as DawalDocumentImpl).frbInternalSseEncode(move: true), serializer);
   }
 
   @protected
-  void
-  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+  void sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     DawalDocument self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_usize(
-      (self as DawalDocumentImpl).frbInternalSseEncode(move: false),
-      serializer,
-    );
+    sse_encode_usize((self as DawalDocumentImpl).frbInternalSseEncode(move: false), serializer);
   }
 
   @protected
-  void
-  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+  void sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
     DawalDocument self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_usize(
-      (self as DawalDocumentImpl).frbInternalSseEncode(move: null),
-      serializer,
-    );
+    sse_encode_usize((self as DawalDocumentImpl).frbInternalSseEncode(move: null), serializer);
   }
 
   @protected
@@ -987,6 +1145,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putPlatformInt64(self);
+  }
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
@@ -996,10 +1160,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_list_page_size_dto(
-    List<PageSizeDto> self,
-    SseSerializer serializer,
-  ) {
+  void sse_encode_list_page_size_dto(List<PageSizeDto> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -1008,13 +1169,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_list_prim_u_8_strict(
-    Uint8List self,
-    SseSerializer serializer,
-  ) {
+  void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     serializer.buffer.putUint8List(self);
+  }
+
+  @protected
+  void sse_encode_list_recent_file_dto(List<RecentFileDto> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_recent_file_dto(item, serializer);
+    }
   }
 
   @protected
@@ -1035,10 +1202,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_rendered_page_dto(
-    RenderedPageDto self,
-    SseSerializer serializer,
-  ) {
+  void sse_encode_pdf_handler_status_dto(PdfHandlerStatusDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.supported, serializer);
+    sse_encode_bool(self.registered, serializer);
+    sse_encode_bool(self.isDefault, serializer);
+  }
+
+  @protected
+  void sse_encode_recent_file_dto(RecentFileDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.path, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_u_64(self.sizeBytes, serializer);
+    sse_encode_u_32(self.pageCount, serializer);
+    sse_encode_i_64(self.lastOpened, serializer);
+    sse_encode_bool(self.favorite, serializer);
+    sse_encode_bool(self.exists, serializer);
+  }
+
+  @protected
+  void sse_encode_rendered_page_dto(RenderedPageDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.width, serializer);
     sse_encode_u_32(self.height, serializer);
@@ -1049,6 +1233,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint32(self);
+  }
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putBigUint64(self);
   }
 
   @protected
@@ -1072,55 +1262,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 @sealed
 class DawalDocumentImpl extends RustOpaque implements DawalDocument {
   // Not to be used by end users
-  DawalDocumentImpl.frbInternalDcoDecode(List<dynamic> wire)
-    : super.frbInternalDcoDecode(wire, _kStaticData);
+  DawalDocumentImpl.frbInternalDcoDecode(List<dynamic> wire) : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   DawalDocumentImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
     : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
-    rustArcIncrementStrongCount:
-        RustLib.instance.api.rust_arc_increment_strong_count_DawalDocument,
-    rustArcDecrementStrongCount:
-        RustLib.instance.api.rust_arc_decrement_strong_count_DawalDocument,
-    rustArcDecrementStrongCountPtr:
-        RustLib.instance.api.rust_arc_decrement_strong_count_DawalDocumentPtr,
+    rustArcIncrementStrongCount: RustLib.instance.api.rust_arc_increment_strong_count_DawalDocument,
+    rustArcDecrementStrongCount: RustLib.instance.api.rust_arc_decrement_strong_count_DawalDocument,
+    rustArcDecrementStrongCountPtr: RustLib.instance.api.rust_arc_decrement_strong_count_DawalDocumentPtr,
   );
 
   /// Nom lisible du moteur réellement utilisé, ex. « hayro (Rust) ».
-  String get engineLabel =>
-      RustLib.instance.api.crateApiDocumentDawalDocumentEngineLabel(that: this);
+  String get engineLabel => RustLib.instance.api.crateApiDocumentDawalDocumentEngineLabel(that: this);
 
-  int get pageCount =>
-      RustLib.instance.api.crateApiDocumentDawalDocumentPageCount(that: this);
+  int get pageCount => RustLib.instance.api.crateApiDocumentDawalDocumentPageCount(that: this);
 
-  List<PageSizeDto> pageSizes() =>
-      RustLib.instance.api.crateApiDocumentDawalDocumentPageSizes(that: this);
+  List<PageSizeDto> pageSizes() => RustLib.instance.api.crateApiDocumentDawalDocumentPageSizes(that: this);
 
-  String? get path =>
-      RustLib.instance.api.crateApiDocumentDawalDocumentPath(that: this);
+  String? get path => RustLib.instance.api.crateApiDocumentDawalDocumentPath(that: this);
 
   /// Rend la page `index` (0-indexée). `scale` 1.0 = 72 DPI.
-  Future<RenderedPageDto> renderPage({
-    required int index,
-    required double scale,
-  }) => RustLib.instance.api.crateApiDocumentDawalDocumentRenderPage(
-    that: this,
-    index: index,
-    scale: scale,
-  );
+  Future<RenderedPageDto> renderPage({required int index, required double scale}) =>
+      RustLib.instance.api.crateApiDocumentDawalDocumentRenderPage(that: this, index: index, scale: scale);
 
   /// Miniature d'au plus `max_width` pixels de large.
-  Future<RenderedPageDto> renderThumbnail({
-    required int index,
-    required int maxWidth,
-  }) => RustLib.instance.api.crateApiDocumentDawalDocumentRenderThumbnail(
-    that: this,
-    index: index,
-    maxWidth: maxWidth,
-  );
+  Future<RenderedPageDto> renderThumbnail({required int index, required int maxWidth}) => RustLib.instance.api
+      .crateApiDocumentDawalDocumentRenderThumbnail(that: this, index: index, maxWidth: maxWidth);
 
-  bool get usesPdfium =>
-      RustLib.instance.api.crateApiDocumentDawalDocumentUsesPdfium(that: this);
+  bool get usesPdfium => RustLib.instance.api.crateApiDocumentDawalDocumentUsesPdfium(that: this);
 }
