@@ -6,7 +6,7 @@
 #![cfg(feature = "ocr")]
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
-use dawal_core::{PdfDocument, SearchOptions, TextRect, ocr_models_available};
+use dawal_core::{DawalError, OcrMode, PdfDocument, SearchOptions, TextRect, ocr_models_available};
 use hayro::hayro_interpret::TransformExt;
 use hayro::kurbo::Affine;
 use image::{GrayImage, Luma};
@@ -74,17 +74,25 @@ struct Scan {
 
 /// Page A4 portrait (ou paysage tournée de 90° si `rotate`), dont tout le contenu est une image.
 fn scanned_pdf(font: &FontVec, rotate: bool) -> Scan {
+    scanned_pdf_with(
+        font,
+        rotate,
+        ("Facture", "numero 4521"),
+        &[
+            "Le présent document est une copie scannée.",
+            "Montant total à payer avant le 31 janvier.",
+            "Reçu à Dakar, Sénégal : merci de votre confiance !",
+        ],
+    )
+}
+
+fn scanned_pdf_with(font: &FontVec, rotate: bool, title: (&str, &str), body: &[&str]) -> Scan {
     let (w_pt, h_pt) = (595.0f32, 842.0f32);
     let (w, h) = ((w_pt * DPI / 72.0) as u32, (h_pt * DPI / 72.0) as u32);
     let mut img = GrayImage::from_pixel(w, h, Luma([255]));
     let k = DPI / 72.0;
-    let fx = draw_text(&mut img, font, "Facture", 72.0 * k, 90.0 * k, 22.0 * k);
-    draw_text(&mut img, font, "numero 4521", 72.0 * k + fx.2 + 6.0 * k, 90.0 * k, 22.0 * k);
-    let body = [
-        "Le présent document est une copie scannée.",
-        "Montant total à payer avant le 31 janvier.",
-        "Reçu à Dakar, Sénégal : merci de votre confiance !",
-    ];
+    let fx = draw_text(&mut img, font, title.0, 72.0 * k, 90.0 * k, 22.0 * k);
+    draw_text(&mut img, font, title.1, 72.0 * k + fx.2 + 6.0 * k, 90.0 * k, 22.0 * k);
     for (i, line) in body.iter().enumerate() {
         draw_text(&mut img, font, line, 72.0 * k, (160.0 + 24.0 * i as f32) * k, 13.0 * k);
     }
@@ -243,4 +251,51 @@ fn ocr_sans_pages_a_traiter() {
     let report = doc.ocr_pages(None, None).unwrap();
     assert!(report.pages_done.is_empty());
     assert!(!doc.is_modified());
+}
+
+/// « Rendre le texte modifiable » : le texte du scan devient du vrai texte visible, à la
+/// même place, et l'image d'origine est recouverte sous chaque ligne.
+#[test]
+fn ocr_texte_modifiable() {
+    let Some(font) = ready() else { return };
+    let scan = scanned_pdf(&font, false);
+    let mut doc = PdfDocument::from_bytes(scan.pdf.clone()).unwrap();
+    let before = doc.render_page(0, 1.0).unwrap();
+    let report = doc.ocr_pages_with(None, OcrMode::Editable, None).unwrap();
+    assert!(report.words >= 10);
+    assert!(doc.bytes().starts_with(&scan.pdf), "mise à jour incrémentale attendue");
+    let bytes = doc.bytes().to_vec();
+    // Vrai texte visible (mode 0) avec une police intégrée, plus de couche invisible.
+    let lo = lopdf::Document::load_mem(&bytes).unwrap();
+    let page = lo.get_pages()[&1];
+    let fonts = lo.get_page_fonts(page).unwrap();
+    assert!(fonts.contains_key(b"DawalScan".as_slice()), "police réelle attendue");
+    let text = String::from_utf8_lossy(&lo.get_page_content(page)).to_string();
+    assert!(text.contains("0 Tr") && text.contains(" re f"), "texte visible et fond recouvert attendus");
+    // Le texte est retrouvé et extrait correctement.
+    assert_eq!(doc.search("Sénégal", &SearchOptions::default(), 10).unwrap().len(), 1);
+    let hits = doc.search("Facture", &SearchOptions::default(), 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(overlap(&hits[0].rects[0], &scan.expected) > 0.5, "{:?} / {:?}", hits[0].rects[0], scan.expected);
+    // L'aspect change (texte réécrit) mais reste une page de texte noir sur blanc.
+    let after = doc.render_page(0, 1.0).unwrap();
+    assert_ne!(before.png, after.png);
+}
+
+/// Les pièces d'identité ne sont jamais réécrites ; la couche invisible reste possible.
+#[test]
+fn ocr_modifiable_refuse_piece_identite() {
+    let Some(font) = ready() else { return };
+    let scan = scanned_pdf_with(
+        &font,
+        false,
+        ("CARTE", "D'IDENTITÉ"),
+        &["Nom : DIOP", "Prénom : Awa", "Né le 01.01.1990 à Dakar"],
+    );
+    let mut doc = PdfDocument::from_bytes(scan.pdf.clone()).unwrap();
+    let err = doc.ocr_pages_with(None, OcrMode::Editable, None).unwrap_err();
+    assert!(matches!(err, DawalError::IdentityDocument), "{err:?}");
+    assert!(!doc.is_modified());
+    let report = doc.ocr_pages_with(None, OcrMode::Searchable, None).unwrap();
+    assert!(report.words > 0);
 }

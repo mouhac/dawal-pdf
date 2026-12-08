@@ -19,6 +19,8 @@ pub enum DawalError {
     WrongPassword,
     #[error("Action non autorisée par le propriétaire du document : {0}. Saisissez le mot de passe des droits.")]
     PermissionDenied(String),
+    #[error("Ce document ressemble à une pièce d'identité (carte d'identité, passeport, permis…) : Dawal ne réécrit jamais leur texte. La reconnaissance de texte simple (recherche, copie) reste possible.")]
+    IdentityDocument,
     #[error("La page {page} n'existe pas (le document a {count} page(s)).")]
     PageOutOfRange { page: usize, count: usize },
     #[error("Plage de pages invalide : « {0} ».")]

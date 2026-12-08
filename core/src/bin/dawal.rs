@@ -9,7 +9,8 @@
 //!   dawal search  fichier.pdf "requête" [--case] [--word] [--accents] [--regex]
 //!   dawal replace fichier.pdf "requête" "remplacement" sortie.pdf [options]
 //!   dawal ocr-models [dossier] [--arabe]       (télécharge les modèles OCR, ~31 Mo, +8 Mo arabe)
-//!   dawal ocr     fichier.pdf sortie.pdf [pages] (pages : "1-4,6" ; défaut : pages sans texte)
+//!   dawal ocr     fichier.pdf sortie.pdf [pages] [--modifiable]
+//!                 (pages : "1-4,6" ; défaut : pages sans texte ; --modifiable : texte réécrit, éditable)
 //!   dawal protect fichier.pdf sortie.pdf [--ouverture MDP] [--droits MDP] [--no-print] [--low-print]
 //!                 [--no-copy] [--no-modify] [--no-annotate] [--no-assemble]   (AES-256)
 //!   dawal unprotect fichier.pdf sortie.pdf MDP
@@ -155,7 +156,8 @@ fn run(args: &[String]) -> Result<()> {
         Some("ocr") => {
             let mut doc = PdfDocument::open(args.get(1).ok_or_else(usage)?)?;
             let out = args.get(2).ok_or_else(usage)?;
-            let pages: Option<Vec<usize>> = match args.get(3) {
+            let mode = if args.iter().any(|a| a == "--modifiable") { OcrMode::Editable } else { OcrMode::Searchable };
+            let pages: Option<Vec<usize>> = match args.get(3).filter(|a| !a.starts_with("--")) {
                 Some(spec) => Some(
                     parse_page_ranges(spec, doc.page_count() as u32)?
                         .iter()
@@ -166,7 +168,7 @@ fn run(args: &[String]) -> Result<()> {
             };
             let start = std::time::Instant::now();
             let mut progress = |done: usize, total: usize| eprintln!("  OCR : page {done}/{total}");
-            let report = doc.ocr_pages(pages.as_deref(), Some(&mut progress))?;
+            let report = doc.ocr_pages_with(pages.as_deref(), mode, Some(&mut progress))?;
             for p in &report.pages {
                 println!("--- page {} : {} mot(s), {} ms ---\n{}", p.page + 1, p.words.len(), p.millis, p.text());
             }

@@ -257,6 +257,18 @@ impl PdfDocument {
         pages: Option<&[usize]>,
         progress: Option<&mut dyn FnMut(usize, usize)>,
     ) -> Result<crate::ocr::OcrReport> {
+        self.ocr_pages_with(pages, crate::ocr::OcrMode::Searchable, progress)
+    }
+
+    /// Comme [`Self::ocr_pages`], avec le choix du mode : [`crate::ocr::OcrMode::Editable`]
+    /// réécrit le texte des scans en vrai texte modifiable (« Rendre le texte modifiable »).
+    #[cfg(feature = "ocr")]
+    pub fn ocr_pages_with(
+        &mut self,
+        pages: Option<&[usize]>,
+        mode: crate::ocr::OcrMode,
+        progress: Option<&mut dyn FnMut(usize, usize)>,
+    ) -> Result<crate::ocr::OcrReport> {
         self.check_modify()?;
         let targets = match pages {
             Some(p) => p.to_vec(),
@@ -267,7 +279,7 @@ impl PdfDocument {
             Some(p) => p,
             None => &mut noop,
         };
-        let (bytes, report) = crate::ocr::ocr_document(&self.data, &targets, progress)?;
+        let (bytes, report) = crate::ocr::ocr_document_with(&self.data, &targets, mode, progress)?;
         if report.words > 0 {
             self.reload(bytes)?;
             self.modified = true;

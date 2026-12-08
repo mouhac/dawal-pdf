@@ -182,7 +182,6 @@ fn pdf_text(bytes: &[u8]) -> String {
 
 impl FontRequest {
     /// Construit la demande à partir d'un nom de police seul (« ABCDEF+Calibri-Bold »).
-    #[cfg(test)]
     pub(crate) fn from_name(base: &str) -> Option<Self> {
         Self::build(base, None, None, None, None)
     }

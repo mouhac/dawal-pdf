@@ -94,6 +94,11 @@ impl Rgba<'_> {
         out
     }
 
+    /// Échantillonnage bilinéaire, accessible au reste de l'OCR.
+    pub fn sample_pub(&self, x: f32, y: f32) -> [f32; 3] {
+        self.sample(x, y)
+    }
+
     /// Moyenne d'une zone (réduction de l'image sans crénelage).
     fn area_mean(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> [f32; 3] {
         let xa = (x0.floor().max(0.0) as u32).min(self.width - 1);
