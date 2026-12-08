@@ -87,28 +87,3 @@ class OcrBanner extends StatelessWidget {
     );
   }
 }
-
-/// Demande l'accord avant de télécharger les modèles OCR (connexion parfois lente ou instable).
-Future<bool> confirmOcrModelsDownload(BuildContext context, int totalBytes) async {
-  final mo = (totalBytes / 1e6).toStringAsFixed(0);
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      icon: const Icon(LucideIcons.download, size: 32, color: DawalColors.brand),
-      title: const Text('Télécharger les modèles OCR ?'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Text(
-          'La reconnaissance de texte utilise deux modèles (environ $mo Mo), téléchargés une '
-          'seule fois. Ensuite, tout fonctionne hors ligne, sur votre ordinateur.\n\n'
-          'Les caractères accentués et l\'écriture arabe ne sont pas encore reconnus.',
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Télécharger')),
-      ],
-    ),
-  );
-  return ok ?? false;
-}

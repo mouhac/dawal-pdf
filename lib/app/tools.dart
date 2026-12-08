@@ -102,13 +102,15 @@ const tools = <ToolInfo>[
     description: 'Ajouter un mot de passe et limiter l\'impression ou la copie.',
     icon: LucideIcons.lockKeyhole,
     color: Color(0xFF9AA0AA),
+    available: true,
   ),
   ToolInfo(
     kind: ToolKind.ocr,
     title: 'Reconnaître le texte (OCR)',
-    description: 'Rendre un document scanné consultable et copiable.',
+    description: 'Rendre un document scanné consultable, copiable ou modifiable (français, arabe).',
     icon: LucideIcons.scanText,
     color: Color(0xFF2FB1D6),
+    available: true,
   ),
   ToolInfo(
     kind: ToolKind.watermark,

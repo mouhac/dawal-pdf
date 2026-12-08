@@ -1,3 +1,4 @@
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -86,12 +87,35 @@ class AppState extends ChangeNotifier {
     activate(tab);
   }
 
+  /// Outil à lancer dès l'ouverture d'un document (« Protéger », « OCR » depuis l'accueil).
+  final Map<String, ToolKind> _pendingTools = {};
+
+  ToolKind? takePendingTool(String path) => _pendingTools.remove(path.toLowerCase());
+
   void openTool(ToolKind kind, {String? initialFile}) {
+    // Outils qui travaillent sur un document ouvert : on choisit le fichier, on l'ouvre,
+    // puis le lecteur lance l'outil.
+    if (kind == ToolKind.protect || kind == ToolKind.ocr) {
+      _openToolOnFile(kind, initialFile);
+      return;
+    }
     final existing = tabs.whereType<ToolTab>().where((t) => t.kind == kind).firstOrNull;
     if (existing != null && initialFile == null) return activate(existing);
     final tab = ToolTab(kind, initialFile: initialFile);
     tabs.add(tab);
     activate(tab);
+  }
+
+  Future<void> _openToolOnFile(ToolKind kind, String? file) async {
+    final path = file ?? (await openFile(acceptedTypeGroups: const [XTypeGroup(label: 'Documents PDF', extensions: ['pdf'])]))?.path;
+    if (path == null) return;
+    _pendingTools[path.toLowerCase()] = kind;
+    final open = tabs.whereType<DocumentTab>().where((t) => _samePath(t.path, path)).firstOrNull;
+    if (open != null) {
+      // Déjà ouvert : on le rouvre pour que le lecteur lance l'outil.
+      tabs.remove(open);
+    }
+    openDocument(path);
   }
 
   void closeTab(AppTab tab) {

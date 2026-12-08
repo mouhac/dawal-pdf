@@ -17,6 +17,7 @@ import 'widgets/common.dart';
 import 'edit_layer.dart';
 import 'links_layer.dart';
 import 'ocr_banner.dart';
+import 'security_dialogs.dart';
 import 'page_cache.dart';
 import 'search_panel.dart';
 
@@ -40,6 +41,7 @@ class _ViewerPageState extends State<ViewerPage> {
   PageImageCache? _cache;
   bool _loading = true;
   Object? _openError;
+  SecurityInfoDto? _security;
 
   double _zoom = 1.0;
   bool _fitWidth = true;
@@ -127,13 +129,18 @@ class _ViewerPageState extends State<ViewerPage> {
       _openError = null;
     });
     try {
-      final doc = await DawalDocument.open(path: path, engine: engine);
+      final doc = await _openDocument(path, engine);
       if (!mounted) return;
+      if (doc == null) {
+        setState(() => _openError = 'Ce document est protégé par un mot de passe : ouverture annulée.');
+        return;
+      }
       setState(() {
         _doc = doc;
         _sizes = doc.pageSizes();
         _cache = PageImageCache(doc);
         _signature = doc.signatureInfo();
+        _security = doc.security();
         _signedEditAccepted = false;
         _modified = doc.isModified;
         _currentPage = 0;
@@ -155,10 +162,119 @@ class _ViewerPageState extends State<ViewerPage> {
       _refreshScannedPages(doc);
       _backStack.clear();
       _loadLinks(doc, withOutline: true);
+      _runPendingTool(path);
     } catch (e) {
       if (mounted) setState(() => _openError = e);
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Ouvre le PDF ; s'il est protégé, demande son mot de passe (`null` si annulé).
+  Future<DawalDocument?> _openDocument(String path, EngineChoice engine) async {
+    try {
+      return await DawalDocument.open(path: path, engine: engine);
+    } catch (e) {
+      var needs = false;
+      try {
+        needs = await pdfNeedsPassword(path: path);
+      } catch (_) {}
+      if (!needs || !mounted) rethrow;
+    }
+    final name = path.split(RegExp(r'[\\/]')).last;
+    var wrong = false;
+    while (true) {
+      if (!mounted) return null;
+      final password = await askPdfPassword(context, fileName: name, wrong: wrong);
+      if (password == null) return null;
+      try {
+        return await DawalDocument.openWithPassword(path: path, password: password, engine: engine);
+      } catch (e) {
+        if (!errorText(e).contains('Mot de passe incorrect')) rethrow;
+        wrong = true;
+      }
+    }
+  }
+
+  /// Outil choisi depuis l'accueil (« Protéger », « OCR ») sur ce fichier.
+  void _runPendingTool(String path) {
+    final tool = AppScope.read(context).takePendingTool(path);
+    if (tool == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      if (tool == ToolKind.protect) {
+        _protect();
+      } else if (tool == ToolKind.ocr) {
+        final doc = _doc;
+        if (doc == null) return;
+        final pages = (await doc.pagesWithoutText()).toList();
+        if (!mounted) return;
+        if (pages.isEmpty) {
+          showInfo(context, 'Ce document contient déjà du texte : rien à reconnaître.');
+        } else {
+          setState(() => _scannedPages = pages);
+          _runOcr();
+        }
+      }
+    });
+  }
+
+  // ---------- Protection ----------
+
+  /// Demande le mot de passe des droits d'un document limité par son propriétaire.
+  Future<bool> _unlockPermissions(DawalDocument doc) async {
+    var wrong = false;
+    while (true) {
+      if (!mounted) return false;
+      final password = await askPdfPassword(
+        context,
+        fileName: '',
+        wrong: wrong,
+        title: 'Document limité',
+        message: 'Le propriétaire de ce document a limité les actions possibles. Saisissez le mot de '
+            'passe des droits pour les débloquer.',
+      );
+      if (password == null) return false;
+      try {
+        await doc.unlockPermissions(password: password);
+        if (mounted) setState(() => _security = doc.security());
+        return true;
+      } catch (e) {
+        if (!errorText(e).contains('Mot de passe incorrect')) {
+          if (mounted) showError(context, e);
+          return false;
+        }
+        wrong = true;
+      }
+    }
+  }
+
+  /// Outil « Protéger » : mot de passe, droits, chiffrement AES-256 (appliqué à l'enregistrement).
+  Future<void> _protect() async {
+    final doc = _doc;
+    if (doc == null) return;
+    final action = await showProtectDialog(context, doc.security());
+    if (action == null || !mounted) return;
+    try {
+      switch (action) {
+        case ApplyProtection(:final options):
+          if (!await _ensureSignedEditAccepted() || !mounted) return;
+          doc.protect(options: options);
+          showInfo(context, 'Protection prête (AES 256 bits) : enregistrez pour l\'appliquer au fichier.');
+        case RemoveProtection():
+          if (!await _ensureSignedEditAccepted() || !mounted) return;
+          doc.removeProtection();
+          showInfo(context, 'Protection retirée : enregistrez pour l\'appliquer au fichier.');
+        case UnlockPermissions():
+          if (await _unlockPermissions(doc)) _protect();
+          return;
+      }
+      setState(() {
+        _security = doc.security();
+        _modified = doc.isModified;
+      });
+    } catch (e) {
+      if (mounted) showError(context, e);
     }
   }
 
@@ -302,6 +418,13 @@ class _ViewerPageState extends State<ViewerPage> {
 
   /// Avant la première modification d'un document signé, on demande confirmation.
   Future<bool> _ensureEditAllowed() async {
+    final doc = _doc;
+    if (doc != null && !doc.canModify && !await _unlockPermissions(doc)) return false;
+    if (!mounted) return false;
+    return _ensureSignedEditAccepted();
+  }
+
+  Future<bool> _ensureSignedEditAccepted() async {
     if (!_signature.signed || _signedEditAccepted) return true;
     final ok = await confirmEditSignedDocument(context, _signature.signatures);
     if (ok) _signedEditAccepted = true;
@@ -493,7 +616,8 @@ class _ViewerPageState extends State<ViewerPage> {
     if (!await _ensureEditAllowed()) return;
     if (!mounted) return;
     final models = ocrModelsInfo();
-    if (!models.available && !await confirmOcrModelsDownload(context, models.totalBytes.toInt())) return;
+    final choice = await showOcrDialog(context, models, _scannedPages.length);
+    if (choice == null || !mounted) return;
     final pages = List.of(_scannedPages);
     setState(() {
       _ocrRunning = true;
@@ -508,10 +632,14 @@ class _ViewerPageState extends State<ViewerPage> {
         setState(() => _ocrStatus = 'Téléchargement des modèles OCR…');
         await downloadOcrModels();
       }
+      if (choice.arabic && !models.arabicAvailable) {
+        if (mounted) setState(() => _ocrStatus = 'Téléchargement du modèle arabe…');
+        await downloadOcrArabic();
+      }
       for (final p in pages) {
         if (!mounted) return;
         setState(() => _ocrStatus = 'Reconnaissance du texte : page ${p + 1} (${_ocrDone + 1} sur ${pages.length})…');
-        final report = await doc.runOcr(pages: Uint32List.fromList([p]));
+        final report = await doc.runOcrMode(pages: Uint32List.fromList([p]), editable: choice.editable);
         words += report.words;
         confidence += report.meanConfidence * report.words;
         if (mounted) setState(() => _ocrDone++);
@@ -523,7 +651,8 @@ class _ViewerPageState extends State<ViewerPage> {
         words == 0
             ? 'Aucun texte reconnu sur ces pages.'
             : 'Texte reconnu : ${formatCount(words)} mots sur ${pages.length} page(s) (confiance $mean %). '
-                  'Enregistrez pour conserver la couche de texte.',
+                  '${choice.editable ? 'Le texte est modifiable avec « Modifier ». ' : ''}'
+                  'Enregistrez pour le conserver.',
       );
     } catch (e) {
       if (mounted) showError(context, e);
@@ -649,6 +778,7 @@ class _ViewerPageState extends State<ViewerPage> {
               label: 'Fusionner',
               onTap: () => AppScope.read(context).openTool(ToolKind.merge),
             ),
+            _ToolbarAction(tool: toolInfo(ToolKind.protect), label: 'Protéger', onTap: _protect),
             sep(),
             Tooltip(
               message: 'Rechercher (Ctrl+F) · Remplacer (Ctrl+H)',
@@ -675,6 +805,17 @@ class _ViewerPageState extends State<ViewerPage> {
                 ),
               ),
             ),
+            if (_security?.encrypted ?? false) ...[
+              const SizedBox(width: 6),
+              _StatusPill(
+                icon: LucideIcons.lockKeyhole,
+                label: 'Protégé',
+                color: DawalColors.brand,
+                tooltip: 'Chiffré (${_security!.method})'
+                    '${_security!.openPassword ? ' · mot de passe d\'ouverture' : ''}'
+                    '${_security!.owner ? '' : ' · actions limitées par le propriétaire'}',
+              ),
+            ],
             if (_signature.signed) ...[
               const SizedBox(width: 6),
               _StatusPill(
