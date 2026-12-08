@@ -166,8 +166,81 @@ pub struct OcrReportDto {
 pub struct OcrModelsInfoDto {
     pub available: bool,
     pub dir: String,
-    /// Taille totale des modèles en octets (~12 Mo).
+    /// Taille des modèles de base en octets (~31 Mo : détection + latin accentué).
     pub total_bytes: u64,
+    /// Modèle arabe installé.
+    pub arabic_available: bool,
+    /// Taille du modèle arabe en octets (~8 Mo).
+    pub arabic_bytes: u64,
+}
+
+/// Droits d'un document protégé (vrai = autorisé).
+#[derive(Debug, Clone, Copy)]
+pub struct PdfPermissionsDto {
+    pub print: bool,
+    pub print_high_quality: bool,
+    pub modify: bool,
+    pub copy: bool,
+    pub annotate: bool,
+    pub fill_forms: bool,
+    pub assemble: bool,
+}
+
+impl From<dawal_core::PdfPermissions> for PdfPermissionsDto {
+    fn from(p: dawal_core::PdfPermissions) -> Self {
+        Self {
+            print: p.print,
+            print_high_quality: p.print_high_quality,
+            modify: p.modify,
+            copy: p.copy,
+            annotate: p.annotate,
+            fill_forms: p.fill_forms,
+            assemble: p.assemble,
+        }
+    }
+}
+
+impl From<PdfPermissionsDto> for dawal_core::PdfPermissions {
+    fn from(p: PdfPermissionsDto) -> Self {
+        Self {
+            print: p.print,
+            print_high_quality: p.print_high_quality,
+            modify: p.modify,
+            copy: p.copy,
+            annotate: p.annotate,
+            fill_forms: p.fill_forms,
+            assemble: p.assemble,
+        }
+    }
+}
+
+/// Sécurité d'un document (outil « Protéger »).
+#[derive(Debug, Clone)]
+pub struct SecurityInfoDto {
+    pub encrypted: bool,
+    pub open_password: bool,
+    /// « AES 256 bits »…
+    pub method: String,
+    /// Droits effectifs de la personne qui a ouvert le document.
+    pub permissions: PdfPermissionsDto,
+    /// Droits enregistrés dans le fichier.
+    pub stored_permissions: PdfPermissionsDto,
+    /// Droits du propriétaire (mot de passe des droits donné ou protection posée ici).
+    pub owner: bool,
+}
+
+/// Réglages de « Protéger » : mot de passe d'ouverture, mot de passe des droits, droits.
+#[derive(Debug, Clone)]
+pub struct ProtectOptionsDto {
+    pub open_password: Option<String>,
+    pub owner_password: Option<String>,
+    pub permissions: PdfPermissionsDto,
+}
+
+/// `true` si le fichier demande un mot de passe pour s'ouvrir.
+pub fn pdf_needs_password(path: String) -> anyhow::Result<bool> {
+    let data = std::fs::read(&path)?;
+    Ok(dawal_core::pdf_needs_password(&data))
 }
 
 /// Zone cliquable d'une page. Soit `uri` est rempli (adresse web ou courriel), soit
@@ -221,11 +294,20 @@ pub fn ocr_models_info() -> OcrModelsInfoDto {
     OcrModelsInfoDto {
         available: dawal_core::ocr_models_available(),
         dir: dawal_core::models_dir().display().to_string(),
-        total_bytes: dawal_core::OCR_MODELS.iter().map(|m| m.size).sum(),
+        total_bytes: dawal_core::ocr_pack_size(dawal_core::OcrPack::Base),
+        arabic_available: dawal_core::ocr_arabic_available(),
+        arabic_bytes: dawal_core::ocr_pack_size(dawal_core::OcrPack::Arabic),
     }
 }
 
-/// Télécharge les modèles OCR manquants (~12 Mo, HTTPS). Renvoie le dossier des modèles.
+/// Télécharge le modèle arabe (~8 Mo) en plus des modèles de base.
+pub fn download_ocr_arabic() -> anyhow::Result<String> {
+    let packs = [dawal_core::OcrPack::Base, dawal_core::OcrPack::Arabic];
+    let dir = dawal_core::download_ocr_packs(None, &packs, &mut |_, _, _| {})?;
+    Ok(dir.display().to_string())
+}
+
+/// Télécharge les modèles OCR de base manquants (~31 Mo, HTTPS). Renvoie le dossier des modèles.
 /// À n'appeler que sur action explicite de l'utilisateur (connexion parfois instable).
 pub fn download_ocr_models() -> anyhow::Result<String> {
     let dir = dawal_core::download_ocr_models(None, &mut |_, _, _| {})?;
@@ -248,6 +330,52 @@ impl DawalDocument {
     /// Ouvre un PDF depuis son chemin (exécuté hors du thread UI).
     pub fn open(path: String, engine: EngineChoice) -> anyhow::Result<DawalDocument> {
         Ok(Self { inner: PdfDocument::open_with(&path, engine.into())? })
+    }
+
+    /// Ouvre un PDF protégé avec son mot de passe (d'ouverture ou des droits).
+    pub fn open_with_password(path: String, password: String, engine: EngineChoice) -> anyhow::Result<DawalDocument> {
+        Ok(Self { inner: PdfDocument::open_with_password(&path, Some(&password), engine.into())? })
+    }
+
+    /// Sécurité du document : chiffrement, mot de passe d'ouverture, droits.
+    #[frb(sync)]
+    pub fn security(&self) -> SecurityInfoDto {
+        let s = self.inner.security();
+        SecurityInfoDto {
+            encrypted: s.encrypted,
+            open_password: s.open_password,
+            method: s.method,
+            permissions: s.permissions.into(),
+            stored_permissions: s.stored_permissions.into(),
+            owner: s.owner,
+        }
+    }
+
+    /// Les droits permettent-ils de modifier le document ?
+    #[frb(sync, getter)]
+    pub fn can_modify(&self) -> bool {
+        self.inner.can_modify()
+    }
+
+    /// Protège le document (AES-256), appliqué à l'enregistrement.
+    #[frb(sync)]
+    pub fn protect(&mut self, options: ProtectOptionsDto) -> anyhow::Result<()> {
+        Ok(self.inner.protect(&dawal_core::ProtectOptions {
+            open_password: options.open_password.filter(|p| !p.is_empty()),
+            owner_password: options.owner_password.filter(|p| !p.is_empty()),
+            permissions: Some(options.permissions.into()),
+        })?)
+    }
+
+    /// Retire la protection (le fichier enregistré ne sera plus chiffré).
+    #[frb(sync)]
+    pub fn remove_protection(&mut self) -> anyhow::Result<()> {
+        Ok(self.inner.remove_protection()?)
+    }
+
+    /// Donne le mot de passe des droits : lève les restrictions pour cette session.
+    pub fn unlock_permissions(&mut self, password: String) -> anyhow::Result<()> {
+        Ok(self.inner.unlock_permissions(&password)?)
     }
 
     /// Nom lisible du moteur réellement utilisé, ex. « hayro (Rust) ».
@@ -478,9 +606,16 @@ impl DawalDocument {
     /// ajoute une couche de texte invisible (recherche, sélection). Le document est modifié
     /// en mémoire ; « Enregistrer » l'écrit. Pour afficher l'avancement, appeler page par page.
     pub fn run_ocr(&mut self, pages: Option<Vec<u32>>) -> anyhow::Result<OcrReportDto> {
+        self.run_ocr_mode(pages, false)
+    }
+
+    /// Comme `run_ocr` ; `editable` = « Rendre le texte modifiable » : les mots du scan sont
+    /// réécrits en vrai texte (refusé sur les pièces d'identité).
+    pub fn run_ocr_mode(&mut self, pages: Option<Vec<u32>>, editable: bool) -> anyhow::Result<OcrReportDto> {
         let start = std::time::Instant::now();
         let pages: Option<Vec<usize>> = pages.map(|p| p.into_iter().map(|i| i as usize).collect());
-        let report = self.inner.ocr_pages(pages.as_deref(), None)?;
+        let mode = if editable { dawal_core::OcrMode::Editable } else { dawal_core::OcrMode::Searchable };
+        let report = self.inner.ocr_pages_with(pages.as_deref(), mode, None)?;
         Ok(OcrReportDto {
             pages_done: report.pages_done.iter().map(|&p| p as u32).collect(),
             words: report.words as u32,

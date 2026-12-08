@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 345073687;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -313256739;
 
 // Section: executor
 
@@ -48,6 +48,54 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__document__DawalDocument_can_modify_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_can_modify",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Ok::<_, ()>(crate::api::document::DawalDocument::can_modify(
+                    &*api_that_guard,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__document__DawalDocument_engine_label_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -278,6 +326,47 @@ fn wire__crate__api__document__DawalDocument_open_impl(
                     (move || {
                         let output_ok =
                             crate::api::document::DawalDocument::open(api_path, api_engine)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__document__DawalDocument_open_with_password_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_open_with_password",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            let api_password = <String>::sse_decode(&mut deserializer);
+            let api_engine = <crate::api::document::EngineChoice>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::document::DawalDocument::open_with_password(
+                            api_path,
+                            api_password,
+                            api_engine,
+                        )?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -530,6 +619,109 @@ fn wire__crate__api__document__DawalDocument_path_impl(
                     Ok::<_, ()>(crate::api::document::DawalDocument::path(&*api_that_guard))?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__document__DawalDocument_protect_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_protect",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            let api_options =
+                <crate::api::document::ProtectOptionsDto>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, true,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let mut api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::document::DawalDocument::protect(
+                        &mut *api_that_guard,
+                        api_options,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
+fn wire__crate__api__document__DawalDocument_remove_protection_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_remove_protection",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, true,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let mut api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::document::DawalDocument::remove_protection(
+                        &mut *api_that_guard,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })(),
+            )
         },
     )
 }
@@ -885,6 +1077,63 @@ fn wire__crate__api__document__DawalDocument_run_ocr_impl(
         },
     )
 }
+fn wire__crate__api__document__DawalDocument_run_ocr_mode_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_run_ocr_mode",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            let api_pages = <Option<Vec<u32>>>::sse_decode(&mut deserializer);
+            let api_editable = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, true,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let mut api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::document::DawalDocument::run_ocr_mode(
+                            &mut *api_that_guard,
+                            api_pages,
+                            api_editable,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__document__DawalDocument_save_as_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1000,6 +1249,54 @@ fn wire__crate__api__document__DawalDocument_search_impl(
         },
     )
 }
+fn wire__crate__api__document__DawalDocument_security_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_security",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Ok::<_, ()>(crate::api::document::DawalDocument::security(
+                    &*api_that_guard,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__document__DawalDocument_signature_info_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -1103,6 +1400,61 @@ fn wire__crate__api__document__DawalDocument_text_lines_impl(
         },
     )
 }
+fn wire__crate__api__document__DawalDocument_unlock_permissions_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_unlock_permissions",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            let api_password = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, true,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let mut api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::document::DawalDocument::unlock_permissions(
+                            &mut *api_that_guard,
+                            api_password,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__document__DawalDocument_uses_pdfium_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -1148,6 +1500,40 @@ fn wire__crate__api__document__DawalDocument_uses_pdfium_impl(
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__document__download_ocr_arabic_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "download_ocr_arabic",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::document::download_ocr_arabic()?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
         },
     )
 }
@@ -1444,6 +1830,41 @@ fn wire__crate__api__app__pdf_handler_state_impl(
                 let output_ok = Ok::<_, ()>(crate::api::app::pdf_handler_state())?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__document__pdf_needs_password_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "pdf_needs_password",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::document::pdf_needs_password(api_path)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
         },
     )
 }
@@ -2067,10 +2488,14 @@ impl SseDecode for crate::api::document::OcrModelsInfoDto {
         let mut var_available = <bool>::sse_decode(deserializer);
         let mut var_dir = <String>::sse_decode(deserializer);
         let mut var_totalBytes = <u64>::sse_decode(deserializer);
+        let mut var_arabicAvailable = <bool>::sse_decode(deserializer);
+        let mut var_arabicBytes = <u64>::sse_decode(deserializer);
         return crate::api::document::OcrModelsInfoDto {
             available: var_available,
             dir: var_dir,
             total_bytes: var_totalBytes,
+            arabic_available: var_arabicAvailable,
+            arabic_bytes: var_arabicBytes,
         };
     }
 }
@@ -2238,6 +2663,43 @@ impl SseDecode for crate::api::app::PdfHandlerStatusDto {
     }
 }
 
+impl SseDecode for crate::api::document::PdfPermissionsDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_print = <bool>::sse_decode(deserializer);
+        let mut var_printHighQuality = <bool>::sse_decode(deserializer);
+        let mut var_modify = <bool>::sse_decode(deserializer);
+        let mut var_copy = <bool>::sse_decode(deserializer);
+        let mut var_annotate = <bool>::sse_decode(deserializer);
+        let mut var_fillForms = <bool>::sse_decode(deserializer);
+        let mut var_assemble = <bool>::sse_decode(deserializer);
+        return crate::api::document::PdfPermissionsDto {
+            print: var_print,
+            print_high_quality: var_printHighQuality,
+            modify: var_modify,
+            copy: var_copy,
+            annotate: var_annotate,
+            fill_forms: var_fillForms,
+            assemble: var_assemble,
+        };
+    }
+}
+
+impl SseDecode for crate::api::document::ProtectOptionsDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_openPassword = <Option<String>>::sse_decode(deserializer);
+        let mut var_ownerPassword = <Option<String>>::sse_decode(deserializer);
+        let mut var_permissions =
+            <crate::api::document::PdfPermissionsDto>::sse_decode(deserializer);
+        return crate::api::document::ProtectOptionsDto {
+            open_password: var_openPassword,
+            owner_password: var_ownerPassword,
+            permissions: var_permissions,
+        };
+    }
+}
+
 impl SseDecode for crate::api::app::RecentFileDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2326,6 +2788,28 @@ impl SseDecode for crate::api::document::SearchOptionsDto {
             match_accents: var_matchAccents,
             regex: var_regex,
             preserve_case: var_preserveCase,
+        };
+    }
+}
+
+impl SseDecode for crate::api::document::SecurityInfoDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_encrypted = <bool>::sse_decode(deserializer);
+        let mut var_openPassword = <bool>::sse_decode(deserializer);
+        let mut var_method = <String>::sse_decode(deserializer);
+        let mut var_permissions =
+            <crate::api::document::PdfPermissionsDto>::sse_decode(deserializer);
+        let mut var_storedPermissions =
+            <crate::api::document::PdfPermissionsDto>::sse_decode(deserializer);
+        let mut var_owner = <bool>::sse_decode(deserializer);
+        return crate::api::document::SecurityInfoDto {
+            encrypted: var_encrypted,
+            open_password: var_openPassword,
+            method: var_method,
+            permissions: var_permissions,
+            stored_permissions: var_storedPermissions,
+            owner: var_owner,
         };
     }
 }
@@ -2437,98 +2921,122 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        2 => {
+        3 => {
             wire__crate__api__document__DawalDocument_images_impl(port, ptr, rust_vec_len, data_len)
         }
-        4 => {
+        5 => {
             wire__crate__api__document__DawalDocument_links_impl(port, ptr, rust_vec_len, data_len)
         }
-        5 => wire__crate__api__document__DawalDocument_open_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__document__DawalDocument_outline_impl(
+        6 => wire__crate__api__document__DawalDocument_open_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__document__DawalDocument_open_with_password_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        9 => wire__crate__api__document__DawalDocument_pages_without_text_impl(
+        8 => wire__crate__api__document__DawalDocument_outline_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        11 => wire__crate__api__document__DawalDocument_render_page_impl(
+        11 => wire__crate__api__document__DawalDocument_pages_without_text_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        12 => wire__crate__api__document__DawalDocument_render_thumbnail_impl(
+        15 => wire__crate__api__document__DawalDocument_render_page_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        13 => wire__crate__api__document__DawalDocument_replace_impl(
+        16 => wire__crate__api__document__DawalDocument_render_thumbnail_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        14 => wire__crate__api__document__DawalDocument_replace_image_impl(
+        17 => wire__crate__api__document__DawalDocument_replace_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        15 => wire__crate__api__document__DawalDocument_replace_line_impl(
+        18 => wire__crate__api__document__DawalDocument_replace_image_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        16 => wire__crate__api__document__DawalDocument_run_ocr_impl(
+        19 => wire__crate__api__document__DawalDocument_replace_line_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        17 => wire__crate__api__document__DawalDocument_save_as_impl(
+        20 => wire__crate__api__document__DawalDocument_run_ocr_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        18 => {
+        21 => wire__crate__api__document__DawalDocument_run_ocr_mode_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        22 => wire__crate__api__document__DawalDocument_save_as_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        23 => {
             wire__crate__api__document__DawalDocument_search_impl(port, ptr, rust_vec_len, data_len)
         }
-        20 => wire__crate__api__document__DawalDocument_text_lines_impl(
+        26 => wire__crate__api__document__DawalDocument_text_lines_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        22 => {
+        27 => wire__crate__api__document__DawalDocument_unlock_permissions_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        29 => {
+            wire__crate__api__document__download_ocr_arabic_impl(port, ptr, rust_vec_len, data_len)
+        }
+        30 => {
             wire__crate__api__document__download_ocr_models_impl(port, ptr, rust_vec_len, data_len)
         }
-        23 => wire__crate__api__app__file_thumbnail_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__app__make_default_pdf_app_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__tools__merge_pdfs_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__document__open_link_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__app__recent_clear_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__app__recent_files_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__app__recent_remove_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__app__recent_set_favorite_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__app__recent_touch_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__app__remove_pdf_association_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__document__search_options_dto_default_impl(
+        31 => wire__crate__api__app__file_thumbnail_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__app__make_default_pdf_app_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__tools__merge_pdfs_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__document__open_link_impl(port, ptr, rust_vec_len, data_len),
+        39 => {
+            wire__crate__api__document__pdf_needs_password_impl(port, ptr, rust_vec_len, data_len)
+        }
+        41 => wire__crate__api__app__recent_clear_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__app__recent_files_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__app__recent_remove_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__app__recent_set_favorite_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__app__recent_touch_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__app__remove_pdf_association_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__document__search_options_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => wire__crate__api__tools__split_pdf_by_ranges_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__tools__split_pdf_every_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__tools__split_pdf_by_ranges_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__tools__split_pdf_every_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2541,28 +3049,38 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => {
+        1 => wire__crate__api__document__DawalDocument_can_modify_impl(ptr, rust_vec_len, data_len),
+        2 => {
             wire__crate__api__document__DawalDocument_engine_label_impl(ptr, rust_vec_len, data_len)
         }
-        3 => {
+        4 => {
             wire__crate__api__document__DawalDocument_is_modified_impl(ptr, rust_vec_len, data_len)
         }
-        7 => wire__crate__api__document__DawalDocument_page_count_impl(ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__document__DawalDocument_page_sizes_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__document__DawalDocument_path_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__document__DawalDocument_signature_info_impl(
+        9 => wire__crate__api__document__DawalDocument_page_count_impl(ptr, rust_vec_len, data_len),
+        10 => {
+            wire__crate__api__document__DawalDocument_page_sizes_impl(ptr, rust_vec_len, data_len)
+        }
+        12 => wire__crate__api__document__DawalDocument_path_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__document__DawalDocument_protect_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__document__DawalDocument_remove_protection_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        21 => {
+        24 => wire__crate__api__document__DawalDocument_security_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__document__DawalDocument_signature_info_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        28 => {
             wire__crate__api__document__DawalDocument_uses_pdfium_impl(ptr, rust_vec_len, data_len)
         }
-        27 => wire__crate__api__document__ocr_available_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__document__ocr_models_info_impl(ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__app__pdf_handler_state_impl(ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__document__pdfium_available_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__tools__validate_ranges_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__document__ocr_available_impl(ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__document__ocr_models_info_impl(ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__app__pdf_handler_state_impl(ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__document__pdfium_available_impl(ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__tools__validate_ranges_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2613,6 +3131,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::document::OcrModelsInfoDto {
             self.available.into_into_dart().into_dart(),
             self.dir.into_into_dart().into_dart(),
             self.total_bytes.into_into_dart().into_dart(),
+            self.arabic_available.into_into_dart().into_dart(),
+            self.arabic_bytes.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2772,6 +3292,54 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::app::PdfHandlerStatusDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::document::PdfPermissionsDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.print.into_into_dart().into_dart(),
+            self.print_high_quality.into_into_dart().into_dart(),
+            self.modify.into_into_dart().into_dart(),
+            self.copy.into_into_dart().into_dart(),
+            self.annotate.into_into_dart().into_dart(),
+            self.fill_forms.into_into_dart().into_dart(),
+            self.assemble.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::document::PdfPermissionsDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::document::PdfPermissionsDto>
+    for crate::api::document::PdfPermissionsDto
+{
+    fn into_into_dart(self) -> crate::api::document::PdfPermissionsDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::document::ProtectOptionsDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.open_password.into_into_dart().into_dart(),
+            self.owner_password.into_into_dart().into_dart(),
+            self.permissions.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::document::ProtectOptionsDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::document::ProtectOptionsDto>
+    for crate::api::document::ProtectOptionsDto
+{
+    fn into_into_dart(self) -> crate::api::document::ProtectOptionsDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::app::RecentFileDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -2889,6 +3457,31 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::document::SearchOptionsDto>
     for crate::api::document::SearchOptionsDto
 {
     fn into_into_dart(self) -> crate::api::document::SearchOptionsDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::document::SecurityInfoDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.encrypted.into_into_dart().into_dart(),
+            self.open_password.into_into_dart().into_dart(),
+            self.method.into_into_dart().into_dart(),
+            self.permissions.into_into_dart().into_dart(),
+            self.stored_permissions.into_into_dart().into_dart(),
+            self.owner.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::document::SecurityInfoDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::document::SecurityInfoDto>
+    for crate::api::document::SecurityInfoDto
+{
+    fn into_into_dart(self) -> crate::api::document::SecurityInfoDto {
         self
     }
 }
@@ -3160,6 +3753,8 @@ impl SseEncode for crate::api::document::OcrModelsInfoDto {
         <bool>::sse_encode(self.available, serializer);
         <String>::sse_encode(self.dir, serializer);
         <u64>::sse_encode(self.total_bytes, serializer);
+        <bool>::sse_encode(self.arabic_available, serializer);
+        <u64>::sse_encode(self.arabic_bytes, serializer);
     }
 }
 
@@ -3278,6 +3873,28 @@ impl SseEncode for crate::api::app::PdfHandlerStatusDto {
     }
 }
 
+impl SseEncode for crate::api::document::PdfPermissionsDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.print, serializer);
+        <bool>::sse_encode(self.print_high_quality, serializer);
+        <bool>::sse_encode(self.modify, serializer);
+        <bool>::sse_encode(self.copy, serializer);
+        <bool>::sse_encode(self.annotate, serializer);
+        <bool>::sse_encode(self.fill_forms, serializer);
+        <bool>::sse_encode(self.assemble, serializer);
+    }
+}
+
+impl SseEncode for crate::api::document::ProtectOptionsDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.open_password, serializer);
+        <Option<String>>::sse_encode(self.owner_password, serializer);
+        <crate::api::document::PdfPermissionsDto>::sse_encode(self.permissions, serializer);
+    }
+}
+
 impl SseEncode for crate::api::app::RecentFileDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3331,6 +3948,18 @@ impl SseEncode for crate::api::document::SearchOptionsDto {
         <bool>::sse_encode(self.match_accents, serializer);
         <bool>::sse_encode(self.regex, serializer);
         <bool>::sse_encode(self.preserve_case, serializer);
+    }
+}
+
+impl SseEncode for crate::api::document::SecurityInfoDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.encrypted, serializer);
+        <bool>::sse_encode(self.open_password, serializer);
+        <String>::sse_encode(self.method, serializer);
+        <crate::api::document::PdfPermissionsDto>::sse_encode(self.permissions, serializer);
+        <crate::api::document::PdfPermissionsDto>::sse_encode(self.stored_permissions, serializer);
+        <bool>::sse_encode(self.owner, serializer);
     }
 }
 

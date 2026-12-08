@@ -8,7 +8,11 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `split_target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
+
+/// `true` si le fichier demande un mot de passe pour s'ouvrir.
+Future<bool> pdfNeedsPassword({required String path}) =>
+    RustLib.instance.api.crateApiDocumentPdfNeedsPassword(path: path);
 
 /// Ouvre une adresse `https://…` ou `mailto:…` dans le navigateur / la messagerie par
 /// défaut. Les autres adresses (fichiers, programmes) sont refusées.
@@ -21,7 +25,11 @@ bool ocrAvailable() => RustLib.instance.api.crateApiDocumentOcrAvailable();
 OcrModelsInfoDto ocrModelsInfo() =>
     RustLib.instance.api.crateApiDocumentOcrModelsInfo();
 
-/// Télécharge les modèles OCR manquants (~12 Mo, HTTPS). Renvoie le dossier des modèles.
+/// Télécharge le modèle arabe (~8 Mo) en plus des modèles de base.
+Future<String> downloadOcrArabic() =>
+    RustLib.instance.api.crateApiDocumentDownloadOcrArabic();
+
+/// Télécharge les modèles OCR de base manquants (~31 Mo, HTTPS). Renvoie le dossier des modèles.
 /// À n'appeler que sur action explicite de l'utilisateur (connexion parfois instable).
 Future<String> downloadOcrModels() =>
     RustLib.instance.api.crateApiDocumentDownloadOcrModels();
@@ -32,6 +40,9 @@ bool pdfiumAvailable() =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>>
 abstract class DawalDocument implements RustOpaqueInterface {
+  /// Les droits permettent-ils de modifier le document ?
+  bool get canModify;
+
   /// Nom lisible du moteur réellement utilisé, ex. « hayro (Rust) ».
   String get engineLabel;
 
@@ -53,6 +64,17 @@ abstract class DawalDocument implements RustOpaqueInterface {
     engine: engine,
   );
 
+  /// Ouvre un PDF protégé avec son mot de passe (d'ouverture ou des droits).
+  static Future<DawalDocument> openWithPassword({
+    required String path,
+    required String password,
+    required EngineChoice engine,
+  }) => RustLib.instance.api.crateApiDocumentDawalDocumentOpenWithPassword(
+    path: path,
+    password: password,
+    engine: engine,
+  );
+
   /// Sommaire (signets) aplati ; vide si le PDF n'en a pas.
   Future<List<OutlineItemDto>> outline();
 
@@ -64,6 +86,12 @@ abstract class DawalDocument implements RustOpaqueInterface {
   Future<Uint32List> pagesWithoutText();
 
   String? get path;
+
+  /// Protège le document (AES-256), appliqué à l'enregistrement.
+  void protect({required ProtectOptionsDto options});
+
+  /// Retire la protection (le fichier enregistré ne sera plus chiffré).
+  void removeProtection();
 
   /// Rend la page `index` (0-indexée). `scale` 1.0 = 72 DPI.
   Future<RenderedPageDto> renderPage({
@@ -108,6 +136,10 @@ abstract class DawalDocument implements RustOpaqueInterface {
   /// en mémoire ; « Enregistrer » l'écrit. Pour afficher l'avancement, appeler page par page.
   Future<OcrReportDto> runOcr({Uint32List? pages});
 
+  /// Comme `run_ocr` ; `editable` = « Rendre le texte modifiable » : les mots du scan sont
+  /// réécrits en vrai texte (refusé sur les pièces d'identité).
+  Future<OcrReportDto> runOcrMode({Uint32List? pages, required bool editable});
+
   /// Enregistre le document (mise à jour incrémentale : la révision signée reste intacte).
   Future<void> saveAs({required String path});
 
@@ -118,10 +150,16 @@ abstract class DawalDocument implements RustOpaqueInterface {
     required int limit,
   });
 
+  /// Sécurité du document : chiffrement, mot de passe d'ouverture, droits.
+  SecurityInfoDto security();
+
   SignatureInfoDto signatureInfo();
 
   /// Lignes de texte éditables d'une page (outil « Modifier le texte »).
   Future<List<TextLineDto>> textLines({required int page});
+
+  /// Donne le mot de passe des droits : lève les restrictions pour cette session.
+  Future<void> unlockPermissions({required String password});
 
   bool get usesPdfium;
 }
@@ -139,17 +177,30 @@ class OcrModelsInfoDto {
   final bool available;
   final String dir;
 
-  /// Taille totale des modèles en octets (~12 Mo).
+  /// Taille des modèles de base en octets (~31 Mo : détection + latin accentué).
   final BigInt totalBytes;
+
+  /// Modèle arabe installé.
+  final bool arabicAvailable;
+
+  /// Taille du modèle arabe en octets (~8 Mo).
+  final BigInt arabicBytes;
 
   const OcrModelsInfoDto({
     required this.available,
     required this.dir,
     required this.totalBytes,
+    required this.arabicAvailable,
+    required this.arabicBytes,
   });
 
   @override
-  int get hashCode => available.hashCode ^ dir.hashCode ^ totalBytes.hashCode;
+  int get hashCode =>
+      available.hashCode ^
+      dir.hashCode ^
+      totalBytes.hashCode ^
+      arabicAvailable.hashCode ^
+      arabicBytes.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -158,7 +209,9 @@ class OcrModelsInfoDto {
           runtimeType == other.runtimeType &&
           available == other.available &&
           dir == other.dir &&
-          totalBytes == other.totalBytes;
+          totalBytes == other.totalBytes &&
+          arabicAvailable == other.arabicAvailable &&
+          arabicBytes == other.arabicBytes;
 }
 
 /// Bilan d'une reconnaissance de texte (OCR).
@@ -364,6 +417,76 @@ class PageSizeDto {
           height == other.height;
 }
 
+/// Droits d'un document protégé (vrai = autorisé).
+class PdfPermissionsDto {
+  final bool print;
+  final bool printHighQuality;
+  final bool modify;
+  final bool copy;
+  final bool annotate;
+  final bool fillForms;
+  final bool assemble;
+
+  const PdfPermissionsDto({
+    required this.print,
+    required this.printHighQuality,
+    required this.modify,
+    required this.copy,
+    required this.annotate,
+    required this.fillForms,
+    required this.assemble,
+  });
+
+  @override
+  int get hashCode =>
+      print.hashCode ^
+      printHighQuality.hashCode ^
+      modify.hashCode ^
+      copy.hashCode ^
+      annotate.hashCode ^
+      fillForms.hashCode ^
+      assemble.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PdfPermissionsDto &&
+          runtimeType == other.runtimeType &&
+          print == other.print &&
+          printHighQuality == other.printHighQuality &&
+          modify == other.modify &&
+          copy == other.copy &&
+          annotate == other.annotate &&
+          fillForms == other.fillForms &&
+          assemble == other.assemble;
+}
+
+/// Réglages de « Protéger » : mot de passe d'ouverture, mot de passe des droits, droits.
+class ProtectOptionsDto {
+  final String? openPassword;
+  final String? ownerPassword;
+  final PdfPermissionsDto permissions;
+
+  const ProtectOptionsDto({
+    this.openPassword,
+    this.ownerPassword,
+    required this.permissions,
+  });
+
+  @override
+  int get hashCode =>
+      openPassword.hashCode ^ ownerPassword.hashCode ^ permissions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProtectOptionsDto &&
+          runtimeType == other.runtimeType &&
+          openPassword == other.openPassword &&
+          ownerPassword == other.ownerPassword &&
+          permissions == other.permissions;
+}
+
 /// Page rendue en PNG.
 class RenderedPageDto {
   final int width;
@@ -521,6 +644,54 @@ class SearchOptionsDto {
           matchAccents == other.matchAccents &&
           regex == other.regex &&
           preserveCase == other.preserveCase;
+}
+
+/// Sécurité d'un document (outil « Protéger »).
+class SecurityInfoDto {
+  final bool encrypted;
+  final bool openPassword;
+
+  /// « AES 256 bits »…
+  final String method;
+
+  /// Droits effectifs de la personne qui a ouvert le document.
+  final PdfPermissionsDto permissions;
+
+  /// Droits enregistrés dans le fichier.
+  final PdfPermissionsDto storedPermissions;
+
+  /// Droits du propriétaire (mot de passe des droits donné ou protection posée ici).
+  final bool owner;
+
+  const SecurityInfoDto({
+    required this.encrypted,
+    required this.openPassword,
+    required this.method,
+    required this.permissions,
+    required this.storedPermissions,
+    required this.owner,
+  });
+
+  @override
+  int get hashCode =>
+      encrypted.hashCode ^
+      openPassword.hashCode ^
+      method.hashCode ^
+      permissions.hashCode ^
+      storedPermissions.hashCode ^
+      owner.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SecurityInfoDto &&
+          runtimeType == other.runtimeType &&
+          encrypted == other.encrypted &&
+          openPassword == other.openPassword &&
+          method == other.method &&
+          permissions == other.permissions &&
+          storedPermissions == other.storedPermissions &&
+          owner == other.owner;
 }
 
 /// État des signatures numériques.

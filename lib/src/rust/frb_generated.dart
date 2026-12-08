@@ -71,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 345073687;
+  int get rustContentHash => -313256739;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -83,6 +83,8 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  bool crateApiDocumentDawalDocumentCanModify({required DawalDocument that});
+
   String crateApiDocumentDawalDocumentEngineLabel({
     required DawalDocument that,
   });
@@ -102,6 +104,12 @@ abstract class RustLibApi extends BaseApi {
     required EngineChoice engine,
   });
 
+  Future<DawalDocument> crateApiDocumentDawalDocumentOpenWithPassword({
+    required String path,
+    required String password,
+    required EngineChoice engine,
+  });
+
   Future<List<OutlineItemDto>> crateApiDocumentDawalDocumentOutline({
     required DawalDocument that,
   });
@@ -117,6 +125,15 @@ abstract class RustLibApi extends BaseApi {
   });
 
   String? crateApiDocumentDawalDocumentPath({required DawalDocument that});
+
+  void crateApiDocumentDawalDocumentProtect({
+    required DawalDocument that,
+    required ProtectOptionsDto options,
+  });
+
+  void crateApiDocumentDawalDocumentRemoveProtection({
+    required DawalDocument that,
+  });
 
   Future<RenderedPageDto> crateApiDocumentDawalDocumentRenderPage({
     required DawalDocument that,
@@ -158,6 +175,12 @@ abstract class RustLibApi extends BaseApi {
     Uint32List? pages,
   });
 
+  Future<OcrReportDto> crateApiDocumentDawalDocumentRunOcrMode({
+    required DawalDocument that,
+    Uint32List? pages,
+    required bool editable,
+  });
+
   Future<void> crateApiDocumentDawalDocumentSaveAs({
     required DawalDocument that,
     required String path,
@@ -170,6 +193,10 @@ abstract class RustLibApi extends BaseApi {
     required int limit,
   });
 
+  SecurityInfoDto crateApiDocumentDawalDocumentSecurity({
+    required DawalDocument that,
+  });
+
   SignatureInfoDto crateApiDocumentDawalDocumentSignatureInfo({
     required DawalDocument that,
   });
@@ -179,7 +206,14 @@ abstract class RustLibApi extends BaseApi {
     required int page,
   });
 
+  Future<void> crateApiDocumentDawalDocumentUnlockPermissions({
+    required DawalDocument that,
+    required String password,
+  });
+
   bool crateApiDocumentDawalDocumentUsesPdfium({required DawalDocument that});
+
+  Future<String> crateApiDocumentDownloadOcrArabic();
 
   Future<String> crateApiDocumentDownloadOcrModels();
 
@@ -204,6 +238,8 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiDocumentOpenLink({required String url});
 
   PdfHandlerStatusDto crateApiAppPdfHandlerState();
+
+  Future<bool> crateApiDocumentPdfNeedsPassword({required String path});
 
   bool crateApiDocumentPdfiumAvailable();
 
@@ -263,6 +299,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  bool crateApiDocumentDawalDocumentCanModify({required DawalDocument that}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiDocumentDawalDocumentCanModifyConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDocumentDawalDocumentCanModifyConstMeta =>
+      const TaskConstMeta(
+        debugName: "DawalDocument_can_modify",
+        argNames: ["that"],
+      );
+
+  @override
   String crateApiDocumentDawalDocumentEngineLabel({
     required DawalDocument that,
   }) {
@@ -274,7 +339,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -308,7 +373,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -339,7 +404,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -373,7 +438,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 5,
             port: port_,
           );
         },
@@ -405,7 +470,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -428,6 +493,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<DawalDocument> crateApiDocumentDawalDocumentOpenWithPassword({
+    required String path,
+    required String password,
+    required EngineChoice engine,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          sse_encode_String(password, serializer);
+          sse_encode_engine_choice(engine, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDocumentDawalDocumentOpenWithPasswordConstMeta,
+        argValues: [path, password, engine],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDocumentDawalDocumentOpenWithPasswordConstMeta =>
+      const TaskConstMeta(
+        debugName: "DawalDocument_open_with_password",
+        argNames: ["path", "password", "engine"],
+      );
+
+  @override
   Future<List<OutlineItemDto>> crateApiDocumentDawalDocumentOutline({
     required DawalDocument that,
   }) {
@@ -442,7 +545,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 8,
             port: port_,
           );
         },
@@ -473,7 +576,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_u_32,
@@ -504,7 +607,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_page_size_dto,
@@ -538,7 +641,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 11,
             port: port_,
           );
         },
@@ -569,7 +672,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_String,
@@ -584,6 +687,70 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiDocumentDawalDocumentPathConstMeta =>
       const TaskConstMeta(debugName: "DawalDocument_path", argNames: ["that"]);
+
+  @override
+  void crateApiDocumentDawalDocumentProtect({
+    required DawalDocument that,
+    required ProtectOptionsDto options,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_protect_options_dto(options, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDocumentDawalDocumentProtectConstMeta,
+        argValues: [that, options],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDocumentDawalDocumentProtectConstMeta =>
+      const TaskConstMeta(
+        debugName: "DawalDocument_protect",
+        argNames: ["that", "options"],
+      );
+
+  @override
+  void crateApiDocumentDawalDocumentRemoveProtection({
+    required DawalDocument that,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDocumentDawalDocumentRemoveProtectionConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDocumentDawalDocumentRemoveProtectionConstMeta =>
+      const TaskConstMeta(
+        debugName: "DawalDocument_remove_protection",
+        argNames: ["that"],
+      );
 
   @override
   Future<RenderedPageDto> crateApiDocumentDawalDocumentRenderPage({
@@ -604,7 +771,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 15,
             port: port_,
           );
         },
@@ -644,7 +811,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 16,
             port: port_,
           );
         },
@@ -688,7 +855,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 17,
             port: port_,
           );
         },
@@ -730,7 +897,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 18,
             port: port_,
           );
         },
@@ -774,7 +941,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 19,
             port: port_,
           );
         },
@@ -812,7 +979,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 20,
             port: port_,
           );
         },
@@ -834,6 +1001,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<OcrReportDto> crateApiDocumentDawalDocumentRunOcrMode({
+    required DawalDocument that,
+    Uint32List? pages,
+    required bool editable,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+            that,
+            serializer,
+          );
+          sse_encode_opt_list_prim_u_32_strict(pages, serializer);
+          sse_encode_bool(editable, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ocr_report_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDocumentDawalDocumentRunOcrModeConstMeta,
+        argValues: [that, pages, editable],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDocumentDawalDocumentRunOcrModeConstMeta =>
+      const TaskConstMeta(
+        debugName: "DawalDocument_run_ocr_mode",
+        argNames: ["that", "pages", "editable"],
+      );
+
+  @override
   Future<void> crateApiDocumentDawalDocumentSaveAs({
     required DawalDocument that,
     required String path,
@@ -850,7 +1057,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 22,
             port: port_,
           );
         },
@@ -892,7 +1099,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 23,
             port: port_,
           );
         },
@@ -914,6 +1121,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  SecurityInfoDto crateApiDocumentDawalDocumentSecurity({
+    required DawalDocument that,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_security_info_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiDocumentDawalDocumentSecurityConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDocumentDawalDocumentSecurityConstMeta =>
+      const TaskConstMeta(
+        debugName: "DawalDocument_security",
+        argNames: ["that"],
+      );
+
+  @override
   SignatureInfoDto crateApiDocumentDawalDocumentSignatureInfo({
     required DawalDocument that,
   }) {
@@ -925,7 +1163,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_signature_info_dto,
@@ -961,7 +1199,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 26,
             port: port_,
           );
         },
@@ -983,6 +1221,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiDocumentDawalDocumentUnlockPermissions({
+    required DawalDocument that,
+    required String password,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDawalDocument(
+            that,
+            serializer,
+          );
+          sse_encode_String(password, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDocumentDawalDocumentUnlockPermissionsConstMeta,
+        argValues: [that, password],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDocumentDawalDocumentUnlockPermissionsConstMeta =>
+      const TaskConstMeta(
+        debugName: "DawalDocument_unlock_permissions",
+        argNames: ["that", "password"],
+      );
+
+  @override
   bool crateApiDocumentDawalDocumentUsesPdfium({required DawalDocument that}) {
     return handler.executeSync(
       SyncTask(
@@ -992,7 +1268,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -1012,6 +1288,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<String> crateApiDocumentDownloadOcrArabic() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 29,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDocumentDownloadOcrArabicConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDocumentDownloadOcrArabicConstMeta =>
+      const TaskConstMeta(debugName: "download_ocr_arabic", argNames: []);
+
+  @override
   Future<String> crateApiDocumentDownloadOcrModels() {
     return handler.executeNormal(
       NormalTask(
@@ -1020,7 +1323,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1052,7 +1355,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1081,7 +1384,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1108,7 +1411,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1140,7 +1443,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1166,7 +1469,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -1188,7 +1491,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 36)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_ocr_models_info_dto,
@@ -1214,7 +1517,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1238,7 +1541,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_pdf_handler_status_dto,
@@ -1255,12 +1558,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "pdf_handler_state", argNames: []);
 
   @override
+  Future<bool> crateApiDocumentPdfNeedsPassword({required String path}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 39,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDocumentPdfNeedsPasswordConstMeta,
+        argValues: [path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDocumentPdfNeedsPasswordConstMeta =>
+      const TaskConstMeta(debugName: "pdf_needs_password", argNames: ["path"]);
+
+  @override
   bool crateApiDocumentPdfiumAvailable() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 40)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -1285,7 +1616,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1312,7 +1643,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1340,7 +1671,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 43,
             port: port_,
           );
         },
@@ -1372,7 +1703,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 44,
             port: port_,
           );
         },
@@ -1407,7 +1738,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 45,
             port: port_,
           );
         },
@@ -1436,7 +1767,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 46,
             port: port_,
           );
         },
@@ -1463,7 +1794,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 47,
             port: port_,
           );
         },
@@ -1500,7 +1831,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 48,
             port: port_,
           );
         },
@@ -1537,7 +1868,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 49,
             port: port_,
           );
         },
@@ -1568,7 +1899,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(ranges, serializer);
           sse_encode_u_32(pageCount, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 50)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_String,
@@ -1653,6 +1984,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   double dco_decode_box_autoadd_f_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as double;
+  }
+
+  @protected
+  ProtectOptionsDto dco_decode_box_autoadd_protect_options_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_protect_options_dto(raw);
   }
 
   @protected
@@ -1761,12 +2098,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OcrModelsInfoDto dco_decode_ocr_models_info_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return OcrModelsInfoDto(
       available: dco_decode_bool(arr[0]),
       dir: dco_decode_String(arr[1]),
       totalBytes: dco_decode_u_64(arr[2]),
+      arabicAvailable: dco_decode_bool(arr[3]),
+      arabicBytes: dco_decode_u_64(arr[4]),
     );
   }
 
@@ -1890,6 +2229,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PdfPermissionsDto dco_decode_pdf_permissions_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return PdfPermissionsDto(
+      print: dco_decode_bool(arr[0]),
+      printHighQuality: dco_decode_bool(arr[1]),
+      modify: dco_decode_bool(arr[2]),
+      copy: dco_decode_bool(arr[3]),
+      annotate: dco_decode_bool(arr[4]),
+      fillForms: dco_decode_bool(arr[5]),
+      assemble: dco_decode_bool(arr[6]),
+    );
+  }
+
+  @protected
+  ProtectOptionsDto dco_decode_protect_options_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ProtectOptionsDto(
+      openPassword: dco_decode_opt_String(arr[0]),
+      ownerPassword: dco_decode_opt_String(arr[1]),
+      permissions: dco_decode_pdf_permissions_dto(arr[2]),
+    );
+  }
+
+  @protected
   RecentFileDto dco_decode_recent_file_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -1962,6 +2331,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       matchAccents: dco_decode_bool(arr[2]),
       regex: dco_decode_bool(arr[3]),
       preserveCase: dco_decode_bool(arr[4]),
+    );
+  }
+
+  @protected
+  SecurityInfoDto dco_decode_security_info_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return SecurityInfoDto(
+      encrypted: dco_decode_bool(arr[0]),
+      openPassword: dco_decode_bool(arr[1]),
+      method: dco_decode_String(arr[2]),
+      permissions: dco_decode_pdf_permissions_dto(arr[3]),
+      storedPermissions: dco_decode_pdf_permissions_dto(arr[4]),
+      owner: dco_decode_bool(arr[5]),
     );
   }
 
@@ -2120,6 +2505,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_f_64(deserializer));
+  }
+
+  @protected
+  ProtectOptionsDto sse_decode_box_autoadd_protect_options_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_protect_options_dto(deserializer));
   }
 
   @protected
@@ -2307,10 +2700,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_available = sse_decode_bool(deserializer);
     var var_dir = sse_decode_String(deserializer);
     var var_totalBytes = sse_decode_u_64(deserializer);
+    var var_arabicAvailable = sse_decode_bool(deserializer);
+    var var_arabicBytes = sse_decode_u_64(deserializer);
     return OcrModelsInfoDto(
       available: var_available,
       dir: var_dir,
       totalBytes: var_totalBytes,
+      arabicAvailable: var_arabicAvailable,
+      arabicBytes: var_arabicBytes,
     );
   }
 
@@ -2473,6 +2870,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PdfPermissionsDto sse_decode_pdf_permissions_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_print = sse_decode_bool(deserializer);
+    var var_printHighQuality = sse_decode_bool(deserializer);
+    var var_modify = sse_decode_bool(deserializer);
+    var var_copy = sse_decode_bool(deserializer);
+    var var_annotate = sse_decode_bool(deserializer);
+    var var_fillForms = sse_decode_bool(deserializer);
+    var var_assemble = sse_decode_bool(deserializer);
+    return PdfPermissionsDto(
+      print: var_print,
+      printHighQuality: var_printHighQuality,
+      modify: var_modify,
+      copy: var_copy,
+      annotate: var_annotate,
+      fillForms: var_fillForms,
+      assemble: var_assemble,
+    );
+  }
+
+  @protected
+  ProtectOptionsDto sse_decode_protect_options_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_openPassword = sse_decode_opt_String(deserializer);
+    var var_ownerPassword = sse_decode_opt_String(deserializer);
+    var var_permissions = sse_decode_pdf_permissions_dto(deserializer);
+    return ProtectOptionsDto(
+      openPassword: var_openPassword,
+      ownerPassword: var_ownerPassword,
+      permissions: var_permissions,
+    );
+  }
+
+  @protected
   RecentFileDto sse_decode_recent_file_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_path = sse_decode_String(deserializer);
@@ -2552,6 +2987,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       matchAccents: var_matchAccents,
       regex: var_regex,
       preserveCase: var_preserveCase,
+    );
+  }
+
+  @protected
+  SecurityInfoDto sse_decode_security_info_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_encrypted = sse_decode_bool(deserializer);
+    var var_openPassword = sse_decode_bool(deserializer);
+    var var_method = sse_decode_String(deserializer);
+    var var_permissions = sse_decode_pdf_permissions_dto(deserializer);
+    var var_storedPermissions = sse_decode_pdf_permissions_dto(deserializer);
+    var var_owner = sse_decode_bool(deserializer);
+    return SecurityInfoDto(
+      encrypted: var_encrypted,
+      openPassword: var_openPassword,
+      method: var_method,
+      permissions: var_permissions,
+      storedPermissions: var_storedPermissions,
+      owner: var_owner,
     );
   }
 
@@ -2719,6 +3173,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_f_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_protect_options_dto(
+    ProtectOptionsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_protect_options_dto(self, serializer);
   }
 
   @protected
@@ -2894,6 +3357,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.available, serializer);
     sse_encode_String(self.dir, serializer);
     sse_encode_u_64(self.totalBytes, serializer);
+    sse_encode_bool(self.arabicAvailable, serializer);
+    sse_encode_u_64(self.arabicBytes, serializer);
   }
 
   @protected
@@ -3018,6 +3483,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_pdf_permissions_dto(
+    PdfPermissionsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.print, serializer);
+    sse_encode_bool(self.printHighQuality, serializer);
+    sse_encode_bool(self.modify, serializer);
+    sse_encode_bool(self.copy, serializer);
+    sse_encode_bool(self.annotate, serializer);
+    sse_encode_bool(self.fillForms, serializer);
+    sse_encode_bool(self.assemble, serializer);
+  }
+
+  @protected
+  void sse_encode_protect_options_dto(
+    ProtectOptionsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.openPassword, serializer);
+    sse_encode_opt_String(self.ownerPassword, serializer);
+    sse_encode_pdf_permissions_dto(self.permissions, serializer);
+  }
+
+  @protected
   void sse_encode_recent_file_dto(
     RecentFileDto self,
     SseSerializer serializer,
@@ -3078,6 +3569,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.matchAccents, serializer);
     sse_encode_bool(self.regex, serializer);
     sse_encode_bool(self.preserveCase, serializer);
+  }
+
+  @protected
+  void sse_encode_security_info_dto(
+    SecurityInfoDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.encrypted, serializer);
+    sse_encode_bool(self.openPassword, serializer);
+    sse_encode_String(self.method, serializer);
+    sse_encode_pdf_permissions_dto(self.permissions, serializer);
+    sse_encode_pdf_permissions_dto(self.storedPermissions, serializer);
+    sse_encode_bool(self.owner, serializer);
   }
 
   @protected
@@ -3170,6 +3675,10 @@ class DawalDocumentImpl extends RustOpaque implements DawalDocument {
         RustLib.instance.api.rust_arc_decrement_strong_count_DawalDocumentPtr,
   );
 
+  /// Les droits permettent-ils de modifier le document ?
+  bool get canModify =>
+      RustLib.instance.api.crateApiDocumentDawalDocumentCanModify(that: this);
+
   /// Nom lisible du moteur réellement utilisé, ex. « hayro (Rust) ».
   String get engineLabel =>
       RustLib.instance.api.crateApiDocumentDawalDocumentEngineLabel(that: this);
@@ -3202,6 +3711,14 @@ class DawalDocumentImpl extends RustOpaque implements DawalDocument {
 
   String? get path =>
       RustLib.instance.api.crateApiDocumentDawalDocumentPath(that: this);
+
+  /// Protège le document (AES-256), appliqué à l'enregistrement.
+  void protect({required ProtectOptionsDto options}) => RustLib.instance.api
+      .crateApiDocumentDawalDocumentProtect(that: this, options: options);
+
+  /// Retire la protection (le fichier enregistré ne sera plus chiffré).
+  void removeProtection() => RustLib.instance.api
+      .crateApiDocumentDawalDocumentRemoveProtection(that: this);
 
   /// Rend la page `index` (0-indexée). `scale` 1.0 = 72 DPI.
   Future<RenderedPageDto> renderPage({
@@ -3272,6 +3789,17 @@ class DawalDocumentImpl extends RustOpaque implements DawalDocument {
   Future<OcrReportDto> runOcr({Uint32List? pages}) => RustLib.instance.api
       .crateApiDocumentDawalDocumentRunOcr(that: this, pages: pages);
 
+  /// Comme `run_ocr` ; `editable` = « Rendre le texte modifiable » : les mots du scan sont
+  /// réécrits en vrai texte (refusé sur les pièces d'identité).
+  Future<OcrReportDto> runOcrMode({
+    Uint32List? pages,
+    required bool editable,
+  }) => RustLib.instance.api.crateApiDocumentDawalDocumentRunOcrMode(
+    that: this,
+    pages: pages,
+    editable: editable,
+  );
+
   /// Enregistre le document (mise à jour incrémentale : la révision signée reste intacte).
   Future<void> saveAs({required String path}) => RustLib.instance.api
       .crateApiDocumentDawalDocumentSaveAs(that: this, path: path);
@@ -3288,6 +3816,10 @@ class DawalDocumentImpl extends RustOpaque implements DawalDocument {
     limit: limit,
   );
 
+  /// Sécurité du document : chiffrement, mot de passe d'ouverture, droits.
+  SecurityInfoDto security() =>
+      RustLib.instance.api.crateApiDocumentDawalDocumentSecurity(that: this);
+
   SignatureInfoDto signatureInfo() => RustLib.instance.api
       .crateApiDocumentDawalDocumentSignatureInfo(that: this);
 
@@ -3296,6 +3828,13 @@ class DawalDocumentImpl extends RustOpaque implements DawalDocument {
       .instance
       .api
       .crateApiDocumentDawalDocumentTextLines(that: this, page: page);
+
+  /// Donne le mot de passe des droits : lève les restrictions pour cette session.
+  Future<void> unlockPermissions({required String password}) =>
+      RustLib.instance.api.crateApiDocumentDawalDocumentUnlockPermissions(
+        that: this,
+        password: password,
+      );
 
   bool get usesPdfium =>
       RustLib.instance.api.crateApiDocumentDawalDocumentUsesPdfium(that: this);

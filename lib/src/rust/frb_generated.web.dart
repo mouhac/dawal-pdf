@@ -66,6 +66,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
+  ProtectOptionsDto dco_decode_box_autoadd_protect_options_dto(dynamic raw);
+
+  @protected
   SearchOptionsDto dco_decode_box_autoadd_search_options_dto(dynamic raw);
 
   @protected
@@ -153,6 +156,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PdfHandlerStatusDto dco_decode_pdf_handler_status_dto(dynamic raw);
 
   @protected
+  PdfPermissionsDto dco_decode_pdf_permissions_dto(dynamic raw);
+
+  @protected
+  ProtectOptionsDto dco_decode_protect_options_dto(dynamic raw);
+
+  @protected
   RecentFileDto dco_decode_recent_file_dto(dynamic raw);
 
   @protected
@@ -166,6 +175,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SearchOptionsDto dco_decode_search_options_dto(dynamic raw);
+
+  @protected
+  SecurityInfoDto dco_decode_security_info_dto(dynamic raw);
 
   @protected
   SignatureInfoDto dco_decode_signature_info_dto(dynamic raw);
@@ -229,6 +241,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  ProtectOptionsDto sse_decode_box_autoadd_protect_options_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SearchOptionsDto sse_decode_box_autoadd_search_options_dto(
@@ -334,6 +351,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PdfPermissionsDto sse_decode_pdf_permissions_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProtectOptionsDto sse_decode_protect_options_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RecentFileDto sse_decode_recent_file_dto(SseDeserializer deserializer);
 
   @protected
@@ -347,6 +374,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SearchOptionsDto sse_decode_search_options_dto(SseDeserializer deserializer);
+
+  @protected
+  SecurityInfoDto sse_decode_security_info_dto(SseDeserializer deserializer);
 
   @protected
   SignatureInfoDto sse_decode_signature_info_dto(SseDeserializer deserializer);
@@ -417,6 +447,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_protect_options_dto(
+    ProtectOptionsDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_search_options_dto(
@@ -554,6 +590,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_pdf_permissions_dto(
+    PdfPermissionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_protect_options_dto(
+    ProtectOptionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_recent_file_dto(RecentFileDto self, SseSerializer serializer);
 
   @protected
@@ -574,6 +622,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_search_options_dto(
     SearchOptionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_security_info_dto(
+    SecurityInfoDto self,
     SseSerializer serializer,
   );
 

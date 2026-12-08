@@ -316,6 +316,11 @@ pub fn remove_protection(data: &[u8], password: &str) -> Result<Vec<u8>> {
     Ok(plain)
 }
 
+/// Le fichier demande-t-il un mot de passe pour s'ouvrir ?
+pub fn pdf_needs_password(data: &[u8]) -> bool {
+    is_encrypted_file(data) && matches!(unlock(data, None), Err(DawalError::PasswordRequired))
+}
+
 /// État de sécurité d'un fichier, sans mot de passe (ce que voit qui l'ouvre librement).
 pub fn security_info(data: &[u8]) -> SecurityInfo {
     if !is_encrypted_file(data) {
