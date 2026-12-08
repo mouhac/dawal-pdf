@@ -54,6 +54,15 @@ Pour activer le secours, téléchargez `pdfium-win-x64.tgz` depuis
 
 La fusion et la division utilisent [lopdf](https://github.com/J-F-Liu/lopdf).
 
+### Polices compatibles intégrées
+
+Pour modifier un texte en gardant l'aspect d'origine, Dawal cherche d'abord la police du PDF
+sur l'ordinateur. Si elle n'y est pas, il utilise une police libre livrée avec lui et
+**métriquement compatible** (mêmes largeurs de lettres) : Carlito pour Calibri, Caladea pour
+Cambria, Arimo pour Arial, Tinos pour Times New Roman, Cousine pour Courier New, et les TeX Gyre
+pour Arial Narrow, Palatino, Bookman, Century Schoolbook et Century Gothic. Liste et licences
+(SIL OFL 1.1, GUST) : [core/fonts/README.md](core/fonts/README.md).
+
 ## Lancer sur Windows
 
 Prérequis : Rust (stable, ≥ 1.92 ; `rustup update` si besoin), Flutter (≥ 3.38) avec le support Windows, et

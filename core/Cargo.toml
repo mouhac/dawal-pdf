@@ -47,7 +47,9 @@ rustls = { version = "0.23", optional = true, default-features = false, features
 winreg = "0.56"
 
 [features]
-default = ["pdfium", "ocr"]
+default = ["pdfium", "ocr", "bundled-fonts"]
+# Polices libres compatibles (Carlito, Arimo…) compilées dans le cœur, ~12 Mo.
+bundled-fonts = []
 pdfium = ["dep:pdfium-render"]
 ocr = ["dep:ocrs", "dep:rten", "dep:rten-tensor", "dep:ureq", "dep:rustls"]
 

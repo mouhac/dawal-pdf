@@ -20,6 +20,13 @@
 //! de polices de l'utilisateur), plus ceux de la variable d'environnement `DAWAL_FONT_DIR`
 //! (liste de dossiers séparés comme `PATH`). `DAWAL_SYSTEM_FONTS=0` ignore les polices du
 //! système (tests reproductibles).
+//!
+//! Polices intégrées (fonctionnalité `bundled-fonts`) : si la police d'origine n'est pas
+//! installée, on prend une police libre **métriquement compatible** livrée avec Dawal
+//! (Carlito pour Calibri, Arimo pour Arial…, voir `core/fonts/README.md`), puis celle de la
+//! même catégorie (sans empattement, avec empattement, chasse fixe). Les polices standard
+//! PDF (Helvetica…) ne servent plus qu'en dernier recours. `DAWAL_BUNDLED_FONTS=0` les
+//! désactive.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -43,6 +50,64 @@ pub(crate) struct FontRequest {
     italic: bool,
     /// Drapeau « Serif » du descripteur (repris dans le descripteur de la nouvelle police).
     serif: bool,
+    /// Catégorie générale, pour le dernier recours parmi les polices intégrées.
+    category: Category,
+}
+
+/// Grande famille d'une police.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Category {
+    Sans,
+    Serif,
+    Mono,
+}
+
+impl Category {
+    /// Devine la catégorie d'après le nom (« Garamond » → avec empattement…).
+    pub(crate) fn from_name(name: &str) -> Self {
+        let n = name.to_ascii_lowercase();
+        let n = n.split_once('+').map_or(n.as_str(), |(_, r)| r);
+        const SERIF: [&str; 14] = [
+            "times", "minion", "garamond", "georgia", "cambria", "serif", "antiqua", "palatino", "bookman", "century",
+            "caslon", "baskerville", "roman", "tinos",
+        ];
+        const MONO: [&str; 6] = ["courier", "mono", "consolas", "menlo", "cousine", "typewriter"];
+        if MONO.iter().any(|m| n.contains(m)) {
+            Self::Mono
+        } else if n.contains("centurygothic") || n.contains("century gothic") {
+            Self::Sans
+        } else if SERIF.iter().any(|m| n.contains(m)) && !n.contains("sans") {
+            Self::Serif
+        } else {
+            Self::Sans
+        }
+    }
+}
+
+/// Polices intégrées métriquement compatibles : familles d'origine (clés normalisées) →
+/// famille intégrée.
+const COMPATIBLE: &[(&[&str], &str)] = &[
+    (&["calibri"], "Carlito"),
+    (&["cambria"], "Caladea"),
+    (&["arial", "helvetica", "liberationsans", "nimbussans", "nimbussansl", "texgyreheros", "arimo"], "Arimo"),
+    (
+        &["timesnewroman", "times", "timesroman", "liberationserif", "nimbusroman", "nimbusromanno9l", "texgyretermes", "tinos"],
+        "Tinos",
+    ),
+    (&["couriernew", "courier", "liberationmono", "nimbusmono", "nimbusmonops", "nimbusmonol", "texgyrecursor", "cousine"], "Cousine"),
+    (&["arialnarrow", "helveticanarrow", "liberationsansnarrow", "nimbussansnarrow"], "TeX Gyre Heros Cn"),
+    (&["palatinolinotype", "palatino", "bookantiqua", "p052", "urwpalladio", "urwpalladiol"], "TeX Gyre Pagella"),
+    (&["bookmanoldstyle", "bookman", "itcbookman", "urwbookman", "urwbookmanl"], "TeX Gyre Bonum"),
+    (&["centuryschoolbook", "newcenturyschoolbook", "c059", "centuryschl"], "TeX Gyre Schola"),
+    (&["centurygothic", "itcavantgardegothic", "avantgarde", "avantgardegothic", "urwgothic", "urwgothicl"], "TeX Gyre Adventor"),
+];
+
+/// Famille intégrée compatible avec l'une des familles demandées.
+fn compatible_family(families: &[String], family_with_style: Option<&String>) -> Option<&'static str> {
+    // « arialnarrow » doit l'emporter sur « arial » : on teste d'abord la famille avec style.
+    let mut keys: Vec<&str> = family_with_style.map(String::as_str).into_iter().collect();
+    keys.extend(families.iter().map(String::as_str));
+    keys.iter().find_map(|k| COMPATIBLE.iter().find(|(names, _)| names.contains(k)).map(|(_, f)| *f))
 }
 
 /// Normalise un nom pour la comparaison : minuscules, lettres et chiffres seulement.
@@ -197,7 +262,15 @@ impl FontRequest {
             .or_else(|| weight_from_style(style))
             .unwrap_or(if flags & 0x40000 != 0 { 700 } else { 400 });
         let italic = italic_from_style(style) || angle.is_some_and(|a| a.abs() > 0.1) || flags & 64 != 0;
-        Some(Self { ps_names, families, family_with_style, weight, italic, serif: flags & 2 != 0 })
+        let category = if flags & 1 != 0 {
+            Category::Mono
+        } else {
+            match Category::from_name(name) {
+                Category::Sans if flags & 2 != 0 => Category::Serif,
+                c => c,
+            }
+        };
+        Some(Self { ps_names, families, family_with_style, weight, italic, serif: flags & 2 != 0, category })
     }
 }
 
@@ -209,6 +282,8 @@ pub(crate) struct SystemFont {
     family: String,
     serif: bool,
     cff: bool,
+    /// Police compatible livrée avec Dawal (et non la police d'origine installée).
+    bundled: bool,
 }
 
 impl std::fmt::Debug for SystemFont {
@@ -220,6 +295,11 @@ impl std::fmt::Debug for SystemFont {
 impl SystemFont {
     fn face(&self) -> Option<ttf_parser::Face<'_>> {
         ttf_parser::Face::parse(&self.data, self.index).ok()
+    }
+
+    /// Vrai pour une police compatible livrée avec Dawal, faux pour la police d'origine.
+    pub(crate) fn is_bundled(&self) -> bool {
+        self.bundled
     }
 
     /// Nom PostScript de la police installée.
@@ -258,8 +338,47 @@ fn database() -> &'static fontdb::Database {
                 db.load_fonts_dir(dir);
             }
         }
+        if std::env::var_os("DAWAL_BUNDLED_FONTS").is_none_or(|v| v != "0") {
+            let ids: Vec<fontdb::ID> = bundled::FILES
+                .iter()
+                .flat_map(|data| db.load_font_source(fontdb::Source::Binary(Arc::new(*data))))
+                .collect();
+            let _ = BUNDLED_IDS.set(ids);
+        }
         db
     })
+}
+
+/// Identifiants des polices intégrées dans la base.
+static BUNDLED_IDS: OnceLock<Vec<fontdb::ID>> = OnceLock::new();
+
+fn is_bundled(id: fontdb::ID) -> bool {
+    BUNDLED_IDS.get().is_some_and(|ids| ids.contains(&id))
+}
+
+/// Polices libres compilées dans le cœur (voir `core/fonts/README.md`).
+mod bundled {
+    #[cfg(feature = "bundled-fonts")]
+    macro_rules! fonts {
+        ($($f:literal),* $(,)?) => { &[$(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/", $f))),*] };
+    }
+
+    #[cfg(feature = "bundled-fonts")]
+    pub(super) const FILES: &[&[u8]] = fonts![
+        "Arimo-Regular.ttf", "Arimo-Bold.ttf", "Arimo-Italic.ttf", "Arimo-BoldItalic.ttf",
+        "Tinos-Regular.ttf", "Tinos-Bold.ttf", "Tinos-Italic.ttf", "Tinos-BoldItalic.ttf",
+        "Cousine-Regular.ttf", "Cousine-Bold.ttf", "Cousine-Italic.ttf", "Cousine-BoldItalic.ttf",
+        "Carlito-Regular.ttf", "Carlito-Bold.ttf", "Carlito-Italic.ttf", "Carlito-BoldItalic.ttf",
+        "Caladea-Regular.ttf", "Caladea-Bold.ttf", "Caladea-Italic.ttf", "Caladea-BoldItalic.ttf",
+        "texgyreheroscn-regular.otf", "texgyreheroscn-bold.otf", "texgyreheroscn-italic.otf", "texgyreheroscn-bolditalic.otf",
+        "texgyrepagella-regular.otf", "texgyrepagella-bold.otf", "texgyrepagella-italic.otf", "texgyrepagella-bolditalic.otf",
+        "texgyrebonum-regular.otf", "texgyrebonum-bold.otf", "texgyrebonum-italic.otf", "texgyrebonum-bolditalic.otf",
+        "texgyreschola-regular.otf", "texgyreschola-bold.otf", "texgyreschola-italic.otf", "texgyreschola-bolditalic.otf",
+        "texgyreadventor-regular.otf", "texgyreadventor-bold.otf", "texgyreadventor-italic.otf", "texgyreadventor-bolditalic.otf",
+    ];
+
+    #[cfg(not(feature = "bundled-fonts"))]
+    pub(super) const FILES: &[&[u8]] = &[];
 }
 
 /// Charge une police de la base et vérifie sa licence d'intégration (OS/2 `fsType`).
@@ -296,6 +415,7 @@ fn load_face(id: fontdb::ID, serif: bool) -> Option<Arc<SystemFont>> {
                 family: info.families.first().map(|f| f.0.clone()).unwrap_or_default(),
                 serif,
                 cff,
+                bundled: is_bundled(id),
             })
         })
         .flatten()
@@ -350,7 +470,32 @@ fn lookup(req: &FontRequest) -> Option<Arc<SystemFont>> {
         let stretch = (i.stretch.to_number() as i32 - fontdb::Stretch::Normal.to_number() as i32).unsigned_abs();
         (weight_distance(i, req), stretch)
     });
-    candidates.into_iter().find_map(|i| load_face(i.id, req.serif))
+    if let Some(font) = candidates.into_iter().find_map(|i| load_face(i.id, req.serif)) {
+        return Some(font);
+    }
+    // 3. Police intégrée métriquement compatible (Carlito pour Calibri…).
+    if let Some(family) = compatible_family(&req.families, req.family_with_style.as_ref())
+        && let Some(font) = bundled_face(family, req)
+    {
+        return Some(font);
+    }
+    // 4. Police intégrée de la même catégorie.
+    let family = match req.category {
+        Category::Sans => "Arimo",
+        Category::Serif => "Tinos",
+        Category::Mono => "Cousine",
+    };
+    bundled_face(family, req)
+}
+
+/// Style le plus proche dans une famille intégrée.
+fn bundled_face(family: &str, req: &FontRequest) -> Option<Arc<SystemFont>> {
+    let db = database();
+    let mut faces: Vec<&fontdb::FaceInfo> =
+        db.faces().filter(|i| is_bundled(i.id) && i.families.iter().any(|(f, _)| f == family)).collect();
+    // Un gras « Semibold » (600) prend le gras, un « Light » (300) le normal.
+    faces.sort_by_key(|i| (is_italic(i) != req.italic, weight_distance(i, req)));
+    faces.into_iter().find_map(|i| load_face(i.id, req.serif))
 }
 
 /// Police intégrée en préparation pour une page : on y ajoute les glyphes au fil des
@@ -595,5 +740,42 @@ mod tests {
         let r = FontRequest::from_name("Calibri-Light").unwrap();
         assert_eq!(r.weight, 300);
         assert_eq!(r.family_with_style.as_deref(), Some("calibrilight"));
+    }
+
+    #[test]
+    fn polices_compatibles() {
+        let fam = |name: &str| {
+            let r = FontRequest::from_name(name).unwrap();
+            compatible_family(&r.families, r.family_with_style.as_ref())
+        };
+        assert_eq!(fam("ABCDEF+Calibri-Bold"), Some("Carlito"));
+        assert_eq!(fam("Cambria"), Some("Caladea"));
+        assert_eq!(fam("ArialMT"), Some("Arimo"));
+        assert_eq!(fam("Arial-BoldMT"), Some("Arimo"));
+        assert_eq!(fam("TimesNewRomanPS-BoldItalicMT"), Some("Tinos"));
+        assert_eq!(fam("CourierNewPSMT"), Some("Cousine"));
+        assert_eq!(fam("ArialNarrow-Bold"), Some("TeX Gyre Heros Cn"));
+        assert_eq!(fam("PalatinoLinotype-Roman"), Some("TeX Gyre Pagella"));
+        assert_eq!(fam("BookmanOldStyle"), Some("TeX Gyre Bonum"));
+        assert_eq!(fam("CenturyGothic"), Some("TeX Gyre Adventor"));
+        assert_eq!(fam("MinionPro-Regular"), None);
+
+        assert_eq!(FontRequest::from_name("MinionPro-Regular").unwrap().category, Category::Serif);
+        assert_eq!(FontRequest::from_name("Consolas").unwrap().category, Category::Mono);
+        assert_eq!(FontRequest::from_name("SegoeUI").unwrap().category, Category::Sans);
+        assert_eq!(FontRequest::from_name("CenturyGothic").unwrap().category, Category::Sans);
+    }
+
+    #[cfg(feature = "bundled-fonts")]
+    #[test]
+    fn polices_integrees_chargees() {
+        // Toutes les polices intégrées doivent être lisibles et autoriser l'intégration.
+        for data in bundled::FILES {
+            let face = ttf_parser::Face::parse(data, 0).expect("police intégrée lisible");
+            let os2 = face.tables().os2.expect("table OS/2");
+            assert!(os2.is_subsetting_allowed() && os2.is_outline_embedding_allowed());
+            assert!(face.glyph_index('é').is_some() && face.glyph_index('€').is_some());
+        }
+        assert_eq!(bundled::FILES.len(), 40);
     }
 }

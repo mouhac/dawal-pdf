@@ -91,8 +91,10 @@ fn run(args: &[String]) -> Result<()> {
             }
             let report = doc.replace(query, args.get(3).ok_or_else(usage)?, &opts, None)?;
             println!(
-                "trouvé {found} fois, remplacé {} fois (dont {} en police de substitution), pages {:?}",
+                "trouvé {found} fois, remplacé {} fois (dont {} avec la police d'origine installée, {} avec une police compatible intégrée, {} en police standard de substitution), pages {:?}",
                 report.replaced,
+                report.system_font,
+                report.compatible_font,
                 report.substituted,
                 report.pages.iter().map(|p| p + 1).collect::<Vec<_>>()
             );

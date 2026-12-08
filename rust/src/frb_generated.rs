@@ -1922,11 +1922,13 @@ impl SseDecode for crate::api::document::ReplaceReportDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_replaced = <u32>::sse_decode(deserializer);
         let mut var_systemFont = <u32>::sse_decode(deserializer);
+        let mut var_compatibleFont = <u32>::sse_decode(deserializer);
         let mut var_substituted = <u32>::sse_decode(deserializer);
         let mut var_pages = <Vec<u32>>::sse_decode(deserializer);
         return crate::api::document::ReplaceReportDto {
             replaced: var_replaced,
             system_font: var_systemFont,
+            compatible_font: var_compatibleFont,
             substituted: var_substituted,
             pages: var_pages,
         };
@@ -2365,6 +2367,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::document::ReplaceReportDto {
         [
             self.replaced.into_into_dart().into_dart(),
             self.system_font.into_into_dart().into_dart(),
+            self.compatible_font.into_into_dart().into_dart(),
             self.substituted.into_into_dart().into_dart(),
             self.pages.into_into_dart().into_dart(),
         ]
@@ -2741,6 +2744,7 @@ impl SseEncode for crate::api::document::ReplaceReportDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.replaced, serializer);
         <u32>::sse_encode(self.system_font, serializer);
+        <u32>::sse_encode(self.compatible_font, serializer);
         <u32>::sse_encode(self.substituted, serializer);
         <Vec<u32>>::sse_encode(self.pages, serializer);
     }

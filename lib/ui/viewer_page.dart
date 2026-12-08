@@ -330,6 +330,8 @@ class _ViewerPageState extends State<ViewerPage> {
         showInfo(context, 'Occurrence remplacée avec une police de substitution.');
       } else if (report.systemFont > 0) {
         showInfo(context, 'Occurrence remplacée avec la police d\'origine installée.');
+      } else if (report.compatibleFont > 0) {
+        showInfo(context, 'Occurrence remplacée avec une police compatible (mêmes largeurs que l\'originale).');
       }
       _afterEdit(doc, keepIndex: index);
     } catch (e) {
@@ -361,6 +363,8 @@ class _ViewerPageState extends State<ViewerPage> {
       final details = [
         if (report.systemFont > 0)
           '${formatCount(report.systemFont)} avec la police d\'origine installée',
+        if (report.compatibleFont > 0)
+          '${formatCount(report.compatibleFont)} avec une police compatible',
         if (report.substituted > 0)
           '${formatCount(report.substituted)} avec une police de substitution',
       ];

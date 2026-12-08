@@ -95,6 +95,9 @@ pub struct ReplaceReport {
     /// Dont écrites avec la police d'origine installée sur l'ordinateur (glyphes absents
     /// du sous-ensemble intégré au PDF, ajoutés depuis la police du système).
     pub system_font: usize,
+    /// Dont écrites avec une police compatible livrée avec Dawal (mêmes largeurs que la
+    /// police d'origine, qui n'est pas installée : Carlito pour Calibri…).
+    pub compatible_font: usize,
     /// Dont écrites avec une police standard de substitution (police d'origine ni dans le
     /// PDF ni installée, ou licence interdisant l'intégration).
     pub substituted: usize,
@@ -183,6 +186,7 @@ pub fn replace_text(
         };
         report.replaced += result.replaced;
         report.system_font += result.system_font;
+        report.compatible_font += result.compatible_font;
         report.substituted += result.substituted;
         report.pages.push(index);
         changes.push((page_id, result));
@@ -208,6 +212,7 @@ struct PageRewrite {
     embedded: Vec<EmbedPlan>,
     replaced: usize,
     system_font: usize,
+    compatible_font: usize,
     substituted: usize,
 }
 
@@ -769,6 +774,7 @@ fn rewrite_page(
     // Décalage (espace appareil) que chaque occurrence impose au reste de la ligne.
     let mut substituted = 0;
     let mut system_font = 0;
+    let mut compatible_font = 0;
     let mut fallbacks = BTreeSet::new();
     // Police installée intégrée, par police d'origine (`None` : introuvable ou interdite).
     let mut plans: BTreeMap<Vec<u8>, Option<EmbedPlan>> = BTreeMap::new();
@@ -792,9 +798,13 @@ fn rewrite_page(
                     let font = info.request.as_ref().and_then(find_system_font)?;
                     Some(EmbedPlan::new(font, free_resource_name(&font_names, taken)))
                 });
-                match plan.as_mut().and_then(|p| p.encode(&edit.text).map(|t| (t, p.resource.clone()))) {
-                    Some((t, resource)) => {
-                        system_font += 1;
+                match plan.as_mut().and_then(|p| p.encode(&edit.text).map(|t| (t, p.resource.clone(), p.font().is_bundled()))) {
+                    Some((t, resource, bundled)) => {
+                        if bundled {
+                            compatible_font += 1;
+                        } else {
+                            system_font += 1;
+                        }
                         Unit::Embedded { codes: t.codes, widths: t.widths, resource }
                     }
                     None => {
@@ -885,7 +895,7 @@ fn rewrite_page(
 
     let content = Content { operations: out_ops }.encode()?;
     let embedded = plans.into_values().flatten().filter(|p| !p.is_empty()).collect();
-    Ok(Some(PageRewrite { content, fallbacks, embedded, replaced: edits.len(), system_font, substituted }))
+    Ok(Some(PageRewrite { content, fallbacks, embedded, replaced: edits.len(), system_font, compatible_font, substituted }))
 }
 
 /// Premier nom `DawalF<n>` libre dans les ressources de la page (un PDF déjà modifié par

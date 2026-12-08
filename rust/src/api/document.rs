@@ -93,6 +93,8 @@ pub struct ReplaceReportDto {
     /// Dont écrites avec la police d'origine installée sur l'ordinateur (glyphes absents du
     /// sous-ensemble intégré au PDF).
     pub system_font: u32,
+    /// Dont écrites avec une police compatible livrée avec Dawal (Carlito pour Calibri…).
+    pub compatible_font: u32,
     /// Dont écrites avec une police standard de substitution (police d'origine introuvable).
     pub substituted: u32,
     pub pages: Vec<u32>,
@@ -271,6 +273,7 @@ impl DawalDocument {
         Ok(ReplaceReportDto {
             replaced: r.replaced as u32,
             system_font: r.system_font as u32,
+            compatible_font: r.compatible_font as u32,
             substituted: r.substituted as u32,
             pages: r.pages.iter().map(|p| *p as u32).collect(),
         })

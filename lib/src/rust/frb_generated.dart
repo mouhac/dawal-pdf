@@ -1648,13 +1648,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReplaceReportDto dco_decode_replace_report_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ReplaceReportDto(
       replaced: dco_decode_u_32(arr[0]),
       systemFont: dco_decode_u_32(arr[1]),
-      substituted: dco_decode_u_32(arr[2]),
-      pages: dco_decode_list_prim_u_32_strict(arr[3]),
+      compatibleFont: dco_decode_u_32(arr[2]),
+      substituted: dco_decode_u_32(arr[3]),
+      pages: dco_decode_list_prim_u_32_strict(arr[4]),
     );
   }
 
@@ -2098,11 +2099,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_replaced = sse_decode_u_32(deserializer);
     var var_systemFont = sse_decode_u_32(deserializer);
+    var var_compatibleFont = sse_decode_u_32(deserializer);
     var var_substituted = sse_decode_u_32(deserializer);
     var var_pages = sse_decode_list_prim_u_32_strict(deserializer);
     return ReplaceReportDto(
       replaced: var_replaced,
       systemFont: var_systemFont,
+      compatibleFont: var_compatibleFont,
       substituted: var_substituted,
       pages: var_pages,
     );
@@ -2519,6 +2522,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.replaced, serializer);
     sse_encode_u_32(self.systemFont, serializer);
+    sse_encode_u_32(self.compatibleFont, serializer);
     sse_encode_u_32(self.substituted, serializer);
     sse_encode_list_prim_u_32_strict(self.pages, serializer);
   }

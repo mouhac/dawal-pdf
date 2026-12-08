@@ -47,6 +47,9 @@ Name: "pdfassoc"; Description: "Proposer Dawal PDF dans « Ouvrir avec » pour l
 
 [Files]
 Source: "{#BuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Licences des polices libres compilées dans Dawal (OFL, GUST : à fournir avec le logiciel).
+Source: "..\core\fonts\README.md"; DestDir: "{app}\licences\polices"; Flags: ignoreversion
+Source: "..\core\fonts\licences\*"; DestDir: "{app}\licences\polices"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"

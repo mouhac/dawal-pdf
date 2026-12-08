@@ -287,6 +287,9 @@ class ReplaceReportDto {
   /// sous-ensemble intégré au PDF).
   final int systemFont;
 
+  /// Dont écrites avec une police compatible livrée avec Dawal (Carlito pour Calibri…).
+  final int compatibleFont;
+
   /// Dont écrites avec une police standard de substitution (police d'origine introuvable).
   final int substituted;
   final Uint32List pages;
@@ -294,6 +297,7 @@ class ReplaceReportDto {
   const ReplaceReportDto({
     required this.replaced,
     required this.systemFont,
+    required this.compatibleFont,
     required this.substituted,
     required this.pages,
   });
@@ -302,6 +306,7 @@ class ReplaceReportDto {
   int get hashCode =>
       replaced.hashCode ^
       systemFont.hashCode ^
+      compatibleFont.hashCode ^
       substituted.hashCode ^
       pages.hashCode;
 
@@ -312,6 +317,7 @@ class ReplaceReportDto {
           runtimeType == other.runtimeType &&
           replaced == other.replaced &&
           systemFont == other.systemFont &&
+          compatibleFont == other.compatibleFont &&
           substituted == other.substituted &&
           pages == other.pages;
 }
