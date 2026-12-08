@@ -124,3 +124,15 @@ cargo run --release --bin dawal -- split document.pdf "1-3,5,8-" dossier_sortie
 - Division : les signets sont retirés des fichiers produits.
 - PDF protégés par mot de passe : message d'erreur clair, mais pas encore de saisie du mot de passe.
 - Pas encore de sélection/recherche de texte, d'annotations ni d'édition de contenu.
+
+
+## Installateur Windows
+
+```powershell
+winget install JRSoftware.InnoSetup   # une seule fois
+powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
+```
+
+Produit `dist\DawalPDF-Setup-<version>.exe` : assistant en français, installation sans droits
+administrateur dans `%LOCALAPPDATA%\Programs\Dawal PDF`, raccourcis menu Démarrer et Bureau,
+« Ouvrir avec » pour les .pdf, désinstallation depuis Paramètres > Applications.

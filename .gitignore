@@ -10,3 +10,6 @@ target/
 # Moteur de secours (binaire tiers, à télécharger séparément)
 pdfium.dll
 libpdfium.so
+
+# Installateurs générés
+dist/
