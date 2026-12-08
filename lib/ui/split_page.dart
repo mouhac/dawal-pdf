@@ -3,13 +3,21 @@ import 'package:material_ui/material_ui.dart';
 
 import '../src/rust/api/document.dart';
 import '../src/rust/api/tools.dart';
-import 'common.dart';
+
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../app/app_state.dart';
+import '../app/theme.dart';
+import '../app/tools.dart';
+import 'widgets/common.dart';
 
 enum SplitMode { ranges, every }
 
 /// Outil « Diviser un document » : par plages (« 1-3, 5, 8- ») ou par paquets de N pages.
 class SplitPage extends StatefulWidget {
-  const SplitPage({super.key});
+  const SplitPage({super.key, this.initialFile});
+
+  final String? initialFile;
 
   @override
   State<SplitPage> createState() => _SplitPageState();
@@ -26,6 +34,13 @@ class _SplitPageState extends State<SplitPage> {
   List<String> _outputs = const [];
 
   @override
+  void initState() {
+    super.initState();
+    final f = widget.initialFile;
+    if (f != null) WidgetsBinding.instance.addPostFrameCallback((_) => _load(f));
+  }
+
+  @override
   void dispose() {
     _ranges.dispose();
     _every.dispose();
@@ -33,12 +48,15 @@ class _SplitPageState extends State<SplitPage> {
   }
 
   Future<void> _pickInput() async {
-    final f = await openFile(acceptedTypeGroups: const [pdfTypeGroup]);
-    if (f == null) return;
+    final f = await pickPdf();
+    if (f != null) await _load(f);
+  }
+
+  Future<void> _load(String path) async {
     try {
-      final doc = await DawalDocument.open(path: f.path, engine: EngineChoice.auto);
+      final doc = await DawalDocument.open(path: path, engine: EngineChoice.auto);
       setState(() {
-        _input = f.path;
+        _input = path;
         _pageCount = doc.pageCount;
         _outputs = const [];
         _ranges.text = '1-${doc.pageCount}';
@@ -81,47 +99,65 @@ class _SplitPageState extends State<SplitPage> {
 
   @override
   Widget build(BuildContext context) {
-    return ToolCard(
-      title: 'Diviser un document',
-      subtitle: 'Créez plusieurs PDF à partir d\'un seul, par plages de pages ou par paquets.',
+    final palette = DawalPalette.of(context);
+    final app = AppScope.read(context);
+    return ToolPage(
+      tool: toolInfo(ToolKind.split),
+      actions: [
+        const Spacer(),
+        if (_busy)
+          const Padding(
+            padding: EdgeInsets.only(right: 16),
+            child: SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+          ),
+        FilledButton.icon(
+          onPressed: _canRun ? _run : null,
+          icon: const Icon(LucideIcons.scissors, size: 18, color: Colors.white),
+          label: const Text('Diviser et enregistrer'),
+        ),
+      ],
       child: ListView(
         children: [
-          Card.outlined(
+          Card(
             child: ListTile(
-              leading: const Icon(Icons.description_outlined),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              leading: const Icon(LucideIcons.fileText, size: 36, color: DawalColors.brand),
               title: Text(_input == null ? 'Aucun fichier choisi' : baseName(_input!)),
-              subtitle: _input == null ? null : Text('$_pageCount page(s)'),
+              subtitle: Text(
+                _input == null ? 'Choisissez le PDF à découper' : '$_pageCount pages',
+                style: TextStyle(color: palette.muted),
+              ),
               trailing: OutlinedButton(
                 onPressed: _busy ? null : _pickInput,
-                child: const Text('Choisir un PDF'),
+                child: Text(_input == null ? 'Choisir un PDF' : 'Changer'),
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
           SegmentedButton<SplitMode>(
             segments: const [
               ButtonSegment(
                 value: SplitMode.ranges,
-                icon: Icon(Icons.format_list_numbered),
-                label: Text('Par plages'),
+                icon: Icon(LucideIcons.listOrdered),
+                label: Text('Par plages de pages'),
               ),
               ButtonSegment(
                 value: SplitMode.every,
-                icon: Icon(Icons.view_module_outlined),
+                icon: Icon(LucideIcons.copy),
                 label: Text('Toutes les N pages'),
               ),
             ],
             selected: {_mode},
             onSelectionChanged: (s) => setState(() => _mode = s.first),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
           if (_mode == SplitMode.ranges)
             TextField(
               controller: _ranges,
               enabled: _input != null,
               decoration: InputDecoration(
                 labelText: 'Plages de pages',
-                helperText: 'Exemple : 1-3, 5, 8-   (un fichier par plage ; « 8- » = de 8 à la fin)',
+                helperText: 'Exemple : 1-3, 5, 8-   (un fichier par plage ; « 8- » = de la page 8 à la fin)',
                 errorText: _rangeError,
                 border: const OutlineInputBorder(),
               ),
@@ -139,29 +175,24 @@ class _SplitPageState extends State<SplitPage> {
               ),
               onChanged: (_) => setState(() {}),
             ),
-          const SizedBox(height: 24),
-          Row(
-            children: [
-              const Spacer(),
-              if (_busy)
-                const Padding(padding: EdgeInsets.only(right: 16), child: CircularProgressIndicator()),
-              FilledButton.icon(
-                onPressed: _canRun ? _run : null,
-                icon: const Icon(Icons.call_split),
-                label: const Text('Diviser'),
-              ),
-            ],
-          ),
           if (_outputs.isNotEmpty) ...[
-            const SizedBox(height: 24),
+            const SizedBox(height: 28),
             Text('Fichiers créés', style: Theme.of(context).textTheme.titleMedium),
-            for (final o in _outputs)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.picture_as_pdf_outlined),
-                title: Text(baseName(o)),
-                subtitle: Text(o),
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                children: [
+                  for (final o in _outputs)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(LucideIcons.fileText, color: DawalColors.brand),
+                      title: Text(baseName(o)),
+                      subtitle: Text(o, style: TextStyle(color: palette.muted)),
+                      trailing: TextButton(onPressed: () => app.openDocument(o), child: const Text('Ouvrir')),
+                    ),
+                ],
               ),
+            ),
           ],
         ],
       ),

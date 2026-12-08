@@ -1,12 +1,17 @@
 import 'dart:math' as math;
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../src/rust/api/document.dart';
-import 'common.dart';
+import '../app/app_state.dart';
+import '../app/theme.dart';
+import '../app/tools.dart';
+
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import 'widgets/common.dart';
 import 'page_cache.dart';
 
 /// 1 point PDF = 1/72 pouce ; Windows affiche 96 px logiques par pouce à 100 %.
@@ -15,9 +20,9 @@ const double _pageGap = 16;
 const _zoomSteps = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 
 class ViewerPage extends StatefulWidget {
-  const ViewerPage({super.key, this.initialFile});
+  const ViewerPage({super.key, required this.path});
 
-  final String? initialFile;
+  final String path;
 
   @override
   State<ViewerPage> createState() => _ViewerPageState();
@@ -27,7 +32,8 @@ class _ViewerPageState extends State<ViewerPage> {
   DawalDocument? _doc;
   List<PageSizeDto> _sizes = const [];
   PageImageCache? _cache;
-  bool _loading = false;
+  bool _loading = true;
+  Object? _openError;
 
   double _zoom = 1.0;
   bool _fitWidth = true;
@@ -43,8 +49,7 @@ class _ViewerPageState extends State<ViewerPage> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    final f = widget.initialFile;
-    if (f != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(f));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _open(widget.path));
   }
 
   @override
@@ -57,13 +62,11 @@ class _ViewerPageState extends State<ViewerPage> {
 
   // ---------- Ouverture ----------
 
-  Future<void> _openDialog() async {
-    final file = await openFile(acceptedTypeGroups: const [pdfTypeGroup]);
-    if (file != null) await _open(file.path);
-  }
-
   Future<void> _open(String path, {EngineChoice engine = EngineChoice.auto}) async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _openError = null;
+    });
     try {
       final doc = await DawalDocument.open(path: path, engine: engine);
       if (!mounted) return;
@@ -77,8 +80,9 @@ class _ViewerPageState extends State<ViewerPage> {
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _focus.requestFocus();
+      AppScope.read(context).documentOpened(path, doc.pageCount);
     } catch (e) {
-      if (mounted) showError(context, e);
+      if (mounted) setState(() => _openError = e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -167,7 +171,6 @@ class _ViewerPageState extends State<ViewerPage> {
     final ctrl = SingleActivator.new;
     return CallbackShortcuts(
       bindings: {
-        ctrl(LogicalKeyboardKey.keyO, control: true): _openDialog,
         ctrl(LogicalKeyboardKey.equal, control: true): _zoomIn,
         ctrl(LogicalKeyboardKey.add, control: true): _zoomIn,
         ctrl(LogicalKeyboardKey.numpadAdd, control: true): _zoomIn,
@@ -183,7 +186,6 @@ class _ViewerPageState extends State<ViewerPage> {
         child: Column(
           children: [
             _toolbar(context),
-            const Divider(height: 1),
             Expanded(child: _body(context)),
           ],
         ),
@@ -192,81 +194,102 @@ class _ViewerPageState extends State<ViewerPage> {
   }
 
   Widget _toolbar(BuildContext context) {
-    final hasDoc = _doc != null;
-    final title = _doc?.path != null ? baseName(_doc!.path!) : 'Aucun document';
-    return Material(
-      color: Theme.of(context).colorScheme.surfaceContainer,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          children: [
-            FilledButton.icon(
-              onPressed: _loading ? null : _openDialog,
-              icon: const Icon(Icons.folder_open),
-              label: const Text('Ouvrir'),
+    final palette = DawalPalette.of(context);
+    final doc = _doc;
+    Widget sep() => Container(
+      width: 1,
+      height: 24,
+      margin: const EdgeInsets.symmetric(horizontal: 8),
+      color: palette.border,
+    );
+    return Container(
+      height: 48,
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border(bottom: BorderSide(color: palette.border)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Miniatures des pages',
+            isSelected: _showThumbnails,
+            onPressed: doc == null ? null : () => setState(() => _showThumbnails = !_showThumbnails),
+            icon: const Icon(LucideIcons.panelLeft),
+            selectedIcon: const Icon(LucideIcons.panelLeft),
+          ),
+          if (doc != null) ...[
+            sep(),
+            _ToolbarAction(
+              tool: toolInfo(ToolKind.split),
+              label: 'Diviser',
+              onTap: () => AppScope.read(context).openTool(ToolKind.split, initialFile: widget.path),
             ),
-            const SizedBox(width: 8),
+            _ToolbarAction(
+              tool: toolInfo(ToolKind.merge),
+              label: 'Fusionner',
+              onTap: () => AppScope.read(context).openTool(ToolKind.merge),
+            ),
+            const Spacer(),
             IconButton(
-              tooltip: 'Miniatures',
-              isSelected: _showThumbnails,
-              onPressed: hasDoc ? () => setState(() => _showThumbnails = !_showThumbnails) : null,
-              icon: const Icon(Icons.view_sidebar_outlined),
+              tooltip: 'Page précédente',
+              onPressed: _currentPage > 0 ? () => _goToPage(_currentPage - 1) : null,
+              icon: const Icon(LucideIcons.chevronUp),
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                title,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            ),
-            if (hasDoc) ...[
-              IconButton(
-                tooltip: 'Page précédente',
-                onPressed: _currentPage > 0 ? () => _goToPage(_currentPage - 1) : null,
-                icon: const Icon(Icons.keyboard_arrow_up),
-              ),
-              SizedBox(
-                width: 52,
-                child: TextField(
-                  controller: _pageField,
-                  textAlign: TextAlign.center,
-                  decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  onSubmitted: (v) => _goToPage((int.tryParse(v) ?? 1) - 1),
+            SizedBox(
+              width: 54,
+              height: 34,
+              child: TextField(
+                controller: _pageField,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 14),
+                decoration: InputDecoration(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
                 ),
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onSubmitted: (v) => _goToPage((int.tryParse(v) ?? 1) - 1),
               ),
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text('/ ${_sizes.length}')),
-              IconButton(
-                tooltip: 'Page suivante',
-                onPressed: _currentPage < _sizes.length - 1 ? () => _goToPage(_currentPage + 1) : null,
-                icon: const Icon(Icons.keyboard_arrow_down),
-              ),
-              const SizedBox(width: 12),
-              _EngineMenu(
-                label: _doc!.engineLabel,
-                onSelected: (e) => _open(_doc!.path!, engine: e),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                tooltip: 'Zoom arrière (Ctrl -)',
-                onPressed: _zoomOut,
-                icon: const Icon(Icons.zoom_out),
-              ),
-              SizedBox(
-                width: 56,
-                child: Text('${(_effectiveZoom * 100).round()} %', textAlign: TextAlign.center),
-              ),
-              IconButton(tooltip: 'Zoom avant (Ctrl +)', onPressed: _zoomIn, icon: const Icon(Icons.zoom_in)),
-              IconButton(
-                tooltip: 'Ajuster à la largeur (Ctrl 0)',
-                isSelected: _fitWidth,
-                onPressed: _toggleFit,
-                icon: const Icon(Icons.fit_screen_outlined),
-              ),
-            ],
-          ],
-        ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text('sur ${_sizes.length}', style: TextStyle(color: palette.muted)),
+            ),
+            IconButton(
+              tooltip: 'Page suivante',
+              onPressed: _currentPage < _sizes.length - 1 ? () => _goToPage(_currentPage + 1) : null,
+              icon: const Icon(LucideIcons.chevronDown),
+            ),
+            sep(),
+            IconButton(
+              tooltip: 'Zoom arrière (Ctrl -)',
+              onPressed: _zoomOut,
+              icon: const Icon(LucideIcons.zoomOut),
+            ),
+            SizedBox(
+              width: 58,
+              child: Text('${(_effectiveZoom * 100).round()} %', textAlign: TextAlign.center),
+            ),
+            IconButton(
+              tooltip: 'Zoom avant (Ctrl +)',
+              onPressed: _zoomIn,
+              icon: const Icon(LucideIcons.zoomIn),
+            ),
+            IconButton(
+              tooltip: 'Ajuster à la largeur (Ctrl 0)',
+              isSelected: _fitWidth,
+              onPressed: _toggleFit,
+              icon: const Icon(LucideIcons.moveHorizontal),
+            ),
+            sep(),
+            _EngineMenu(
+              label: doc.engineLabel,
+              onSelected: (e) => _open(widget.path, engine: e),
+            ),
+          ] else
+            const Spacer(),
+        ],
       ),
     );
   }
@@ -274,7 +297,7 @@ class _ViewerPageState extends State<ViewerPage> {
   Widget _body(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
     final doc = _doc;
-    if (doc == null) return _EmptyState(onOpen: _openDialog);
+    if (doc == null) return _ErrorState(error: _openError, onRetry: () => _open(widget.path));
     return Row(
       children: [
         if (_showThumbnails) ...[
@@ -300,7 +323,7 @@ class _ViewerPageState extends State<ViewerPage> {
                   }
                 },
                 child: ColoredBox(
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  color: DawalPalette.of(context).background,
                   child: Scrollbar(
                     controller: _scroll,
                     thumbVisibility: true,
@@ -416,82 +439,110 @@ class _Thumbnails extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      itemCount: sizes.length,
-      itemBuilder: (context, i) {
-        final s = sizes[i];
-        final h = _thumbWidth * s.height / s.width;
-        final selected = i == current;
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: InkWell(
-            onTap: () => onTap(i),
-            borderRadius: BorderRadius.circular(6),
-            child: Column(
-              children: [
-                Container(
-                  width: _thumbWidth,
-                  height: h,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    border: Border.all(
-                      color: selected ? scheme.primary : scheme.outlineVariant,
-                      width: selected ? 3 : 1,
+    return ColoredBox(
+      color: DawalPalette.of(context).surface,
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        itemCount: sizes.length,
+        itemBuilder: (context, i) {
+          final s = sizes[i];
+          final h = _thumbWidth * s.height / s.width;
+          final selected = i == current;
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: InkWell(
+              onTap: () => onTap(i),
+              borderRadius: BorderRadius.circular(6),
+              child: Column(
+                children: [
+                  Container(
+                    width: _thumbWidth,
+                    height: h,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      border: Border.all(
+                        color: selected ? scheme.primary : scheme.outlineVariant,
+                        width: selected ? 3 : 1,
+                      ),
+                    ),
+                    child: FutureBuilder<Uint8List>(
+                      future: cache.thumbnail(i, (_thumbWidth * dpr).round()),
+                      initialData: cache.peekThumbnail(i, (_thumbWidth * dpr).round()),
+                      builder: (context, snap) => snap.hasData
+                          ? Image.memory(snap.data!, fit: BoxFit.fill, gaplessPlayback: true)
+                          : const SizedBox.shrink(),
                     ),
                   ),
-                  child: FutureBuilder<Uint8List>(
-                    future: cache.thumbnail(i, (_thumbWidth * dpr).round()),
-                    initialData: cache.peekThumbnail(i, (_thumbWidth * dpr).round()),
-                    builder: (context, snap) => snap.hasData
-                        ? Image.memory(snap.data!, fit: BoxFit.fill, gaplessPlayback: true)
-                        : const SizedBox.shrink(),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${i + 1}',
+                    style: TextStyle(fontWeight: selected ? FontWeight.bold : FontWeight.normal),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${i + 1}',
-                  style: TextStyle(fontWeight: selected ? FontWeight.bold : FontWeight.normal),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.onOpen});
-
-  final VoidCallback onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.picture_as_pdf_outlined, size: 96, color: scheme.primary),
-          const SizedBox(height: 16),
-          Text('Bienvenue dans Dawal PDF', style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 8),
-          const Text('Ouvrez un document pour commencer (Ctrl + O).'),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: onOpen,
-            icon: const Icon(Icons.folder_open),
-            label: const Text('Ouvrir un PDF'),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
 }
 
-/// Puce indiquant le moteur de rendu ; un clic permet de rouvrir avec l'autre moteur.
+class _ErrorState extends StatelessWidget {
+  const _ErrorState({required this.error, required this.onRetry});
+
+  final Object? error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DawalPalette.of(context);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(LucideIcons.fileX, size: 80, color: DawalColors.brand),
+            const SizedBox(height: 16),
+            Text('Impossible d\'ouvrir ce document', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            Text(
+              error == null ? '' : errorText(error!),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: palette.muted),
+            ),
+            const SizedBox(height: 20),
+            OutlinedButton(onPressed: onRetry, child: const Text('Réessayer')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Bouton d'outil compact dans la barre du lecteur (icône colorée + libellé).
+class _ToolbarAction extends StatelessWidget {
+  const _ToolbarAction({required this.tool, required this.label, required this.onTap});
+
+  final ToolInfo tool;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tool.title,
+      child: TextButton.icon(
+        onPressed: onTap,
+        icon: ToolIcon(tool, size: 20),
+        label: Text(label),
+        style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
+      ),
+    );
+  }
+}
+
 class _EngineMenu extends StatelessWidget {
   const _EngineMenu({required this.label, required this.onSelected});
 
@@ -513,7 +564,7 @@ class _EngineMenu extends StatelessWidget {
         ),
       ],
       child: Chip(
-        avatar: const Icon(Icons.memory, size: 16),
+        avatar: const Icon(LucideIcons.cpu, size: 16),
         label: Text(label),
         visualDensity: VisualDensity.compact,
       ),

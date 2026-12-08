@@ -1,0 +1,153 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../src/rust/api/app.dart';
+import 'tools.dart';
+
+/// Un onglet de la barre du haut : un document ouvert ou un outil.
+sealed class AppTab {
+  AppTab() : id = _nextId++;
+  static int _nextId = 0;
+  final int id;
+  String get title;
+}
+
+class DocumentTab extends AppTab {
+  DocumentTab(this.path);
+  final String path;
+
+  @override
+  String get title => path.split(RegExp(r'[\\/]')).last;
+}
+
+class ToolTab extends AppTab {
+  ToolTab(this.kind, {this.initialFile});
+  final ToolKind kind;
+  final String? initialFile;
+
+  @override
+  String get title => toolInfo(kind).title;
+}
+
+/// Section affichée dans la page d'accueil (colonne de gauche).
+enum HomeSection { recents, favorites, allTools }
+
+/// État global de l'application (onglets, thème, fichiers récents).
+class AppState extends ChangeNotifier {
+  AppState(this._prefs) {
+    _themeMode = ThemeMode.values.firstWhere(
+      (m) => m.name == _prefs.getString('themeMode'),
+      orElse: () => ThemeMode.dark,
+    );
+    refreshRecents();
+  }
+
+  final SharedPreferences _prefs;
+
+  final tabs = <AppTab>[];
+
+  /// `null` = page d'accueil.
+  int? activeTabId;
+
+  HomeSection homeSection = HomeSection.recents;
+
+  List<RecentFileDto> recents = const [];
+  bool recentsLoaded = false;
+
+  late ThemeMode _themeMode;
+  ThemeMode get themeMode => _themeMode;
+  set themeMode(ThemeMode m) {
+    _themeMode = m;
+    _prefs.setString('themeMode', m.name);
+    notifyListeners();
+  }
+
+  AppTab? get activeTab => tabs.where((t) => t.id == activeTabId).firstOrNull;
+
+  void showHome([HomeSection? section]) {
+    activeTabId = null;
+    if (section != null) homeSection = section;
+    notifyListeners();
+  }
+
+  void activate(AppTab tab) {
+    activeTabId = tab.id;
+    notifyListeners();
+  }
+
+  /// Ouvre un PDF dans un onglet (ou réactive l'onglet s'il est déjà ouvert).
+  void openDocument(String path) {
+    final existing = tabs.whereType<DocumentTab>().where((t) => _samePath(t.path, path)).firstOrNull;
+    if (existing != null) return activate(existing);
+    final tab = DocumentTab(path);
+    tabs.add(tab);
+    activate(tab);
+  }
+
+  void openTool(ToolKind kind, {String? initialFile}) {
+    final existing = tabs.whereType<ToolTab>().where((t) => t.kind == kind).firstOrNull;
+    if (existing != null && initialFile == null) return activate(existing);
+    final tab = ToolTab(kind, initialFile: initialFile);
+    tabs.add(tab);
+    activate(tab);
+  }
+
+  void closeTab(AppTab tab) {
+    final i = tabs.indexOf(tab);
+    if (i < 0) return;
+    tabs.removeAt(i);
+    if (activeTabId == tab.id) {
+      activeTabId = tabs.isEmpty ? null : tabs[(i - 1).clamp(0, tabs.length - 1)].id;
+    }
+    notifyListeners();
+  }
+
+  void closeActiveTab() {
+    final t = activeTab;
+    if (t != null) closeTab(t);
+  }
+
+  Future<void> refreshRecents() async {
+    recents = await recentFiles();
+    recentsLoaded = true;
+    notifyListeners();
+  }
+
+  /// Appelé par le lecteur quand un document s'est ouvert correctement.
+  Future<void> documentOpened(String path, int pageCount) async {
+    try {
+      await recentTouch(path: path, pageCount: pageCount);
+    } catch (_) {
+      // L'historique est un confort : on n'empêche jamais l'ouverture.
+    }
+    await refreshRecents();
+  }
+
+  Future<void> toggleFavorite(RecentFileDto r) async {
+    await recentSetFavorite(path: r.path, favorite: !r.favorite);
+    await refreshRecents();
+  }
+
+  Future<void> forget(RecentFileDto r) async {
+    await recentRemove(path: r.path);
+    await refreshRecents();
+  }
+
+  Future<void> clearRecents() async {
+    await recentClear();
+    await refreshRecents();
+  }
+
+  static bool _samePath(String a, String b) => a.toLowerCase() == b.toLowerCase();
+}
+
+/// Donne accès à [AppState] dans tout l'arbre de widgets : `AppScope.of(context)`.
+class AppScope extends InheritedNotifier<AppState> {
+  const AppScope({super.key, required AppState state, required super.child}) : super(notifier: state);
+
+  static AppState of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
+
+  /// Sans s'abonner aux changements (pour les callbacks).
+  static AppState read(BuildContext context) => context.getInheritedWidgetOfExactType<AppScope>()!.notifier!;
+}

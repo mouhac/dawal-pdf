@@ -18,26 +18,12 @@ Future<List<String>> splitPdfByRanges({
   required String input,
   required String ranges,
   required String outDir,
-}) => RustLib.instance.api.crateApiToolsSplitPdfByRanges(
-  input: input,
-  ranges: ranges,
-  outDir: outDir,
-);
+}) => RustLib.instance.api.crateApiToolsSplitPdfByRanges(input: input, ranges: ranges, outDir: outDir);
 
 /// Divise en paquets de `every` pages.
-Future<List<String>> splitPdfEvery({
-  required String input,
-  required int every,
-  required String outDir,
-}) => RustLib.instance.api.crateApiToolsSplitPdfEvery(
-  input: input,
-  every: every,
-  outDir: outDir,
-);
+Future<List<String>> splitPdfEvery({required String input, required int every, required String outDir}) =>
+    RustLib.instance.api.crateApiToolsSplitPdfEvery(input: input, every: every, outDir: outDir);
 
 /// Vérifie une saisie de plages sans rien écrire (pour la validation en direct dans l'UI).
 String? validateRanges({required String ranges, required int pageCount}) =>
-    RustLib.instance.api.crateApiToolsValidateRanges(
-      ranges: ranges,
-      pageCount: pageCount,
-    );
+    RustLib.instance.api.crateApiToolsValidateRanges(ranges: ranges, pageCount: pageCount);

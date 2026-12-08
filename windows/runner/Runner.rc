@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.eurekadigital" "\0"
-            VALUE "FileDescription", "dawal_pdf" "\0"
+            VALUE "CompanyName", "Eureka Digital Business" "\0"
+            VALUE "FileDescription", "Dawal PDF" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "dawal_pdf" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.eurekadigital. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Eureka Digital Business. Tous droits réservés." "\0"
             VALUE "OriginalFilename", "dawal_pdf.exe" "\0"
-            VALUE "ProductName", "dawal_pdf" "\0"
+            VALUE "ProductName", "Dawal PDF" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

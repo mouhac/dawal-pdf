@@ -3,8 +3,9 @@
 Lecteur et éditeur PDF natif pour Windows. **Cœur 100 % Rust**, interface **Flutter**,
 reliés par [flutter_rust_bridge](https://github.com/fzyzcjy/flutter_rust_bridge) 2.13.
 
-> État : squelette v0.1. Il sait ouvrir un PDF, afficher ses pages (miniatures, zoom,
-> navigation), fusionner plusieurs PDF et diviser un PDF.
+> État : v0.2. Page d'accueil (outils, fichiers récents et favoris avec miniatures), onglets
+> de documents, glisser-déposer, lecteur (miniatures, zoom, navigation), fusion, division,
+> thème sombre/clair, et intégration Windows (lecteur PDF par défaut).
 
 ## Architecture
 
@@ -15,14 +16,17 @@ dawal_pdf/
 │   ├── src/document.rs   #   PdfDocument : ouvrir, tailles de pages, rendu PNG, miniatures
 │   ├── src/ops.rs        #   fusion et division (lopdf)
 │   ├── src/ranges.rs     #   lecture des plages « 1-3, 5, 8- »
+│   ├── src/recents.rs    #   fichiers récents / favoris (%APPDATA%\DawalPDF\recents.json)
+│   ├── src/system.rs     #   intégration Windows : association .pdf, lecteur par défaut
 │   ├── src/bin/dawal.rs  #   petit outil en ligne de commande pour tester sans interface
 │   └── tests/            #   tests d'intégration (cargo test)
 ├── rust/                 # pont flutter_rust_bridge : fine couche qui expose dawal_core à Dart
-│   └── src/api/          #   document.rs (lecteur) et tools.rs (fusion, division)
+│   └── src/api/          #   document.rs (lecteur), tools.rs (fusion, division), app.rs (récents, Windows)
 ├── rust_builder/         # cargokit : compile rust/ automatiquement pendant `flutter run`
 ├── lib/                  # interface Flutter
 │   ├── main.dart
-│   ├── ui/               #   home_shell, viewer_page, merge_page, split_page, page_cache
+│   ├── app/              #   état global (onglets, thème, récents), thème, catalogue des outils
+│   ├── ui/               #   shell (barre + onglets), home_page, viewer_page, merge/split, préférences
 │   └── src/rust/         #   code Dart GÉNÉRÉ (ne pas modifier à la main)
 └── windows/              # projet Windows (runner C++ généré par Flutter)
 ```
@@ -62,11 +66,29 @@ Version optimisée : `flutter build windows --release` →
 Ouvrir un fichier directement : `dawal_pdf.exe C:\chemin\document.pdf`
 (c'est aussi ce qu'utilise « Ouvrir avec » de Windows).
 
+### Faire de Dawal PDF le lecteur PDF par défaut
+
+Préférences (icône engrenage) → **Définir par défaut**, ou le bouton de la page d'accueil.
+Dawal s'enregistre dans le registre de l'utilisateur (`HKCU`, sans droits administrateur :
+ProgID `DawalPDF.Document`, « Ouvrir avec », `RegisteredApplications`) puis ouvre
+*Paramètres > Applications par défaut > Dawal PDF*. Depuis Windows 10, Windows exige que
+l'utilisateur confirme lui-même ce choix : il suffit de cliquer sur « .pdf » puis « Dawal PDF ».
+Un double-clic sur un PDF ouvre ensuite le fichier dans un onglet de Dawal.
+
+Code : `core/src/system.rs`. Pour tout retirer : Préférences → « Retirer l'association ».
+
+### Logo
+
+Déposez `assets/branding/logo.png` (carré, 512 px) : il remplace l'icône provisoire partout
+dans l'application. Pour l'icône de l'exécutable, remplacez `windows/runner/resources/app_icon.ico`.
+
 ### Raccourcis
 
 | Raccourci | Action |
 |---|---|
-| Ctrl + O | Ouvrir un PDF |
+| Ctrl + O | Ouvrir un PDF (ou glisser-déposer dans la fenêtre) |
+| Ctrl + W / Ctrl + Tab | Fermer / changer d'onglet |
+| Ctrl + , | Préférences |
 | Ctrl + / Ctrl − / Ctrl + molette | Zoom |
 | Ctrl + 0 | Ajuster à la largeur |
 | Ctrl + Début / Fin | Première / dernière page |
@@ -75,7 +97,7 @@ Ouvrir un fichier directement : `dawal_pdf.exe C:\chemin\document.pdf`
 
 ```powershell
 cd core
-cargo test                         # 12 tests : rendu, fusion, division, plages, moteurs
+cargo test                         # 14 tests : rendu, fusion, division, plages, moteurs
 cargo run --release --bin dawal -- info document.pdf
 cargo run --release --bin dawal -- render document.pdf 1 page1.png 2
 cargo run --release --bin dawal -- merge sortie.pdf a.pdf b.pdf
