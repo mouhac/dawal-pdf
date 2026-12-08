@@ -1,0 +1,31 @@
+[package]
+name = "dawal_core"
+version = "0.1.0"
+edition = "2024"
+description = "Cœur 100 % Rust de Dawal PDF : lecture, rendu, fusion et division de PDF."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "dawal_core"
+
+[[bin]]
+name = "dawal"
+path = "src/bin/dawal.rs"
+
+[dependencies]
+# Rendu PDF 100 % Rust (sans pdfium, sans C++) : https://github.com/LaurenzV/hayro
+hayro = "0.10"
+# Lecture/écriture de la structure PDF (fusion, division) : https://github.com/J-F-Liu/lopdf
+lopdf = { version = "0.48", default-features = false }
+thiserror = "2"
+# Moteur de secours (PDFium de Google), chargé dynamiquement à l'exécution si pdfium.dll est présent.
+# Rien n'est lié à la compilation : sans la DLL, Dawal reste 100 % Rust (hayro).
+pdfium-render = { version = "0.9", optional = true, default-features = false, features = ["pdfium_latest", "thread_safe", "image_latest"] }
+image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
+
+[features]
+default = ["pdfium"]
+pdfium = ["dep:pdfium-render", "dep:image"]
+
+[dev-dependencies]
+tempfile = "3"

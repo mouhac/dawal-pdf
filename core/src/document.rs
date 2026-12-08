@@ -1,0 +1,121 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::engine::{EnginePreference, RenderBackend, RenderEngine, open_engine};
+use crate::error::{DawalError, Result, io_err};
+
+/// Taille d'une page en points PDF (1 pt = 1/72 de pouce), rotation déjà appliquée.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Page rendue en image, encodée en PNG (directement affichable par Flutter `Image.memory`).
+#[derive(Debug, Clone)]
+pub struct RenderedPage {
+    pub width: u32,
+    pub height: u32,
+    pub png: Vec<u8>,
+}
+
+/// Document PDF ouvert en lecture.
+///
+/// Les octets du fichier sont gardés en mémoire (partagés via `Arc`), ce qui permet
+/// de rendre n'importe quelle page à tout moment sans relire le disque.
+pub struct PdfDocument {
+    path: Option<PathBuf>,
+    data: Arc<Vec<u8>>,
+    engine: Box<dyn RenderEngine>,
+}
+
+impl PdfDocument {
+    /// Ouvre un PDF depuis le disque (moteur hayro, PDFium en secours).
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with(path, EnginePreference::Auto)
+    }
+
+    /// Ouvre un PDF depuis le disque avec un choix de moteur explicite.
+    pub fn open_with(path: impl AsRef<Path>, pref: EnginePreference) -> Result<Self> {
+        let path = path.as_ref();
+        let bytes = std::fs::read(path).map_err(io_err(path))?;
+        let mut doc = Self::from_bytes_with(bytes, pref)?;
+        doc.path = Some(path.to_path_buf());
+        Ok(doc)
+    }
+
+    /// Ouvre un PDF déjà chargé en mémoire.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
+        Self::from_bytes_with(bytes, EnginePreference::Auto)
+    }
+
+    pub fn from_bytes_with(bytes: Vec<u8>, pref: EnginePreference) -> Result<Self> {
+        let data = Arc::new(bytes);
+        let engine = open_engine(data.clone(), pref)?;
+        Ok(Self { path: None, data, engine })
+    }
+
+    /// Moteur réellement utilisé (utile pour l'afficher dans l'interface).
+    pub fn backend(&self) -> RenderBackend {
+        self.engine.backend()
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.data
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.engine.page_sizes().len()
+    }
+
+    pub fn page_sizes(&self) -> &[PageSize] {
+        self.engine.page_sizes()
+    }
+
+    pub fn page_size(&self, index: usize) -> Result<PageSize> {
+        self.engine
+            .page_sizes()
+            .get(index)
+            .copied()
+            .ok_or(DawalError::PageOutOfRange { page: index + 1, count: self.page_count() })
+    }
+
+    /// Rend la page `index` (0-indexée) avec un facteur d'échelle.
+    /// `scale = 1.0` → 72 DPI ; `scale = 2.0` → 144 DPI (bon compromis écran HiDPI).
+    pub fn render_page(&self, index: usize, scale: f32) -> Result<RenderedPage> {
+        self.render_page_with_width_limit(index, scale, u32::MAX)
+    }
+
+    /// Comme [`Self::render_page`] mais en garantissant une largeur maximale en pixels
+    /// (utile pour les miniatures).
+    pub fn render_thumbnail(&self, index: usize, max_width: u32) -> Result<RenderedPage> {
+        let size = self.page_size(index)?;
+        let scale = (max_width as f32 / size.width.max(1.0)).min(4.0);
+        self.render_page_with_width_limit(index, scale, max_width)
+    }
+
+    fn render_page_with_width_limit(&self, index: usize, scale: f32, max_width: u32) -> Result<RenderedPage> {
+        let size = self.page_size(index)?;
+        // vello_cpu travaille sur des surfaces u16 : on borne l'échelle pour rester < 65535 px.
+        let max_dim = size.width.max(size.height).max(1.0);
+        let mut scale = scale.clamp(0.05, 16.0).min(16000.0 / max_dim);
+        if size.width * scale > max_width as f32 {
+            scale = max_width as f32 / size.width.max(1.0);
+        }
+        self.engine.render(index, scale)
+    }
+}
+
+impl std::fmt::Debug for PdfDocument {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PdfDocument")
+            .field("path", &self.path)
+            .field("pages", &self.page_count())
+            .field("backend", &self.backend())
+            .finish()
+    }
+}
