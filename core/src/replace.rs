@@ -6,8 +6,11 @@
 //!    (ToUnicode, WinAnsi, Differences…), en gardant le lien code ↔ caractère ;
 //! 3. les occurrences sont cherchées avec le même [`Matcher`] que la recherche ;
 //! 4. le texte de remplacement est ré-encodé dans la police d'origine si elle contient
-//!    tous les glyphes nécessaires (cas des polices sous-ensemble). Sinon, le mot est
-//!    écrit avec une police de substitution (Helvetica) à la même taille, au même endroit ;
+//!    tous les glyphes nécessaires (cas des polices sous-ensemble). Sinon, si la même
+//!    police est installée sur l'ordinateur, on en intègre un sous-ensemble avec les
+//!    lettres manquantes (voir [`crate::fonts`]) : le texte garde l'aspect d'origine. En
+//!    dernier recours, le mot est écrit avec une police standard (Helvetica, Times,
+//!    Courier) à la même taille, au même endroit ;
 //! 5. le résultat est enregistré en **mise à jour incrémentale** : le fichier d'origine
 //!    est conservé octet pour octet et les modifications sont ajoutées à la fin. Un PDF
 //!    signé garde ainsi sa révision signée intacte (les lecteurs indiquent « modifié après
@@ -23,6 +26,7 @@ use hayro::kurbo::{Affine, Point, Vec2};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::error::{DawalError, Result};
+use crate::fonts::{EmbedPlan, FontRequest, find_system_font};
 use crate::matcher::{Matcher, SearchOptions};
 
 /// Police standard PDF utilisée quand la police d'origine n'a pas les glyphes voulus.
@@ -88,7 +92,11 @@ impl Fallback {
 pub struct ReplaceReport {
     /// Occurrences remplacées.
     pub replaced: usize,
-    /// Dont écrites avec la police de substitution (glyphes absents de la police d'origine).
+    /// Dont écrites avec la police d'origine installée sur l'ordinateur (glyphes absents
+    /// du sous-ensemble intégré au PDF, ajoutés depuis la police du système).
+    pub system_font: usize,
+    /// Dont écrites avec une police standard de substitution (police d'origine ni dans le
+    /// PDF ni installée, ou licence interdisant l'intégration).
     pub substituted: usize,
     /// Pages modifiées (à partir de 0).
     pub pages: Vec<usize>,
@@ -162,7 +170,7 @@ pub fn replace_text(
     }
 
     let mut report = ReplaceReport::default();
-    let mut changes: Vec<(ObjectId, Vec<u8>, BTreeSet<Fallback>)> = Vec::new();
+    let mut changes: Vec<(ObjectId, PageRewrite)> = Vec::new();
 
     for (index, (_, page_id)) in doc.get_pages().into_iter().enumerate() {
         let page_targets: Option<HashSet<usize>> =
@@ -174,9 +182,10 @@ pub fn replace_text(
             continue;
         };
         report.replaced += result.replaced;
+        report.system_font += result.system_font;
         report.substituted += result.substituted;
         report.pages.push(index);
-        changes.push((page_id, result.content, result.fallbacks));
+        changes.push((page_id, result));
     }
 
     if changes.is_empty() {
@@ -184,8 +193,8 @@ pub fn replace_text(
     }
 
     let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
-    for (page_id, content, fallbacks) in changes {
-        apply_page_change(&mut inc, page_id, content, &fallbacks)?;
+    for (page_id, result) in changes {
+        apply_page_change(&mut inc, page_id, result)?;
     }
     let mut out = Vec::with_capacity(data.len() + 4096);
     inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
@@ -195,7 +204,10 @@ pub fn replace_text(
 struct PageRewrite {
     content: Vec<u8>,
     fallbacks: BTreeSet<Fallback>,
+    /// Polices installées à intégrer dans la page (une par police d'origine).
+    embedded: Vec<EmbedPlan>,
     replaced: usize,
+    system_font: usize,
     substituted: usize,
 }
 
@@ -219,6 +231,8 @@ struct FontInfo<'a> {
     cid_widths: HashMap<u32, f32>,
     default_cid_width: f32,
     fallback: Fallback,
+    /// Description de la police pour la retrouver parmi les polices installées.
+    request: Option<FontRequest>,
 }
 
 impl FontInfo<'_> {
@@ -321,6 +335,7 @@ fn load_fonts<'a>(doc: &'a Document, page_id: ObjectId) -> Result<BTreeMap<Vec<u
                 cid_widths,
                 default_cid_width,
                 fallback: Fallback::for_base_font(&String::from_utf8_lossy(base)),
+                request: FontRequest::from_pdf_font(doc, font),
             },
         );
     }
@@ -443,6 +458,9 @@ enum Unit {
     Encoded(Vec<u8>),
     /// Texte de remplacement à écrire avec la police de substitution.
     Foreign(String, Fallback),
+    /// Texte de remplacement écrit avec la police d'origine installée, intégrée dans la
+    /// page sous le nom `resource` (codes sur 2 octets, largeurs en millièmes d'em).
+    Embedded { codes: Vec<u8>, widths: Vec<f32>, resource: Vec<u8> },
 }
 
 fn operands_to_units(operands: &[Object], font: &FontInfo<'_>) -> Vec<Unit> {
@@ -529,6 +547,8 @@ fn unit_advance(u: &Unit, info: &FontInfo<'_>, size: f64, tc: f64, tw: f64, th: 
         Unit::Foreign(text, fb) => {
             text.chars().map(|c| (fb.width(c) as f64 / 1000.0 * size + tc + if c == ' ' { tw } else { 0.0 }) * th).sum()
         }
+        // Codes sur 2 octets : l'espacement des mots (Tw) ne s'applique pas (ISO 32000, 9.3.3).
+        Unit::Embedded { widths, .. } => widths.iter().map(|w| (*w as f64 / 1000.0 * size + tc) * th).sum(),
     }
 }
 
@@ -704,6 +724,7 @@ fn rewrite_page(
 ) -> Result<Option<PageRewrite>> {
     let options = matcher.options();
     let fonts = load_fonts(doc, page_id)?;
+    let font_names: HashSet<Vec<u8>> = doc.get_page_fonts(page_id)?.into_keys().collect();
     let content_data = doc.get_page_content(page_id);
     let Ok(content) = Content::decode(&content_data) else { return Ok(None) };
     let mut segs = interpret_segments(&content.operations, &fonts);
@@ -747,7 +768,10 @@ fn rewrite_page(
 
     // Décalage (espace appareil) que chaque occurrence impose au reste de la ligne.
     let mut substituted = 0;
+    let mut system_font = 0;
     let mut fallbacks = BTreeSet::new();
+    // Police installée intégrée, par police d'origine (`None` : introuvable ou interdite).
+    let mut plans: BTreeMap<Vec<u8>, Option<EmbedPlan>> = BTreeMap::new();
     let mut match_shift: HashMap<usize, Vec<(usize, f64)>> = HashMap::new(); // seg -> (unité, décalage)
     let mut new_units: HashMap<usize, Vec<Unit>> = HashMap::new();
     for s in segs.iter().enumerate().map(|(i, _)| i) {
@@ -763,9 +787,22 @@ fn rewrite_page(
         let new_unit = match info.encode(&edit.text, used.get(&seg0.font.name)) {
             Some(bytes) => Unit::Encoded(bytes),
             None => {
-                substituted += 1;
-                fallbacks.insert(info.fallback);
-                Unit::Foreign(edit.text.clone(), info.fallback)
+                let taken = plans.len();
+                let plan = plans.entry(seg0.font.name.clone()).or_insert_with(|| {
+                    let font = info.request.as_ref().and_then(find_system_font)?;
+                    Some(EmbedPlan::new(font, free_resource_name(&font_names, taken)))
+                });
+                match plan.as_mut().and_then(|p| p.encode(&edit.text).map(|t| (t, p.resource.clone()))) {
+                    Some((t, resource)) => {
+                        system_font += 1;
+                        Unit::Embedded { codes: t.codes, widths: t.widths, resource }
+                    }
+                    None => {
+                        substituted += 1;
+                        fallbacks.insert(info.fallback);
+                        Unit::Foreign(edit.text.clone(), info.fallback)
+                    }
+                }
             }
         };
         let new_w = unit_advance(&new_unit, info, size, seg0.tc, seg0.tw, seg0.th) * seg0.scale;
@@ -847,7 +884,18 @@ fn rewrite_page(
     }
 
     let content = Content { operations: out_ops }.encode()?;
-    Ok(Some(PageRewrite { content, fallbacks, replaced: edits.len(), substituted }))
+    let embedded = plans.into_values().flatten().filter(|p| !p.is_empty()).collect();
+    Ok(Some(PageRewrite { content, fallbacks, embedded, replaced: edits.len(), system_font, substituted }))
+}
+
+/// Premier nom `DawalF<n>` libre dans les ressources de la page (un PDF déjà modifié par
+/// Dawal peut en contenir).
+fn free_resource_name(taken: &HashSet<Vec<u8>>, already: usize) -> Vec<u8> {
+    (1..)
+        .map(|n| format!("DawalF{n}").into_bytes())
+        .filter(|n| !taken.contains(n))
+        .nth(already)
+        .expect("nom libre")
 }
 
 /// Applique la casse du texte trouvé au remplacement : « CISSE » → « DIOP »,
@@ -912,6 +960,13 @@ fn emit_text_op(out: &mut Vec<Operation>, op: &Operation, units: Vec<Unit>, stat
                 out.push(Operation::new("Tj", vec![Object::String(encoded, StringFormat::Literal)]));
                 out.push(Operation::new("Tf", vec![Object::Name(state.name.clone()), state.size.into()]));
             }
+            Unit::Embedded { codes, resource, .. } => {
+                flush_bytes(&mut pending, &mut array);
+                flush_array(&mut array, out);
+                out.push(Operation::new("Tf", vec![Object::Name(resource), state.size.into()]));
+                out.push(Operation::new("Tj", vec![Object::String(codes, StringFormat::Hexadecimal)]));
+                out.push(Operation::new("Tf", vec![Object::Name(state.name.clone()), state.size.into()]));
+            }
         }
     }
     flush_bytes(&mut pending, &mut array);
@@ -919,19 +974,20 @@ fn emit_text_op(out: &mut Vec<Operation>, op: &Operation, units: Vec<Unit>, stat
 }
 
 /// Écrit le nouveau contenu d'une page dans la mise à jour incrémentale.
-fn apply_page_change(
-    inc: &mut IncrementalDocument,
-    page_id: ObjectId,
-    content: Vec<u8>,
-    fallbacks: &BTreeSet<Fallback>,
-) -> Result<()> {
-    let mut stream = Stream::new(Dictionary::new(), content);
+fn apply_page_change(inc: &mut IncrementalDocument, page_id: ObjectId, change: PageRewrite) -> Result<()> {
+    let mut stream = Stream::new(Dictionary::new(), change.content);
     let _ = stream.compress();
     let stream_id = inc.new_document.add_object(stream);
 
     inc.opt_clone_object_to_new_document(page_id)?;
-    for fb in fallbacks {
+    for fb in &change.fallbacks {
         add_fallback_font(inc, page_id, *fb)?;
+    }
+    for plan in &change.embedded {
+        let font_id = plan.build(&mut inc.new_document).map_err(|e| {
+            DawalError::Edit(format!("intégration de la police {} impossible : {e}", plan.font().post_script_name()))
+        })?;
+        add_font_resource(inc, page_id, &plan.resource, font_id)?;
     }
     let page = inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut)?;
     page.set("Contents", Object::Reference(stream_id));
@@ -958,7 +1014,11 @@ fn add_fallback_font(inc: &mut IncrementalDocument, page_id: ObjectId, fb: Fallb
         "Widths" => widths,
     };
     let font_id = inc.new_document.add_object(helv);
+    add_font_resource(inc, page_id, &fb.resource_name(), font_id)
+}
 
+/// Ajoute la police `font_id` aux ressources de la page sous le nom `name`.
+fn add_font_resource(inc: &mut IncrementalDocument, page_id: ObjectId, name: &[u8], font_id: ObjectId) -> Result<()> {
     // Le dictionnaire /Font peut être partagé (référence) : on le copie dans la révision.
     let font_ref = {
         let resources = inc.get_or_create_resources(page_id)?;
@@ -988,7 +1048,7 @@ fn add_fallback_font(inc: &mut IncrementalDocument, page_id: ObjectId, fb: Fallb
         Some(id) => {
             inc.opt_clone_object_to_new_document(id)?;
             let fonts = inc.new_document.get_object_mut(id).and_then(Object::as_dict_mut)?;
-            fonts.set(fb.resource_name(), Object::Reference(font_id));
+            fonts.set(name.to_vec(), Object::Reference(font_id));
         }
         None => {
             let resources = match resources_id {
@@ -996,7 +1056,7 @@ fn add_fallback_font(inc: &mut IncrementalDocument, page_id: ObjectId, fb: Fallb
                 None => inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut)?.get_mut(b"Resources")?,
             };
             let fonts = resources.as_dict_mut()?.get_mut(b"Font")?.as_dict_mut()?;
-            fonts.set(fb.resource_name(), Object::Reference(font_id));
+            fonts.set(name.to_vec(), Object::Reference(font_id));
         }
     }
     Ok(())

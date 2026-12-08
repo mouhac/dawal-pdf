@@ -100,7 +100,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TextRectDto> dco_decode_list_text_rect_dto(dynamic raw);
 
   @protected
+  OcrModelsInfoDto dco_decode_ocr_models_info_dto(dynamic raw);
+
+  @protected
+  OcrReportDto dco_decode_ocr_report_dto(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  Uint32List? dco_decode_opt_list_prim_u_32_strict(dynamic raw);
 
   @protected
   List<SearchHitDto>? dco_decode_opt_list_search_hit_dto(dynamic raw);
@@ -234,7 +243,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TextRectDto> sse_decode_list_text_rect_dto(SseDeserializer deserializer);
 
   @protected
+  OcrModelsInfoDto sse_decode_ocr_models_info_dto(SseDeserializer deserializer);
+
+  @protected
+  OcrReportDto sse_decode_ocr_report_dto(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  Uint32List? sse_decode_opt_list_prim_u_32_strict(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<SearchHitDto>? sse_decode_opt_list_search_hit_dto(
@@ -395,7 +415,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_ocr_models_info_dto(
+    OcrModelsInfoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ocr_report_dto(OcrReportDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_prim_u_32_strict(
+    Uint32List? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_list_search_hit_dto(

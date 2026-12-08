@@ -90,7 +90,10 @@ pub struct SearchHitDto {
 #[derive(Debug, Clone)]
 pub struct ReplaceReportDto {
     pub replaced: u32,
-    /// Dont écrites avec la police de substitution (glyphes absents de la police d'origine).
+    /// Dont écrites avec la police d'origine installée sur l'ordinateur (glyphes absents du
+    /// sous-ensemble intégré au PDF).
+    pub system_font: u32,
+    /// Dont écrites avec une police standard de substitution (police d'origine introuvable).
     pub substituted: u32,
     pub pages: Vec<u32>,
 }
@@ -118,6 +121,50 @@ pub struct PageImageDto {
     pub filter: String,
     /// Part de la page couverte (≈ 1 pour une page scannée).
     pub coverage: f64,
+}
+
+/// Bilan d'une reconnaissance de texte (OCR).
+#[derive(Debug, Clone)]
+pub struct OcrReportDto {
+    /// Pages traitées (0-indexées).
+    pub pages_done: Vec<u32>,
+    /// Mots ajoutés à la couche de texte invisible.
+    pub words: u32,
+    /// Confiance moyenne du modèle (0 à 1).
+    pub mean_confidence: f64,
+    /// Durée totale en millisecondes.
+    pub millis: u64,
+}
+
+/// Modèles OCR : présents ou non, où, et combien à télécharger.
+#[derive(Debug, Clone)]
+pub struct OcrModelsInfoDto {
+    pub available: bool,
+    pub dir: String,
+    /// Taille totale des modèles en octets (~12 Mo).
+    pub total_bytes: u64,
+}
+
+/// `true` si les modèles OCR sont présents : la reconnaissance de texte marche hors ligne.
+#[frb(sync)]
+pub fn ocr_available() -> bool {
+    dawal_core::ocr_models_available()
+}
+
+#[frb(sync)]
+pub fn ocr_models_info() -> OcrModelsInfoDto {
+    OcrModelsInfoDto {
+        available: dawal_core::ocr_models_available(),
+        dir: dawal_core::models_dir().display().to_string(),
+        total_bytes: dawal_core::OCR_MODELS.iter().map(|m| m.size).sum(),
+    }
+}
+
+/// Télécharge les modèles OCR manquants (~12 Mo, HTTPS). Renvoie le dossier des modèles.
+/// À n'appeler que sur action explicite de l'utilisateur (connexion parfois instable).
+pub fn download_ocr_models() -> anyhow::Result<String> {
+    let dir = dawal_core::download_ocr_models(None, &mut |_, _, _| {})?;
+    Ok(dir.display().to_string())
 }
 
 /// `true` si pdfium.dll a été trouvé (sinon seul hayro est utilisable).
@@ -223,6 +270,7 @@ impl DawalDocument {
         let r = self.inner.replace(&query, &replacement, &options.into(), targets.as_deref())?;
         Ok(ReplaceReportDto {
             replaced: r.replaced as u32,
+            system_font: r.system_font as u32,
             substituted: r.substituted as u32,
             pages: r.pages.iter().map(|p| *p as u32).collect(),
         })
@@ -278,13 +326,21 @@ impl DawalDocument {
 
     /// Pages sans aucun texte (scans) : l'OCR sera nécessaire pour y chercher.
     pub fn pages_without_text(&self) -> anyhow::Result<Vec<u32>> {
-        let index = self.inner.text_index()?;
-        Ok(index
-            .pages
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.chars.iter().all(|c| c.ch.is_whitespace()))
-            .map(|(i, _)| i as u32)
-            .collect())
+        Ok(self.inner.pages_without_text()?.into_iter().map(|p| p as u32).collect())
+    }
+
+    /// Reconnaît le texte (OCR) des pages données, ou de toutes les pages sans texte, et
+    /// ajoute une couche de texte invisible (recherche, sélection). Le document est modifié
+    /// en mémoire ; « Enregistrer » l'écrit. Pour afficher l'avancement, appeler page par page.
+    pub fn run_ocr(&mut self, pages: Option<Vec<u32>>) -> anyhow::Result<OcrReportDto> {
+        let start = std::time::Instant::now();
+        let pages: Option<Vec<usize>> = pages.map(|p| p.into_iter().map(|i| i as usize).collect());
+        let report = self.inner.ocr_pages(pages.as_deref(), None)?;
+        Ok(OcrReportDto {
+            pages_done: report.pages_done.iter().map(|&p| p as u32).collect(),
+            words: report.words as u32,
+            mean_confidence: report.mean_confidence as f64,
+            millis: start.elapsed().as_millis() as u64,
+        })
     }
 }

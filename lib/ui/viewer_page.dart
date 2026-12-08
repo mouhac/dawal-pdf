@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data' show Uint32List;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
@@ -13,6 +14,7 @@ import '../app/tools.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'widgets/common.dart';
+import 'ocr_banner.dart';
 import 'page_cache.dart';
 import 'search_panel.dart';
 
@@ -67,6 +69,14 @@ class _ViewerPageState extends State<ViewerPage> {
   bool _signedEditAccepted = false;
   bool _modified = false;
   bool _saving = false;
+
+  // Pages scannées / OCR
+  List<int> _scannedPages = const [];
+  bool _ocrDismissed = false;
+  bool _ocrRunning = false;
+  int _ocrDone = 0;
+  int _ocrTotal = 0;
+  String _ocrStatus = '';
 
   @override
   void initState() {
@@ -129,6 +139,9 @@ class _ViewerPageState extends State<ViewerPage> {
         _focus.requestFocus();
       }
       AppScope.read(context).documentOpened(path, doc.pageCount);
+      _scannedPages = const [];
+      _ocrDismissed = false;
+      _refreshScannedPages(doc);
     } catch (e) {
       if (mounted) setState(() => _openError = e);
     } finally {
@@ -315,6 +328,8 @@ class _ViewerPageState extends State<ViewerPage> {
         showError(context, 'Cette occurrence n\'a pas pu être remplacée.');
       } else if (report.substituted > 0) {
         showInfo(context, 'Occurrence remplacée avec une police de substitution.');
+      } else if (report.systemFont > 0) {
+        showInfo(context, 'Occurrence remplacée avec la police d\'origine installée.');
       }
       _afterEdit(doc, keepIndex: index);
     } catch (e) {
@@ -343,15 +358,80 @@ class _ViewerPageState extends State<ViewerPage> {
           : n == 1
           ? '1 occurrence remplacée'
           : '${formatCount(n)} occurrences remplacées';
-      final subst = report.substituted > 0
-          ? ', dont ${formatCount(report.substituted)} avec une police de substitution'
-          : '';
-      showInfo(context, '$msg$subst.');
+      final details = [
+        if (report.systemFont > 0)
+          '${formatCount(report.systemFont)} avec la police d\'origine installée',
+        if (report.substituted > 0)
+          '${formatCount(report.substituted)} avec une police de substitution',
+      ];
+      final suffix = details.isEmpty ? '' : ', dont ${details.join(' et ')}';
+      showInfo(context, '$msg$suffix.');
       _afterEdit(doc);
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
       if (mounted) setState(() => _replacing = false);
+    }
+  }
+
+  // ---------- OCR ----------
+
+  Future<void> _refreshScannedPages(DawalDocument doc) async {
+    try {
+      final pages = await doc.pagesWithoutText();
+      if (mounted && identical(doc, _doc)) setState(() => _scannedPages = pages.toList());
+    } catch (_) {
+      // Sans texte extractible, on ne propose simplement pas l'OCR.
+    }
+  }
+
+  /// Reconnaît le texte des pages scannées, page par page (pour afficher l'avancement).
+  Future<void> _runOcr() async {
+    final doc = _doc;
+    if (doc == null || _ocrRunning || _scannedPages.isEmpty) return;
+    if (!await _ensureEditAllowed()) return;
+    if (!mounted) return;
+    final models = ocrModelsInfo();
+    if (!models.available && !await confirmOcrModelsDownload(context, models.totalBytes.toInt())) return;
+    final pages = List.of(_scannedPages);
+    setState(() {
+      _ocrRunning = true;
+      _ocrDone = 0;
+      _ocrTotal = pages.length;
+      _ocrStatus = 'Préparation de la reconnaissance…';
+    });
+    var words = 0;
+    var confidence = 0.0;
+    try {
+      if (!models.available) {
+        setState(() => _ocrStatus = 'Téléchargement des modèles OCR…');
+        await downloadOcrModels();
+      }
+      for (final p in pages) {
+        if (!mounted) return;
+        setState(() => _ocrStatus = 'Reconnaissance du texte : page ${p + 1} (${_ocrDone + 1} sur ${pages.length})…');
+        final report = await doc.runOcr(pages: Uint32List.fromList([p]));
+        words += report.words;
+        confidence += report.meanConfidence * report.words;
+        if (mounted) setState(() => _ocrDone++);
+      }
+      if (!mounted) return;
+      final mean = words == 0 ? 0 : (confidence / words * 100).round();
+      showInfo(
+        context,
+        words == 0
+            ? 'Aucun texte reconnu sur ces pages.'
+            : 'Texte reconnu : ${formatCount(words)} mots sur ${pages.length} page(s) (confiance $mean %). '
+                  'Enregistrez pour conserver la couche de texte.',
+      );
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) {
+        setState(() => _ocrRunning = false);
+        _afterEdit(doc);
+        _refreshScannedPages(doc);
+      }
     }
   }
 
@@ -675,6 +755,23 @@ class _ViewerPageState extends State<ViewerPage> {
               return Stack(
                 children: [
                   Positioned.fill(child: viewer),
+                  if (_scannedPages.isNotEmpty && (!_ocrDismissed || _ocrRunning))
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 16,
+                      child: Center(
+                        child: OcrBanner(
+                          scannedPages: _scannedPages.length,
+                          running: _ocrRunning,
+                          done: _ocrDone,
+                          total: _ocrTotal,
+                          status: _ocrStatus,
+                          onRun: _runOcr,
+                          onDismiss: () => setState(() => _ocrDismissed = true),
+                        ),
+                      ),
+                    ),
                   if (_searchOpen)
                     Positioned(
                       top: 12,

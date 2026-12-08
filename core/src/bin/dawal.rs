@@ -8,6 +8,8 @@
 //!   dawal text    fichier.pdf [page]
 //!   dawal search  fichier.pdf "requête" [--case] [--word] [--accents] [--regex]
 //!   dawal replace fichier.pdf "requête" "remplacement" sortie.pdf [options]
+//!   dawal ocr-models [dossier]                 (télécharge les modèles OCR, ~12 Mo)
+//!   dawal ocr     fichier.pdf sortie.pdf [pages] (pages : "1-4,6" ; défaut : pages sans texte)
 
 use dawal_core::*;
 use std::process::ExitCode;
@@ -120,6 +122,53 @@ fn run(args: &[String]) -> Result<()> {
             doc.replace_image((obj, 0), &img)?;
             doc.save_as(args.get(4).ok_or_else(usage)?)?;
             println!("image remplacée");
+        }
+        #[cfg(feature = "ocr")]
+        Some("ocr-models") => {
+            let dir = args.get(1).map(std::path::PathBuf::from);
+            println!("Modèles OCR (ocrs) :");
+            for m in OCR_MODELS {
+                println!("  {} ({:.1} Mo) ← {}", m.name, m.size as f64 / 1e6, m.url);
+            }
+            let mut last = String::new();
+            let dir = download_ocr_models(dir.as_deref(), &mut |name, got, total| {
+                let line = format!("  {name} : {:.1} / {:.1} Mo", got as f64 / 1e6, total as f64 / 1e6);
+                if line != last {
+                    eprint!("\r{line}   ");
+                    last = line;
+                }
+            })?;
+            eprintln!();
+            println!("Modèles prêts dans {}", dir.display());
+        }
+        #[cfg(feature = "ocr")]
+        Some("ocr") => {
+            let mut doc = PdfDocument::open(args.get(1).ok_or_else(usage)?)?;
+            let out = args.get(2).ok_or_else(usage)?;
+            let pages: Option<Vec<usize>> = match args.get(3) {
+                Some(spec) => Some(
+                    parse_page_ranges(spec, doc.page_count() as u32)?
+                        .iter()
+                        .flat_map(|r| (r.start..=r.end).map(|p| p as usize - 1))
+                        .collect(),
+                ),
+                None => None,
+            };
+            let start = std::time::Instant::now();
+            let mut progress = |done: usize, total: usize| eprintln!("  OCR : page {done}/{total}");
+            let report = doc.ocr_pages(pages.as_deref(), Some(&mut progress))?;
+            for p in &report.pages {
+                println!("--- page {} : {} mot(s), {} ms ---\n{}", p.page + 1, p.words.len(), p.millis, p.text());
+            }
+            println!(
+                "{} page(s), {} mot(s), confiance moyenne {:.0} %, {:.1} s",
+                report.pages_done.len(),
+                report.words,
+                report.mean_confidence * 100.0,
+                start.elapsed().as_secs_f32()
+            );
+            doc.save_as(out)?;
+            println!("→ {out}");
         }
         _ => return Err(usage()),
     }

@@ -174,6 +174,48 @@ impl PdfDocument {
         Ok(())
     }
 
+    /// Pages sans texte exploitable (scans) : candidates à l'OCR.
+    pub fn pages_without_text(&self) -> Result<Vec<usize>> {
+        let index = self.text_index()?;
+        Ok(index
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.chars.iter().all(|c| c.ch.is_whitespace()))
+            .map(|(i, _)| i)
+            .collect())
+    }
+
+    /// Reconnaît le texte (OCR) et ajoute une couche de texte invisible, recherchable et
+    /// sélectionnable, sur les pages `pages` (à partir de 0) ou, par défaut, sur toutes
+    /// les pages sans texte. Le document en mémoire est modifié (mise à jour incrémentale) ;
+    /// rien n'est écrit sur le disque avant [`Self::save_as`].
+    ///
+    /// `progress(faites, total)` permet d'afficher l'avancement (une page prend quelques
+    /// secondes).
+    #[cfg(feature = "ocr")]
+    pub fn ocr_pages(
+        &mut self,
+        pages: Option<&[usize]>,
+        progress: Option<&mut dyn FnMut(usize, usize)>,
+    ) -> Result<crate::ocr::OcrReport> {
+        let targets = match pages {
+            Some(p) => p.to_vec(),
+            None => self.pages_without_text()?,
+        };
+        let mut noop = |_: usize, _: usize| {};
+        let progress: &mut dyn FnMut(usize, usize) = match progress {
+            Some(p) => p,
+            None => &mut noop,
+        };
+        let (bytes, report) = crate::ocr::ocr_document(&self.data, &targets, progress)?;
+        if report.words > 0 {
+            self.reload(bytes)?;
+            self.modified = true;
+        }
+        Ok(report)
+    }
+
     pub fn is_modified(&self) -> bool {
         self.modified
     }

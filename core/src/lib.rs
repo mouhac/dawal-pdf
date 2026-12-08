@@ -14,8 +14,11 @@
 mod document;
 mod engine;
 mod error;
+mod fonts;
 mod images;
 mod matcher;
+#[cfg(feature = "ocr")]
+mod ocr;
 mod ops;
 mod ranges;
 mod recents;
@@ -28,6 +31,11 @@ pub use engine::{EnginePreference, RenderBackend, RenderEngine, pdfium_available
 pub use error::{DawalError, Result};
 pub use images::{PageImage, list_images, replace_image};
 pub use matcher::{CharRange, Matcher, SearchOptions};
+#[cfg(feature = "ocr")]
+pub use ocr::{
+    OCR_DPI, OCR_MODELS, OcrModelFile, OcrPage, OcrReport, OcrWord, download_ocr_models, model_search_dirs, models_dir,
+    ocr_models_available, recognize_image,
+};
 pub use ops::{merge_pdfs, merge_pdfs_bytes, split_every, split_pdf};
 pub use ranges::{PageRange, parse_page_ranges};
 pub use recents::{MAX_RECENTS, RecentFile, RecentStore, config_dir};

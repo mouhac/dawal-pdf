@@ -7,7 +7,18 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+
+/// `true` si les modèles OCR sont présents : la reconnaissance de texte marche hors ligne.
+bool ocrAvailable() => RustLib.instance.api.crateApiDocumentOcrAvailable();
+
+OcrModelsInfoDto ocrModelsInfo() =>
+    RustLib.instance.api.crateApiDocumentOcrModelsInfo();
+
+/// Télécharge les modèles OCR manquants (~12 Mo, HTTPS). Renvoie le dossier des modèles.
+/// À n'appeler que sur action explicite de l'utilisateur (connexion parfois instable).
+Future<String> downloadOcrModels() =>
+    RustLib.instance.api.crateApiDocumentDownloadOcrModels();
 
 /// `true` si pdfium.dll a été trouvé (sinon seul hayro est utilisable).
 bool pdfiumAvailable() =>
@@ -70,6 +81,11 @@ abstract class DawalDocument implements RustOpaqueInterface {
     required String imagePath,
   });
 
+  /// Reconnaît le texte (OCR) des pages données, ou de toutes les pages sans texte, et
+  /// ajoute une couche de texte invisible (recherche, sélection). Le document est modifié
+  /// en mémoire ; « Enregistrer » l'écrit. Pour afficher l'avancement, appeler page par page.
+  Future<OcrReportDto> runOcr({Uint32List? pages});
+
   /// Enregistre le document (mise à jour incrémentale : la révision signée reste intacte).
   Future<void> saveAs({required String path});
 
@@ -91,6 +107,72 @@ enum EngineChoice {
   auto,
   hayro,
   pdfium,
+}
+
+/// Modèles OCR : présents ou non, où, et combien à télécharger.
+class OcrModelsInfoDto {
+  final bool available;
+  final String dir;
+
+  /// Taille totale des modèles en octets (~12 Mo).
+  final BigInt totalBytes;
+
+  const OcrModelsInfoDto({
+    required this.available,
+    required this.dir,
+    required this.totalBytes,
+  });
+
+  @override
+  int get hashCode => available.hashCode ^ dir.hashCode ^ totalBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OcrModelsInfoDto &&
+          runtimeType == other.runtimeType &&
+          available == other.available &&
+          dir == other.dir &&
+          totalBytes == other.totalBytes;
+}
+
+/// Bilan d'une reconnaissance de texte (OCR).
+class OcrReportDto {
+  /// Pages traitées (0-indexées).
+  final Uint32List pagesDone;
+
+  /// Mots ajoutés à la couche de texte invisible.
+  final int words;
+
+  /// Confiance moyenne du modèle (0 à 1).
+  final double meanConfidence;
+
+  /// Durée totale en millisecondes.
+  final BigInt millis;
+
+  const OcrReportDto({
+    required this.pagesDone,
+    required this.words,
+    required this.meanConfidence,
+    required this.millis,
+  });
+
+  @override
+  int get hashCode =>
+      pagesDone.hashCode ^
+      words.hashCode ^
+      meanConfidence.hashCode ^
+      millis.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OcrReportDto &&
+          runtimeType == other.runtimeType &&
+          pagesDone == other.pagesDone &&
+          words == other.words &&
+          meanConfidence == other.meanConfidence &&
+          millis == other.millis;
 }
 
 /// Image placée sur une page.
@@ -201,18 +283,27 @@ class RenderedPageDto {
 class ReplaceReportDto {
   final int replaced;
 
-  /// Dont écrites avec la police de substitution (glyphes absents de la police d'origine).
+  /// Dont écrites avec la police d'origine installée sur l'ordinateur (glyphes absents du
+  /// sous-ensemble intégré au PDF).
+  final int systemFont;
+
+  /// Dont écrites avec une police standard de substitution (police d'origine introuvable).
   final int substituted;
   final Uint32List pages;
 
   const ReplaceReportDto({
     required this.replaced,
+    required this.systemFont,
     required this.substituted,
     required this.pages,
   });
 
   @override
-  int get hashCode => replaced.hashCode ^ substituted.hashCode ^ pages.hashCode;
+  int get hashCode =>
+      replaced.hashCode ^
+      systemFont.hashCode ^
+      substituted.hashCode ^
+      pages.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -220,6 +311,7 @@ class ReplaceReportDto {
       other is ReplaceReportDto &&
           runtimeType == other.runtimeType &&
           replaced == other.replaced &&
+          systemFont == other.systemFont &&
           substituted == other.substituted &&
           pages == other.pages;
 }

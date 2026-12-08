@@ -28,14 +28,53 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 flate2 = "1"
 regex = "1.13.2"
 unicode-normalization = "0.1.26"
+# Polices installées (Remplacer avec la police d'origine) : recherche des polices du système,
+# lecture des tables (cmap, largeurs, licence OS/2) et sous-ensemble à intégrer. Licences MIT / Apache-2.0.
+fontdb = "0.24"
+ttf-parser = "0.25"
+subsetter = { version = "0.2.6", default-features = false }
+# OCR (« Reconnaître le texte ») 100 % Rust : moteur ocrs (MIT/Apache-2.0) sur le runtime rten.
+# Modèles ONNX téléchargés à la demande (voir `dawal ocr-models`), jamais embarqués dans le binaire.
+ocrs = { version = "0.14", optional = true, default-features = false, features = ["onnx"] }
+rten = { version = "0.28", optional = true, default-features = false, features = ["onnx_format"] }
+rten-tensor = { version = "0.28", optional = true }
+# Téléchargement des modèles : client HTTPS minimal, rustls + ring (pas d'OpenSSL ni d'aws-lc).
+ureq = { version = "3", optional = true, default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(windows)'.dependencies]
 # Accès au registre Windows (association .pdf, « applications par défaut »), Rust pur.
 winreg = "0.56"
 
 [features]
-default = ["pdfium"]
+default = ["pdfium", "ocr"]
 pdfium = ["dep:pdfium-render"]
+ocr = ["dep:ocrs", "dep:rten", "dep:rten-tensor", "dep:ureq", "dep:rustls"]
 
 [dev-dependencies]
 tempfile = "3"
+# Dessin de texte dans une image pour fabriquer un « scan » de test (tests/ocr.rs).
+ab_glyph = "0.2"
+
+# L'inférence OCR (rten) est des dizaines de fois plus lente sans optimisations :
+# on optimise ces dépendances même en debug (tests).
+[profile.dev.package.rten]
+opt-level = 3
+[profile.dev.package.rten-tensor]
+opt-level = 3
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+[profile.dev.package.rten-simd]
+opt-level = 3
+[profile.dev.package.rten-gemm]
+opt-level = 3
+[profile.dev.package.rten-imageproc]
+opt-level = 3
+[profile.dev.package.ocrs]
+opt-level = 3
+[profile.dev.package.rten-base]
+opt-level = 3
+[profile.dev.package.rten-parallel]
+opt-level = 3
+[profile.dev.package.rten-sequence]
+opt-level = 3
