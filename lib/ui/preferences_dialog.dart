@@ -20,8 +20,10 @@ Future<void> setAsDefaultPdfApp(BuildContext context) async {
         title: const Text('Dernière étape dans Windows'),
         content: const Text(
           'Dawal PDF est maintenant enregistré auprès de Windows.\n\n'
-          'Dans la fenêtre « Applications par défaut » qui vient de s\'ouvrir, cliquez sur « .pdf » '
-          'puis choisissez « Dawal PDF ». Windows exige cette confirmation de votre part.',
+          'Dans la fenêtre « Applications par défaut » de Windows qui vient de s\'ouvrir, '
+          'cliquez sur « Définir par défaut » (ou sur « .pdf » puis « Dawal PDF »). '
+          'Windows exige cette confirmation de votre part.\n\n'
+          'De retour dans Dawal, la carte de l\'accueil affichera « Activé ».',
         ),
         actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('J\'ai compris'))],
       ),
@@ -37,7 +39,7 @@ Future<void> showPreferences(BuildContext context) =>
 void showAbout(BuildContext context) => showAboutDialog(
   context: context,
   applicationName: 'Dawal PDF',
-  applicationVersion: 'version 0.2',
+  applicationVersion: 'version 0.3',
   applicationIcon: const DawalLogo(size: 48),
   applicationLegalese: '© 2026 Eureka Digital Business\nCœur 100 % Rust · interface Flutter',
 );

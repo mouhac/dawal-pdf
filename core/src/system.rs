@@ -88,19 +88,27 @@ mod imp {
             .open_subkey(r"Software\RegisteredApplications")
             .and_then(|k| k.get_value::<String, _>(APP_NAME))
             .is_ok();
-        let is_default = hkcu
-            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\UserChoice")
-            .and_then(|k| k.get_value::<String, _>("ProgId"))
-            .map(|p| p.eq_ignore_ascii_case(PROG_ID) || p.to_lowercase().contains("dawal_pdf.exe"))
-            .unwrap_or(false);
+        // Windows 11 récent écrit le choix dans « UserChoiceLatest », les versions
+        // précédentes dans « UserChoice ».
+        let is_default = ["UserChoiceLatest", "UserChoice"].iter().any(|key| {
+            hkcu.open_subkey(format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\{key}"))
+                .and_then(|k| k.get_value::<String, _>("ProgId"))
+                .map(|p| p.eq_ignore_ascii_case(PROG_ID) || p.to_lowercase().contains("dawal_pdf.exe"))
+                .unwrap_or(false)
+        });
         PdfHandlerStatus { registered, is_default }
     }
 
     pub fn open_settings() -> Result<()> {
         // Ouvre directement la fiche de Dawal PDF dans Paramètres > Applications par défaut.
+        // « explorer.exe <uri> » ouvre le dossier Documents quand l'URI contient « ? » :
+        // on passe par le lanceur de protocoles de Windows (comme un clic sur un lien).
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let uri = "ms-settings:defaultapps?registeredAppUser=Dawal%20PDF";
-        std::process::Command::new("explorer.exe")
-            .arg(uri)
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", uri])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map(|_| ())
             .map_err(|e| DawalError::System(e.to_string()))

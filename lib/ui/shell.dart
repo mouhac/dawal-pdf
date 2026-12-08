@@ -217,8 +217,13 @@ class _HomeTabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DawalPalette.of(context);
-    return Tooltip(
-      message: 'Accueil',
+    final color = selected ? DawalColors.brand : palette.muted;
+    // Bouton libellé (pas d'infobulle qui masquerait la barre d'outils) ; l'onglet actif est
+    // souligné de la couleur de la marque, comme les onglets de documents.
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Accueil',
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(6),
@@ -228,8 +233,24 @@ class _HomeTabButton extends StatelessWidget {
           decoration: BoxDecoration(
             color: selected ? palette.surfaceHigh : null,
             borderRadius: BorderRadius.circular(6),
+            border: Border(
+              bottom: BorderSide(color: selected ? DawalColors.brand : Colors.transparent, width: 2),
+            ),
           ),
-          child: Icon(selected ? LucideIcons.house : LucideIcons.house, size: 20),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(LucideIcons.house, size: 18, color: color),
+              const SizedBox(width: 6),
+              Text(
+                'Accueil',
+                style: TextStyle(
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? null : palette.muted,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -2,6 +2,8 @@
 
 <h1 align="center">Dawal PDF</h1>
 
+<p align="center"><a href="https://github.com/mouhac/dawal-pdf/releases/latest"><b>⬇️ Télécharger Dawal PDF pour Windows</b></a></p>
+
 <p align="center"><img src="docs/branding/identite-visuelle.png" width="720" alt="Identité visuelle de Dawal PDF"></p>
 
 Lecteur et éditeur PDF natif pour Windows. **Cœur 100 % Rust**, interface **Flutter**,

@@ -373,9 +373,34 @@ class _OpenFileCard extends StatelessWidget {
 }
 
 /// Carte « Lecteur par défaut » : propose de faire de Dawal PDF le lecteur des .pdf (Windows).
-class _DefaultAppCard extends StatelessWidget {
+class _DefaultAppCard extends StatefulWidget {
   const _DefaultAppCard({required this.app});
   final AppState app;
+
+  @override
+  State<_DefaultAppCard> createState() => _DefaultAppCardState();
+}
+
+class _DefaultAppCardState extends State<_DefaultAppCard> {
+  // Le choix se fait dans les Paramètres Windows : quand l'utilisateur revient dans Dawal,
+  // on relit l'état pour que la carte passe à « Activé » sans redémarrer.
+  late final AppLifecycleListener _lifecycle = AppLifecycleListener(onResume: _refresh);
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle;
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -394,7 +419,7 @@ class _DefaultAppCard extends StatelessWidget {
               height: 130,
               decoration: const BoxDecoration(
                 shape: BoxShape.circle,
-                gradient: LinearGradient(colors: [Color(0xFFF2A33A), DawalColors.brand]),
+                gradient: LinearGradient(colors: [Color(0xFFC86BFA), DawalColors.brand]),
               ),
             ),
           ),
@@ -429,15 +454,29 @@ class _DefaultAppCard extends StatelessWidget {
                 ),
                 if (state.supported && !done)
                   OutlinedButton(
-                    onPressed: () => setAsDefaultPdfApp(context),
+                    onPressed: () async {
+                      await setAsDefaultPdfApp(context);
+                      _refresh();
+                    },
                     child: const Text('Définir par défaut'),
                   )
                 else if (done)
-                  const Row(
+                  Row(
                     children: [
-                      Icon(LucideIcons.circleCheck, color: Color(0xFF6CC24A), size: 20),
-                      SizedBox(width: 8),
-                      Text('Activé'),
+                      const Icon(LucideIcons.circleCheck, color: Color(0xFF6CC24A), size: 20),
+                      const SizedBox(width: 8),
+                      const Text('Activé', style: TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(width: 16),
+                      TextButton(
+                        onPressed: () async {
+                          try {
+                            await makeDefaultPdfApp();
+                          } catch (e) {
+                            if (context.mounted) showError(context, e);
+                          }
+                        },
+                        child: const Text('Gérer dans Windows'),
+                      ),
                     ],
                   ),
               ],

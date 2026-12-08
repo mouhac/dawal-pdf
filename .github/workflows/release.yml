@@ -1,0 +1,59 @@
+# Publie l'installateur Windows sur la page « Releases » de GitHub.
+# Déclenché par un tag « v0.3.1 » (git tag v0.3.1 && git push origin v0.3.1)
+# ou manuellement depuis l'onglet Actions.
+name: Installateur Windows
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.2"
+          channel: stable
+          cache: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust -> target
+            core -> target
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Compiler et créer l'installateur
+        shell: pwsh
+        run: |
+          flutter pub get
+          powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
+
+      - name: Publier la version
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          name: Dawal PDF ${{ github.ref_name }}
+          files: dist/DawalPDF-Setup-*.exe
+          generate_release_notes: true
+
+      - name: Garder l'installateur (lancement manuel)
+        uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        with:
+          name: DawalPDF-Setup
+          path: dist/DawalPDF-Setup-*.exe
