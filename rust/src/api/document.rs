@@ -1,6 +1,6 @@
 //! API « lecteur » exposée à Flutter.
 
-use dawal_core::{EnginePreference, PdfDocument, RenderBackend, ReplaceTarget, SearchOptions};
+use dawal_core::{EnginePreference, LinkTarget, PdfDocument, RenderBackend, ReplaceTarget, SearchOptions};
 use flutter_rust_bridge::frb;
 
 /// Dimensions d'une page en points PDF (rotation appliquée).
@@ -145,6 +145,46 @@ pub struct OcrModelsInfoDto {
     pub dir: String,
     /// Taille totale des modèles en octets (~12 Mo).
     pub total_bytes: u64,
+}
+
+/// Zone cliquable d'une page. Soit `uri` est rempli (adresse web ou courriel), soit
+/// `dest_page` (renvoi vers une page du document).
+#[derive(Debug, Clone)]
+pub struct PageLinkDto {
+    pub page: u32,
+    /// Points PDF, origine en haut à gauche (comme les résultats de recherche).
+    pub rect: TextRectDto,
+    pub uri: Option<String>,
+    pub dest_page: Option<u32>,
+    /// Hauteur (points, depuis le haut de la page) à amener en haut de la vue.
+    pub dest_top: Option<f64>,
+    /// Adresse détectée dans le texte (pas un lien posé par l'auteur du PDF).
+    pub detected: bool,
+}
+
+/// Entrée du sommaire (signet).
+#[derive(Debug, Clone)]
+pub struct OutlineItemDto {
+    pub title: String,
+    /// 0 = premier niveau.
+    pub level: u32,
+    pub uri: Option<String>,
+    pub dest_page: Option<u32>,
+    pub dest_top: Option<f64>,
+}
+
+fn split_target(t: Option<&LinkTarget>) -> (Option<String>, Option<u32>, Option<f64>) {
+    match t {
+        Some(LinkTarget::Uri(u)) => (Some(u.clone()), None, None),
+        Some(LinkTarget::Page { page, top }) => (None, Some(*page as u32), top.map(|t| t as f64)),
+        None => (None, None, None),
+    }
+}
+
+/// Ouvre une adresse `https://…` ou `mailto:…` dans le navigateur / la messagerie par
+/// défaut. Les autres adresses (fichiers, programmes) sont refusées.
+pub fn open_link(url: String) -> anyhow::Result<()> {
+    Ok(dawal_core::open_url(&url)?)
 }
 
 /// `true` si les modèles OCR sont présents : la reconnaissance de texte marche hors ligne.
@@ -325,6 +365,44 @@ impl DawalDocument {
     pub fn replace_image(&mut self, object_id: u32, object_gen: u16, image_path: String) -> anyhow::Result<()> {
         let bytes = std::fs::read(&image_path)?;
         Ok(self.inner.replace_image((object_id, object_gen), &bytes)?)
+    }
+
+    /// Liens cliquables de toutes les pages (annotations du PDF + adresses écrites en clair).
+    pub fn links(&self) -> anyhow::Result<Vec<PageLinkDto>> {
+        Ok(self
+            .inner
+            .links()?
+            .into_iter()
+            .map(|l| {
+                let (uri, dest_page, dest_top) = split_target(Some(&l.target));
+                PageLinkDto {
+                    page: l.page as u32,
+                    rect: TextRectDto {
+                        x: l.rect.x as f64,
+                        y: l.rect.y as f64,
+                        width: l.rect.width as f64,
+                        height: l.rect.height as f64,
+                    },
+                    uri,
+                    dest_page,
+                    dest_top,
+                    detected: l.detected,
+                }
+            })
+            .collect())
+    }
+
+    /// Sommaire (signets) aplati ; vide si le PDF n'en a pas.
+    pub fn outline(&self) -> anyhow::Result<Vec<OutlineItemDto>> {
+        Ok(self
+            .inner
+            .outline()?
+            .into_iter()
+            .map(|o| {
+                let (uri, dest_page, dest_top) = split_target(o.target.as_ref());
+                OutlineItemDto { title: o.title, level: o.level as u32, uri, dest_page, dest_top }
+            })
+            .collect())
     }
 
     /// Pages sans aucun texte (scans) : l'OCR sera nécessaire pour y chercher.

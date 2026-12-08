@@ -7,7 +7,13 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `split_target`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+
+/// Ouvre une adresse `https://…` ou `mailto:…` dans le navigateur / la messagerie par
+/// défaut. Les autres adresses (fichiers, programmes) sont refusées.
+Future<void> openLink({required String url}) =>
+    RustLib.instance.api.crateApiDocumentOpenLink(url: url);
 
 /// `true` si les modèles OCR sont présents : la reconnaissance de texte marche hors ligne.
 bool ocrAvailable() => RustLib.instance.api.crateApiDocumentOcrAvailable();
@@ -35,6 +41,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
   /// Modifications non enregistrées ?
   bool get isModified;
 
+  /// Liens cliquables de toutes les pages (annotations du PDF + adresses écrites en clair).
+  Future<List<PageLinkDto>> links();
+
   /// Ouvre un PDF depuis son chemin (exécuté hors du thread UI).
   static Future<DawalDocument> open({
     required String path,
@@ -43,6 +52,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
     path: path,
     engine: engine,
   );
+
+  /// Sommaire (signets) aplati ; vide si le PDF n'en a pas.
+  Future<List<OutlineItemDto>> outline();
 
   int get pageCount;
 
@@ -175,6 +187,44 @@ class OcrReportDto {
           millis == other.millis;
 }
 
+/// Entrée du sommaire (signet).
+class OutlineItemDto {
+  final String title;
+
+  /// 0 = premier niveau.
+  final int level;
+  final String? uri;
+  final int? destPage;
+  final double? destTop;
+
+  const OutlineItemDto({
+    required this.title,
+    required this.level,
+    this.uri,
+    this.destPage,
+    this.destTop,
+  });
+
+  @override
+  int get hashCode =>
+      title.hashCode ^
+      level.hashCode ^
+      uri.hashCode ^
+      destPage.hashCode ^
+      destTop.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OutlineItemDto &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          level == other.level &&
+          uri == other.uri &&
+          destPage == other.destPage &&
+          destTop == other.destTop;
+}
+
 /// Image placée sur une page.
 class PageImageDto {
   final int page;
@@ -233,6 +283,53 @@ class PageImageDto {
           pixelHeight == other.pixelHeight &&
           filter == other.filter &&
           coverage == other.coverage;
+}
+
+/// Zone cliquable d'une page. Soit `uri` est rempli (adresse web ou courriel), soit
+/// `dest_page` (renvoi vers une page du document).
+class PageLinkDto {
+  final int page;
+
+  /// Points PDF, origine en haut à gauche (comme les résultats de recherche).
+  final TextRectDto rect;
+  final String? uri;
+  final int? destPage;
+
+  /// Hauteur (points, depuis le haut de la page) à amener en haut de la vue.
+  final double? destTop;
+
+  /// Adresse détectée dans le texte (pas un lien posé par l'auteur du PDF).
+  final bool detected;
+
+  const PageLinkDto({
+    required this.page,
+    required this.rect,
+    this.uri,
+    this.destPage,
+    this.destTop,
+    required this.detected,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^
+      rect.hashCode ^
+      uri.hashCode ^
+      destPage.hashCode ^
+      destTop.hashCode ^
+      detected.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageLinkDto &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          rect == other.rect &&
+          uri == other.uri &&
+          destPage == other.destPage &&
+          destTop == other.destTop &&
+          detected == other.detected;
 }
 
 /// Dimensions d'une page en points PDF (rotation appliquée).

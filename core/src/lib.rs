@@ -17,6 +17,7 @@ mod engine;
 mod error;
 mod fonts;
 mod images;
+mod links;
 mod matcher;
 #[cfg(feature = "ocr")]
 mod ocr;
@@ -32,6 +33,7 @@ pub use engine::{EnginePreference, RenderBackend, RenderEngine, pdfium_available
 pub use edit::{TextLine, replace_line, text_lines};
 pub use error::{DawalError, Result};
 pub use images::{PageImage, list_images, replace_image};
+pub use links::{LinkTarget, OutlineItem, PageLink, normalize_uri, open_url};
 pub use matcher::{CharRange, Matcher, SearchOptions};
 #[cfg(feature = "ocr")]
 pub use ocr::{

@@ -61,7 +61,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  double dco_decode_box_autoadd_f_64(dynamic raw);
+
+  @protected
   SearchOptionsDto dco_decode_box_autoadd_search_options_dto(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
   EngineChoice dco_decode_engine_choice(dynamic raw);
@@ -79,7 +85,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<OutlineItemDto> dco_decode_list_outline_item_dto(dynamic raw);
+
+  @protected
   List<PageImageDto> dco_decode_list_page_image_dto(dynamic raw);
+
+  @protected
+  List<PageLinkDto> dco_decode_list_page_link_dto(dynamic raw);
 
   @protected
   List<PageSizeDto> dco_decode_list_page_size_dto(dynamic raw);
@@ -109,13 +121,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
   Uint32List? dco_decode_opt_list_prim_u_32_strict(dynamic raw);
 
   @protected
   List<SearchHitDto>? dco_decode_opt_list_search_hit_dto(dynamic raw);
 
   @protected
+  OutlineItemDto dco_decode_outline_item_dto(dynamic raw);
+
+  @protected
   PageImageDto dco_decode_page_image_dto(dynamic raw);
+
+  @protected
+  PageLinkDto dco_decode_page_link_dto(dynamic raw);
 
   @protected
   PageSizeDto dco_decode_page_size_dto(dynamic raw);
@@ -196,9 +220,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
   SearchOptionsDto sse_decode_box_autoadd_search_options_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   EngineChoice sse_decode_engine_choice(SseDeserializer deserializer);
@@ -216,9 +246,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<OutlineItemDto> sse_decode_list_outline_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PageImageDto> sse_decode_list_page_image_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<PageLinkDto> sse_decode_list_page_link_dto(SseDeserializer deserializer);
 
   @protected
   List<PageSizeDto> sse_decode_list_page_size_dto(SseDeserializer deserializer);
@@ -252,6 +290,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
   Uint32List? sse_decode_opt_list_prim_u_32_strict(
     SseDeserializer deserializer,
   );
@@ -262,7 +306,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OutlineItemDto sse_decode_outline_item_dto(SseDeserializer deserializer);
+
+  @protected
   PageImageDto sse_decode_page_image_dto(SseDeserializer deserializer);
+
+  @protected
+  PageLinkDto sse_decode_page_link_dto(SseDeserializer deserializer);
 
   @protected
   PageSizeDto sse_decode_page_size_dto(SseDeserializer deserializer);
@@ -352,10 +402,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_search_options_dto(
     SearchOptionsDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_engine_choice(EngineChoice self, SseSerializer serializer);
@@ -373,8 +429,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_outline_item_dto(
+    List<OutlineItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_page_image_dto(
     List<PageImageDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_page_link_dto(
+    List<PageLinkDto> self,
     SseSerializer serializer,
   );
 
@@ -427,6 +495,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_list_prim_u_32_strict(
     Uint32List? self,
     SseSerializer serializer,
@@ -439,7 +513,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_outline_item_dto(
+    OutlineItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_page_image_dto(PageImageDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_link_dto(PageLinkDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_page_size_dto(PageSizeDto self, SseSerializer serializer);

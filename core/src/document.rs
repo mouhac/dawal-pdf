@@ -178,6 +178,22 @@ impl PdfDocument {
         Ok(())
     }
 
+    /// Zones cliquables de toutes les pages : annotations `/Link` du PDF, plus les adresses
+    /// web et courriels écrits en clair dans le texte.
+    pub fn links(&self) -> Result<Vec<crate::links::PageLink>> {
+        let annotations = crate::links::annotation_links(&self.data).unwrap_or_default();
+        let detected = match self.text_index() {
+            Ok(index) => crate::links::text_links(&index),
+            Err(_) => Vec::new(),
+        };
+        Ok(crate::links::merge_links(annotations, detected))
+    }
+
+    /// Sommaire (signets) du document, aplati avec le niveau de chaque entrée.
+    pub fn outline(&self) -> Result<Vec<crate::links::OutlineItem>> {
+        crate::links::outline(&self.data)
+    }
+
     /// Images placées sur les pages (position, taille, compression).
     pub fn images(&self) -> Result<Vec<crate::images::PageImage>> {
         crate::images::list_images(&self.data)
