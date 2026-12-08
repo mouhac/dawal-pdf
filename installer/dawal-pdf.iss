@@ -6,7 +6,7 @@
 
 #define AppName "Dawal PDF"
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.3.1"
 #endif
 #define AppPublisher "Eureka Digital Business"
 #define AppExe "dawal_pdf.exe"
