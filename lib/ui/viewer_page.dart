@@ -14,6 +14,7 @@ import '../app/tools.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'widgets/common.dart';
+import 'links_layer.dart';
 import 'ocr_banner.dart';
 import 'page_cache.dart';
 import 'search_panel.dart';
@@ -45,16 +46,21 @@ class _ViewerPageState extends State<ViewerPage> {
   int _currentPage = 0;
   bool _showThumbnails = true;
 
+  // Liens et signets
+  Map<int, List<PageLinkDto>> _linksByPage = const {};
+  List<OutlineItemDto> _outline = const [];
+  bool _showOutline = false;
+
+  /// Positions de défilement avant chaque renvoi interne (Alt+← pour revenir).
+  final List<double> _backStack = [];
+
   final _scroll = ScrollController();
   final _hScroll = ScrollController();
   final _pageField = TextEditingController(text: '1');
   final _focus = FocusNode();
 
   // Recherche / remplacement
-  late final DocumentSearch _search = DocumentSearch(
-    startPage: () => _currentPage,
-    onReveal: _revealCurrentHit,
-  );
+  late final DocumentSearch _search = DocumentSearch(startPage: () => _currentPage, onReveal: _revealCurrentHit);
   final _queryField = TextEditingController();
   final _replaceField = TextEditingController();
   final _queryFocus = FocusNode();
@@ -142,6 +148,8 @@ class _ViewerPageState extends State<ViewerPage> {
       _scannedPages = const [];
       _ocrDismissed = false;
       _refreshScannedPages(doc);
+      _backStack.clear();
+      _loadLinks(doc, withOutline: true);
     } catch (e) {
       if (mounted) setState(() => _openError = e);
     } finally {
@@ -160,8 +168,7 @@ class _ViewerPageState extends State<ViewerPage> {
   }
 
   /// Largeur du contenu défilant : la vue, ou la page la plus large si le zoom la dépasse.
-  double get _contentWidth =>
-      math.max(_viewportWidth, _maxPageWidthPt * _effectiveZoom * _ptToPx + 2 * _pageGap);
+  double get _contentWidth => math.max(_viewportWidth, _maxPageWidthPt * _effectiveZoom * _ptToPx + 2 * _pageGap);
 
   Size _pageSizePx(int i) {
     final s = _sizes[i];
@@ -224,11 +231,9 @@ class _ViewerPageState extends State<ViewerPage> {
     });
   }
 
-  void _zoomIn() =>
-      _setZoom(_zoomSteps.firstWhere((z) => z > _effectiveZoom + 0.01, orElse: () => _zoomSteps.last));
+  void _zoomIn() => _setZoom(_zoomSteps.firstWhere((z) => z > _effectiveZoom + 0.01, orElse: () => _zoomSteps.last));
 
-  void _zoomOut() =>
-      _setZoom(_zoomSteps.lastWhere((z) => z < _effectiveZoom - 0.01, orElse: () => _zoomSteps.first));
+  void _zoomOut() => _setZoom(_zoomSteps.lastWhere((z) => z < _effectiveZoom - 0.01, orElse: () => _zoomSteps.first));
 
   void _toggleFit() => setState(() => _fitWidth = true);
 
@@ -278,9 +283,7 @@ class _ViewerPageState extends State<ViewerPage> {
       }
       final pos = _scroll.position;
       final view = pos.viewportDimension;
-      final topMargin = _searchOpen
-          ? (_replaceOpen ? 150.0 : 90.0)
-          : 40.0; // la barre flottante masque le haut
+      final topMargin = _searchOpen ? (_replaceOpen ? 150.0 : 90.0) : 40.0; // la barre flottante masque le haut
       if (top >= pos.pixels + topMargin && bottom <= pos.pixels + view - 40) return;
       final target = (top - view * 0.35).clamp(0.0, pos.maxScrollExtent);
       final distance = (target - pos.pixels).abs();
@@ -307,6 +310,67 @@ class _ViewerPageState extends State<ViewerPage> {
       _modified = doc.isModified;
     });
     _search.run(keepIndex: keepIndex);
+    _loadLinks(doc); // le texte a pu changer (adresses écrites en clair)
+  }
+
+  // ---------- Liens et signets ----------
+
+  Future<void> _loadLinks(DawalDocument doc, {bool withOutline = false}) async {
+    try {
+      final links = await doc.links();
+      final byPage = <int, List<PageLinkDto>>{};
+      for (final l in links) {
+        byPage.putIfAbsent(l.page, () => []).add(l);
+      }
+      if (mounted && identical(doc, _doc)) setState(() => _linksByPage = byPage);
+    } catch (_) {
+      // Liens illisibles : le document reste lisible, simplement sans zones cliquables.
+    }
+    if (!withOutline) return;
+    try {
+      final outline = await doc.outline();
+      if (mounted && identical(doc, _doc)) {
+        setState(() {
+          _outline = outline;
+          _showOutline = outline.isNotEmpty; // comme Acrobat : le sommaire s'ouvre s'il existe
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _outline = const []);
+    }
+  }
+
+  Future<void> _followTarget({String? uri, int? destPage, double? destTop}) async {
+    if (uri != null) {
+      try {
+        await openLink(url: uri);
+      } catch (e) {
+        if (mounted) showError(context, e);
+      }
+      return;
+    }
+    if (destPage == null || _sizes.isEmpty || !_scroll.hasClients) return;
+    final page = destPage.clamp(0, _sizes.length - 1);
+    _backStack.add(_scroll.offset);
+    if (_backStack.length > 50) _backStack.removeAt(0);
+    final f = _effectiveZoom * _ptToPx;
+    final top = _offsetOfPage(page) + (destTop == null ? 0 : _pageGap / 2 + destTop * f - 12);
+    final target = top.clamp(0.0, _scroll.position.maxScrollExtent);
+    setState(() {}); // affiche le bouton « Revenir »
+    if ((target - _scroll.offset).abs() > _scroll.position.viewportDimension * 3) {
+      _scroll.jumpTo(target);
+    } else {
+      _scroll.animateTo(target, duration: const Duration(milliseconds: 240), curve: Curves.easeOutCubic);
+    }
+  }
+
+  void _followLink(PageLinkDto l) => _followTarget(uri: l.uri, destPage: l.destPage, destTop: l.destTop);
+
+  void _goBack() {
+    if (_backStack.isEmpty || !_scroll.hasClients) return;
+    final offset = _backStack.removeLast();
+    setState(() {});
+    _scroll.jumpTo(offset.clamp(0.0, _scroll.position.maxScrollExtent));
   }
 
   Future<void> _replaceCurrent() async {
@@ -348,11 +412,7 @@ class _ViewerPageState extends State<ViewerPage> {
     if (!await _ensureEditAllowed()) return;
     setState(() => _replacing = true);
     try {
-      final report = await doc.replace(
-        query: _search.query,
-        replacement: _replaceField.text,
-        options: _search.options,
-      );
+      final report = await doc.replace(query: _search.query, replacement: _replaceField.text, options: _search.options);
       if (!mounted) return;
       final n = report.replaced;
       final msg = n == 0
@@ -361,12 +421,9 @@ class _ViewerPageState extends State<ViewerPage> {
           ? '1 occurrence remplacée'
           : '${formatCount(n)} occurrences remplacées';
       final details = [
-        if (report.systemFont > 0)
-          '${formatCount(report.systemFont)} avec la police d\'origine installée',
-        if (report.compatibleFont > 0)
-          '${formatCount(report.compatibleFont)} avec une police compatible',
-        if (report.substituted > 0)
-          '${formatCount(report.substituted)} avec une police de substitution',
+        if (report.systemFont > 0) '${formatCount(report.systemFont)} avec la police d\'origine installée',
+        if (report.compatibleFont > 0) '${formatCount(report.compatibleFont)} avec une police compatible',
+        if (report.substituted > 0) '${formatCount(report.substituted)} avec une police de substitution',
       ];
       final suffix = details.isEmpty ? '' : ', dont ${details.join(' et ')}';
       showInfo(context, '$msg$suffix.');
@@ -496,6 +553,7 @@ class _ViewerPageState extends State<ViewerPage> {
         ctrl(LogicalKeyboardKey.keyF, control: true): _openSearch,
         ctrl(LogicalKeyboardKey.keyH, control: true): () => _openSearch(replace: true),
         ctrl(LogicalKeyboardKey.keyS, control: true): _save,
+        ctrl(LogicalKeyboardKey.arrowLeft, alt: true): _goBack,
         ctrl(LogicalKeyboardKey.keyS, control: true, shift: true): () => _save(saveAs: true),
         if (_searchOpen) ...{
           ctrl(LogicalKeyboardKey.escape): _closeSearch,
@@ -519,12 +577,8 @@ class _ViewerPageState extends State<ViewerPage> {
   Widget _toolbar(BuildContext context) {
     final palette = DawalPalette.of(context);
     final doc = _doc;
-    Widget sep() => Container(
-      width: 1,
-      height: 24,
-      margin: const EdgeInsets.symmetric(horizontal: 8),
-      color: palette.border,
-    );
+    Widget sep() =>
+        Container(width: 1, height: 24, margin: const EdgeInsets.symmetric(horizontal: 8), color: palette.border);
     return Container(
       height: 48,
       decoration: BoxDecoration(
@@ -608,6 +662,12 @@ class _ViewerPageState extends State<ViewerPage> {
               icon: const Icon(LucideIcons.fileDown),
             ),
             sep(),
+            if (_backStack.isNotEmpty)
+              IconButton(
+                tooltip: 'Revenir où vous étiez (Alt+←)',
+                onPressed: _goBack,
+                icon: const Icon(LucideIcons.undo2),
+              ),
             IconButton(
               tooltip: 'Page précédente',
               onPressed: _currentPage > 0 ? () => _goToPage(_currentPage - 1) : null,
@@ -639,20 +699,9 @@ class _ViewerPageState extends State<ViewerPage> {
               icon: const Icon(LucideIcons.chevronDown),
             ),
             sep(),
-            IconButton(
-              tooltip: 'Zoom arrière (Ctrl -)',
-              onPressed: _zoomOut,
-              icon: const Icon(LucideIcons.zoomOut),
-            ),
-            SizedBox(
-              width: 58,
-              child: Text('${(_effectiveZoom * 100).round()} %', textAlign: TextAlign.center),
-            ),
-            IconButton(
-              tooltip: 'Zoom avant (Ctrl +)',
-              onPressed: _zoomIn,
-              icon: const Icon(LucideIcons.zoomIn),
-            ),
+            IconButton(tooltip: 'Zoom arrière (Ctrl -)', onPressed: _zoomOut, icon: const Icon(LucideIcons.zoomOut)),
+            SizedBox(width: 58, child: Text('${(_effectiveZoom * 100).round()} %', textAlign: TextAlign.center)),
+            IconButton(tooltip: 'Zoom avant (Ctrl +)', onPressed: _zoomIn, icon: const Icon(LucideIcons.zoomIn)),
             IconButton(
               tooltip: 'Ajuster à la largeur (Ctrl 0)',
               isSelected: _fitWidth,
@@ -671,6 +720,49 @@ class _ViewerPageState extends State<ViewerPage> {
     );
   }
 
+  /// Page + zones cliquables des liens par-dessus.
+  Widget _withLinks(List<PageLinkDto>? links, double pxPerPt, Widget page) {
+    if (links == null || links.isEmpty) return page;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        page,
+        LinkLayer(links: links, pxPerPt: pxPerPt, onTap: _followLink),
+      ],
+    );
+  }
+
+  Widget _sidebarTabs(BuildContext context) {
+    final palette = DawalPalette.of(context);
+    Widget tab(String label, IconData icon, bool selected, VoidCallback onTap) => Expanded(
+      child: TextButton.icon(
+        onPressed: onTap,
+        icon: Icon(icon, size: 16),
+        label: Text(label),
+        style: TextButton.styleFrom(
+          foregroundColor: selected ? Theme.of(context).colorScheme.primary : palette.muted,
+          backgroundColor: selected ? palette.surfaceHigh : null,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+          visualDensity: VisualDensity.compact,
+        ),
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border(bottom: BorderSide(color: palette.border)),
+      ),
+      child: Row(
+        children: [
+          tab('Pages', LucideIcons.layoutGrid, !_showOutline, () => setState(() => _showOutline = false)),
+          const SizedBox(width: 6),
+          tab('Signets', LucideIcons.bookmark, _showOutline, () => setState(() => _showOutline = true)),
+        ],
+      ),
+    );
+  }
+
   Widget _body(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
     final doc = _doc;
@@ -680,8 +772,21 @@ class _ViewerPageState extends State<ViewerPage> {
       children: [
         if (_showThumbnails) ...[
           SizedBox(
-            width: 190,
-            child: _Thumbnails(cache: _cache!, sizes: _sizes, current: _currentPage, onTap: _goToPage),
+            width: _showOutline && _outline.isNotEmpty ? 260 : 190,
+            child: Column(
+              children: [
+                if (_outline.isNotEmpty) _sidebarTabs(context),
+                Expanded(
+                  child: _showOutline && _outline.isNotEmpty
+                      ? OutlinePanel(
+                          items: _outline,
+                          currentPage: _currentPage,
+                          onTap: (o) => _followTarget(uri: o.uri, destPage: o.destPage, destTop: o.destTop),
+                        )
+                      : _Thumbnails(cache: _cache!, sizes: _sizes, current: _currentPage, onTap: _goToPage),
+                ),
+              ],
+            ),
           ),
           const VerticalDivider(width: 1),
         ],
@@ -724,27 +829,29 @@ class _ViewerPageState extends State<ViewerPage> {
                               controller: _scroll,
                               padding: const EdgeInsets.symmetric(vertical: _pageGap / 2),
                               itemCount: _sizes.length,
-                              itemExtentBuilder: (i, _) =>
-                                  i < _sizes.length ? _pageSizePx(i).height + _pageGap : null,
+                              itemExtentBuilder: (i, _) => i < _sizes.length ? _pageSizePx(i).height + _pageGap : null,
                               itemBuilder: (context, i) {
                                 final size = _pageSizePx(i);
                                 final pageHits = _search.hitsByPage[i];
+                                final pageLinks = _linksByPage[i];
                                 return Center(
                                   child: SizedBox(
                                     width: size.width,
                                     height: size.height,
-                                    child: pageHits == null
-                                        ? _PageTile(cache: _cache!, index: i, scale: renderScale)
-                                        : CustomPaint(
-                                            foregroundPainter: HitHighlightPainter(
-                                              hits: [for (final h in pageHits) _search.hits[h]],
-                                              current: _search.currentHit?.page == i
-                                                  ? _search.currentHit
-                                                  : null,
-                                              pxPerPt: pxPerPt,
+                                    child: _withLinks(
+                                      pageLinks,
+                                      pxPerPt,
+                                      pageHits == null
+                                          ? _PageTile(cache: _cache!, index: i, scale: renderScale)
+                                          : CustomPaint(
+                                              foregroundPainter: HitHighlightPainter(
+                                                hits: [for (final h in pageHits) _search.hits[h]],
+                                                current: _search.currentHit?.page == i ? _search.currentHit : null,
+                                                pxPerPt: pxPerPt,
+                                              ),
+                                              child: _PageTile(cache: _cache!, index: i, scale: renderScale),
                                             ),
-                                            child: _PageTile(cache: _cache!, index: i, scale: renderScale),
-                                          ),
+                                    ),
                                   ),
                                 );
                               },
@@ -801,8 +908,7 @@ class _ViewerPageState extends State<ViewerPage> {
             },
           ),
         ),
-        if (showResults)
-          SearchResultsPanel(search: _search, onClose: () => setState(() => _resultsOpen = false)),
+        if (showResults) SearchResultsPanel(search: _search, onClose: () => setState(() => _resultsOpen = false)),
       ],
     );
   }
@@ -870,9 +976,7 @@ class _PageTileState extends State<_PageTile> {
       child: _error != null
           ? Center(child: Text('Erreur de rendu : ${errorText(_error!)}', textAlign: TextAlign.center))
           : _png == null
-          ? const Center(
-              child: SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 2)),
-            )
+          ? const Center(child: SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 2)))
           : Image.memory(_png!, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium),
     );
   }
@@ -927,10 +1031,7 @@ class _Thumbnails extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    '${i + 1}',
-                    style: TextStyle(fontWeight: selected ? FontWeight.bold : FontWeight.normal),
-                  ),
+                  Text('${i + 1}', style: TextStyle(fontWeight: selected ? FontWeight.bold : FontWeight.normal)),
                 ],
               ),
             ),
