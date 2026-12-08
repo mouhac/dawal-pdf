@@ -161,6 +161,19 @@ impl PdfDocument {
         Ok(())
     }
 
+    /// Images placées sur les pages (position, taille, compression).
+    pub fn images(&self) -> Result<Vec<crate::images::PageImage>> {
+        crate::images::list_images(&self.data)
+    }
+
+    /// Remplace une image (toutes ses apparitions) par un fichier JPEG/PNG/WebP/BMP.
+    pub fn replace_image(&mut self, object: (u32, u16), new_image: &[u8]) -> Result<()> {
+        let bytes = crate::images::replace_image(&self.data, object, new_image)?;
+        self.reload(bytes)?;
+        self.modified = true;
+        Ok(())
+    }
+
     pub fn is_modified(&self) -> bool {
         self.modified
     }

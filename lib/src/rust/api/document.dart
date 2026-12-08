@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// `true` si pdfium.dll a été trouvé (sinon seul hayro est utilisable).
 bool pdfiumAvailable() =>
@@ -17,6 +17,9 @@ bool pdfiumAvailable() =>
 abstract class DawalDocument implements RustOpaqueInterface {
   /// Nom lisible du moteur réellement utilisé, ex. « hayro (Rust) ».
   String get engineLabel;
+
+  /// Toutes les images du document avec leur position.
+  Future<List<PageImageDto>> images();
 
   /// Modifications non enregistrées ?
   bool get isModified;
@@ -33,6 +36,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
   int get pageCount;
 
   List<PageSizeDto> pageSizes();
+
+  /// Pages sans aucun texte (scans) : l'OCR sera nécessaire pour y chercher.
+  Future<Uint32List> pagesWithoutText();
 
   String? get path;
 
@@ -57,6 +63,13 @@ abstract class DawalDocument implements RustOpaqueInterface {
     List<SearchHitDto>? targets,
   });
 
+  /// Remplace une image par un fichier JPEG, PNG, WebP ou BMP (même place, même taille).
+  Future<void> replaceImage({
+    required int objectId,
+    required int objectGen,
+    required String imagePath,
+  });
+
   /// Enregistre le document (mise à jour incrémentale : la révision signée reste intacte).
   Future<void> saveAs({required String path});
 
@@ -78,6 +91,66 @@ enum EngineChoice {
   auto,
   hayro,
   pdfium,
+}
+
+/// Image placée sur une page.
+class PageImageDto {
+  final int page;
+  final String name;
+
+  /// Numéro d'objet PDF : sert à remplacer l'image.
+  final int objectId;
+  final int objectGen;
+
+  /// Rectangle affiché, en points PDF, origine en haut à gauche (comme les résultats de recherche).
+  final TextRectDto rect;
+  final int pixelWidth;
+  final int pixelHeight;
+
+  /// Compression : DCTDecode = JPEG, FlateDecode = sans perte…
+  final String filter;
+
+  /// Part de la page couverte (≈ 1 pour une page scannée).
+  final double coverage;
+
+  const PageImageDto({
+    required this.page,
+    required this.name,
+    required this.objectId,
+    required this.objectGen,
+    required this.rect,
+    required this.pixelWidth,
+    required this.pixelHeight,
+    required this.filter,
+    required this.coverage,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^
+      name.hashCode ^
+      objectId.hashCode ^
+      objectGen.hashCode ^
+      rect.hashCode ^
+      pixelWidth.hashCode ^
+      pixelHeight.hashCode ^
+      filter.hashCode ^
+      coverage.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageImageDto &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          name == other.name &&
+          objectId == other.objectId &&
+          objectGen == other.objectGen &&
+          rect == other.rect &&
+          pixelWidth == other.pixelWidth &&
+          pixelHeight == other.pixelHeight &&
+          filter == other.filter &&
+          coverage == other.coverage;
 }
 
 /// Dimensions d'une page en points PDF (rotation appliquée).

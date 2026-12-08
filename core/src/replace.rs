@@ -13,19 +13,75 @@
 //!    signé garde ainsi sa révision signée intacte (les lecteurs indiquent « modifié après
 //!    signature » au lieu d'une signature cassée).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use lopdf::content::{Content, Operation};
 use lopdf::Encoding;
 use lopdf::{dictionary, Dictionary, Document, IncrementalDocument, Object, ObjectId, Stream, StringFormat};
 
+use hayro::kurbo::{Affine, Point, Vec2};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::error::{DawalError, Result};
 use crate::matcher::{Matcher, SearchOptions};
 
-/// Nom de ressource de la police de substitution ajoutée aux pages.
-const FALLBACK_FONT: &[u8] = b"DawalHelv";
+/// Police standard PDF utilisée quand la police d'origine n'a pas les glyphes voulus.
+/// On choisit la plus proche : famille (sans empattement, avec, à chasse fixe) et style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct Fallback {
+    family: u8, // 0 Helvetica, 1 Times, 2 Courier
+    bold: bool,
+    italic: bool,
+}
+
+impl Fallback {
+    fn for_base_font(name: &str) -> Self {
+        let n = name.to_ascii_lowercase();
+        let n = n.split_once('+').map_or(n.as_str(), |(_, r)| r);
+        let serif = ["times", "minion", "garamond", "georgia", "cambria", "serif", "antiqua", "palatino", "bookman", "century", "caslon", "baskerville"];
+        let mono = ["courier", "mono", "consolas", "menlo"];
+        let family = if mono.iter().any(|m| n.contains(m)) {
+            2
+        } else if serif.iter().any(|m| n.contains(m)) && !n.contains("sans") {
+            1
+        } else {
+            0
+        };
+        let bold = ["bold", "black", "heavy", "semibold", "demi"].iter().any(|b| n.contains(b));
+        let italic = n.contains("italic") || n.contains("oblique");
+        Self { family, bold, italic }
+    }
+
+    fn base_name(&self) -> &'static str {
+        match (self.family, self.bold, self.italic) {
+            (1, false, false) => "Times-Roman",
+            (1, true, false) => "Times-Bold",
+            (1, false, true) => "Times-Italic",
+            (1, true, true) => "Times-BoldItalic",
+            (2, false, false) => "Courier",
+            (2, true, false) => "Courier-Bold",
+            (2, false, true) => "Courier-Oblique",
+            (2, true, true) => "Courier-BoldOblique",
+            (_, false, false) => "Helvetica",
+            (_, true, false) => "Helvetica-Bold",
+            (_, false, true) => "Helvetica-Oblique",
+            (_, true, true) => "Helvetica-BoldOblique",
+        }
+    }
+
+    fn resource_name(&self) -> Vec<u8> {
+        format!("Dawal{}", self.base_name().replace('-', "")).into_bytes()
+    }
+
+    /// Largeur approchée en millièmes d'em (métriques Helvetica ajustées par famille).
+    fn width(&self, c: char) -> f32 {
+        match self.family {
+            2 => 600.0,
+            1 => times_width(c) * if self.bold { 1.04 } else { 1.0 },
+            _ => helvetica_width(c) * if self.bold { 1.06 } else { 1.0 },
+        }
+    }
+}
 
 /// Bilan d'un remplacement.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -106,7 +162,7 @@ pub fn replace_text(
     }
 
     let mut report = ReplaceReport::default();
-    let mut changes: Vec<(ObjectId, Vec<u8>, bool)> = Vec::new();
+    let mut changes: Vec<(ObjectId, Vec<u8>, BTreeSet<Fallback>)> = Vec::new();
 
     for (index, (_, page_id)) in doc.get_pages().into_iter().enumerate() {
         let page_targets: Option<HashSet<usize>> =
@@ -120,7 +176,7 @@ pub fn replace_text(
         report.replaced += result.replaced;
         report.substituted += result.substituted;
         report.pages.push(index);
-        changes.push((page_id, result.content, result.substituted > 0));
+        changes.push((page_id, result.content, result.fallbacks));
     }
 
     if changes.is_empty() {
@@ -128,8 +184,8 @@ pub fn replace_text(
     }
 
     let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
-    for (page_id, content, needs_font) in changes {
-        apply_page_change(&mut inc, page_id, content, needs_font)?;
+    for (page_id, content, fallbacks) in changes {
+        apply_page_change(&mut inc, page_id, content, &fallbacks)?;
     }
     let mut out = Vec::with_capacity(data.len() + 4096);
     inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
@@ -138,6 +194,7 @@ pub fn replace_text(
 
 struct PageRewrite {
     content: Vec<u8>,
+    fallbacks: BTreeSet<Fallback>,
     replaced: usize,
     substituted: usize,
 }
@@ -161,6 +218,7 @@ struct FontInfo<'a> {
     /// Largeurs des polices CID (tableau /W), en millièmes d'em.
     cid_widths: HashMap<u32, f32>,
     default_cid_width: f32,
+    fallback: Fallback,
 }
 
 impl FontInfo<'_> {
@@ -187,10 +245,6 @@ impl FontInfo<'_> {
         }
         let i = v as i64 - self.first_char;
         Some(if i >= 0 && (i as usize) < self.widths.len() { self.widths[i as usize] } else { self.missing_width })
-    }
-
-    fn bytes_width(&self, bytes: &[u8]) -> Option<f32> {
-        self.split_codes(bytes).into_iter().map(|c| self.width(c)).sum()
     }
 
     /// Le code a-t-il un glyphe utilisable dans cette police ?
@@ -257,7 +311,17 @@ fn load_fonts<'a>(doc: &'a Document, page_id: ObjectId) -> Result<BTreeMap<Vec<u
         let (cid_widths, default_cid_width) = if code_len == 2 { cid_widths(doc, font) } else { (HashMap::new(), 1000.0) };
         out.insert(
             name,
-            FontInfo { encoding, code_len, subset, first_char, widths, missing_width, cid_widths, default_cid_width },
+            FontInfo {
+                encoding,
+                code_len,
+                subset,
+                first_char,
+                widths,
+                missing_width,
+                cid_widths,
+                default_cid_width,
+                fallback: Fallback::for_base_font(&String::from_utf8_lossy(base)),
+            },
         );
     }
     Ok(out)
@@ -337,6 +401,37 @@ fn helvetica_width(c: char) -> f32 {
     w as f32
 }
 
+/// Largeurs de Times-Roman (métriques AFM standard), en millièmes d'em.
+fn times_width(c: char) -> f32 {
+    let base = std::iter::once(c).nfd().next().unwrap_or(c);
+    let w = match base {
+        ' ' | ',' | '.' => 250,
+        '!' | '(' | ')' | '-' | 'I' | '[' | ']' | '`' | 'f' | 'r' => 333,
+        '"' => 408,
+        '\'' => 180,
+        '%' => 833,
+        '&' | 'A' | 'D' | 'G' | 'H' | 'K' | 'N' | 'O' | 'Q' | 'U' | 'V' | 'X' | 'Y' | 'w' => 722,
+        '+' | '<' | '=' | '>' => 564,
+        '/' | ':' | ';' | '\\' | 'i' | 'j' | 'l' | 't' => 278,
+        '?' | 'a' | 'c' | 'e' | 'z' => 444,
+        '@' => 921,
+        'B' | 'C' | 'R' => 667,
+        'E' | 'L' | 'T' | 'Z' => 611,
+        'F' | 'P' | 'S' => 556,
+        'J' => 389,
+        'M' => 889,
+        'W' => 944,
+        '^' => 469,
+        'm' => 778,
+        's' => 389,
+        '{' | '}' => 480,
+        '|' => 200,
+        '~' => 541,
+        _ => 500,
+    };
+    w as f32
+}
+
 /// Élément d'un opérateur de texte après découpage.
 #[derive(Clone, Debug)]
 enum Unit {
@@ -347,7 +442,7 @@ enum Unit {
     /// Texte de remplacement déjà encodé dans la police courante.
     Encoded(Vec<u8>),
     /// Texte de remplacement à écrire avec la police de substitution.
-    Foreign(String),
+    Foreign(String, Fallback),
 }
 
 fn operands_to_units(operands: &[Object], font: &FontInfo<'_>) -> Vec<Unit> {
@@ -376,27 +471,228 @@ fn operands_to_units(operands: &[Object], font: &FontInfo<'_>) -> Vec<Unit> {
     units
 }
 
-/// Texte visible d'une suite d'unités, avec pour chaque caractère l'indice de son unité.
-fn units_text(units: &[Unit]) -> (String, Vec<usize>) {
-    let mut text = String::new();
-    let mut map = Vec::new();
-    for (i, u) in units.iter().enumerate() {
-        match u {
-            Unit::Code { text: t, .. } => {
-                for c in t.chars() {
-                    text.push(c);
-                    map.push(i);
+/// État du texte suivi pendant l'interprétation (ISO 32000, 9.3).
+#[derive(Clone)]
+struct TextParams {
+    font: Option<FontState>,
+    tc: f64,
+    tw: f64,
+    th: f64,
+    tl: f64,
+    rise: f64,
+}
+
+impl Default for TextParams {
+    fn default() -> Self {
+        Self { font: None, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0 }
+    }
+}
+
+/// Un opérateur d'affichage de texte, avec la géométrie de chacun de ses glyphes.
+struct Segment {
+    op_index: usize,
+    font: FontState,
+    tc: f64,
+    tw: f64,
+    th: f64,
+    units: Vec<Unit>,
+    /// Origine et fin (espace appareil) de chaque unité `Code`.
+    geo: Vec<Option<(Point, Point)>>,
+    start: Point,
+    end: Point,
+    /// Direction de la ligne de base et taille de police (espace appareil).
+    dir: Vec2,
+    size_dev: f64,
+    /// Longueur appareil d'une unité d'espace texte le long de la ligne.
+    scale: f64,
+    /// Positionné par Td/Tm/BT… (sinon il continue le texte précédent).
+    repositioned: bool,
+}
+
+fn num(o: &Object) -> Option<f64> {
+    o.as_float().ok().map(f64::from).or_else(|| o.as_i64().ok().map(|i| i as f64))
+}
+
+/// Largeur en espace texte d'une unité, avec Tc / Tw / Tz.
+fn unit_advance(u: &Unit, info: &FontInfo<'_>, size: f64, tc: f64, tw: f64, th: f64) -> f64 {
+    match u {
+        Unit::Code { bytes, .. } | Unit::Encoded(bytes) => info
+            .split_codes(bytes)
+            .into_iter()
+            .map(|c| {
+                let w = info.width(c).unwrap_or(500.0) as f64;
+                let word = if info.code_len == 1 && c == [32] { tw } else { 0.0 };
+                (w / 1000.0 * size + tc + word) * th
+            })
+            .sum(),
+        Unit::Kern(k) => -(*k as f64) / 1000.0 * size * th,
+        Unit::Foreign(text, fb) => {
+            text.chars().map(|c| (fb.width(c) as f64 / 1000.0 * size + tc + if c == ' ' { tw } else { 0.0 }) * th).sum()
+        }
+    }
+}
+
+/// 1er passage : interprète le flux pour connaître la position de chaque glyphe.
+fn interpret_segments(ops: &[Operation], fonts: &BTreeMap<Vec<u8>, FontInfo<'_>>) -> Vec<Segment> {
+    let mut segs = Vec::new();
+    let mut ctm = Affine::IDENTITY;
+    let mut params = TextParams::default();
+    let mut stack: Vec<(Affine, TextParams)> = Vec::new();
+    let (mut tm, mut tlm) = (Affine::IDENTITY, Affine::IDENTITY);
+    let mut repositioned = true;
+
+    for (i, op) in ops.iter().enumerate() {
+        let f = |k: usize| op.operands.get(k).and_then(num);
+        match op.operator.as_str() {
+            "q" => stack.push((ctm, params.clone())),
+            "Q" => {
+                if let Some((c, p)) = stack.pop() {
+                    ctm = c;
+                    params = p;
+                }
+                repositioned = true;
+            }
+            "cm" => {
+                if let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(g)) = (f(0), f(1), f(2), f(3), f(4), f(5)) {
+                    ctm *= Affine::new([a, b, c, d, e, g]);
+                }
+                repositioned = true;
+            }
+            "BT" => {
+                tm = Affine::IDENTITY;
+                tlm = Affine::IDENTITY;
+                repositioned = true;
+            }
+            "Tf" => {
+                params.font = match (op.operands.first(), f(1)) {
+                    (Some(Object::Name(n)), Some(size)) => Some(FontState { name: n.clone(), size: size as f32 }),
+                    _ => None,
                 }
             }
-            // Un grand recul dans un TJ sert d'espace entre les mots.
-            Unit::Kern(k) if *k < -180.0 => {
-                text.push(' ');
-                map.push(i);
+            "Tc" => params.tc = f(0).unwrap_or(0.0),
+            "Tw" => params.tw = f(0).unwrap_or(0.0),
+            "Tz" => params.th = f(0).unwrap_or(100.0) / 100.0,
+            "TL" => params.tl = f(0).unwrap_or(0.0),
+            "Ts" => params.rise = f(0).unwrap_or(0.0),
+            "Td" | "TD" => {
+                let (tx, ty) = (f(0).unwrap_or(0.0), f(1).unwrap_or(0.0));
+                if op.operator == "TD" {
+                    params.tl = -ty;
+                }
+                tlm *= Affine::translate((tx, ty));
+                tm = tlm;
+                repositioned = true;
             }
+            "Tm" => {
+                if let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(g)) = (f(0), f(1), f(2), f(3), f(4), f(5)) {
+                    tlm = Affine::new([a, b, c, d, e, g]);
+                    tm = tlm;
+                }
+                repositioned = true;
+            }
+            "T*" => {
+                tlm *= Affine::translate((0.0, -params.tl));
+                tm = tlm;
+                repositioned = true;
+            }
+            "Tj" | "TJ" | "'" | "\"" => {
+                if op.operator == "\"" {
+                    params.tw = f(0).unwrap_or(params.tw);
+                    params.tc = f(1).unwrap_or(params.tc);
+                }
+                if op.operator != "Tj" && op.operator != "TJ" {
+                    tlm *= Affine::translate((0.0, -params.tl));
+                    tm = tlm;
+                    repositioned = true;
+                }
+                let Some(state) = params.font.clone() else { continue };
+                let Some(info) = fonts.get(&state.name) else {
+                    repositioned = true; // Police non gérée : position suivante inconnue.
+                    continue;
+                };
+                let operands: &[Object] = if op.operator == "\"" { &op.operands[2.min(op.operands.len())..] } else { &op.operands };
+                let units = operands_to_units(operands, info);
+                let size = state.size as f64;
+                let full = ctm * tm;
+                let dir_raw = full * Point::new(1.0, 0.0) - full * Point::ORIGIN;
+                let scale = dir_raw.hypot().max(1e-9);
+                let up = full * Point::new(0.0, 1.0) - full * Point::ORIGIN;
+                let start = full * Point::new(0.0, params.rise);
+                let mut geo = Vec::with_capacity(units.len());
+                for u in &units {
+                    let adv = unit_advance(u, info, size, params.tc, params.tw, params.th);
+                    let m = ctm * tm;
+                    let o = m * Point::new(0.0, params.rise);
+                    tm *= Affine::translate((adv, 0.0));
+                    let e = (ctm * tm) * Point::new(0.0, params.rise);
+                    geo.push(matches!(u, Unit::Code { .. }).then_some((o, e)));
+                }
+                let end = (ctm * tm) * Point::new(0.0, params.rise);
+                segs.push(Segment {
+                    op_index: i,
+                    font: state,
+                    tc: params.tc,
+                    tw: params.tw,
+                    th: params.th,
+                    units,
+                    geo,
+                    start,
+                    end,
+                    dir: dir_raw / scale,
+                    size_dev: (up.hypot() * size).max(0.1),
+                    scale,
+                    repositioned,
+                });
+                repositioned = false;
+            }
+            "ET" => repositioned = true,
             _ => {}
         }
     }
-    (text, map)
+    segs
+}
+
+/// Texte de la page reconstitué à partir des segments, avec pour chaque caractère
+/// le (segment, unité) d'origine ; `None` pour les espaces et sauts de ligne déduits.
+fn page_text(segs: &[Segment]) -> (Vec<char>, Vec<Option<(usize, usize)>>) {
+    let mut chars = Vec::new();
+    let mut map = Vec::new();
+    let mut prev: Option<(Point, Vec2, f64)> = None;
+    for (si, s) in segs.iter().enumerate() {
+        for (ui, u) in s.units.iter().enumerate() {
+            let Unit::Code { text, .. } = u else { continue };
+            let Some((o, e)) = s.geo[ui] else { continue };
+            if let Some((pend, pdir, psize)) = prev {
+                let delta = o - pend;
+                let along = delta.dot(pdir);
+                let across = delta.cross(pdir).abs();
+                let size = psize.max(s.size_dev);
+                let last_space = chars.last().is_some_and(|c: &char| c.is_whitespace());
+                if across > size * 0.6 || along < -size * 2.0 {
+                    chars.push('\n');
+                    map.push(None);
+                } else if along > size * 0.18 && !last_space && !text.starts_with(char::is_whitespace) {
+                    chars.push(' ');
+                    map.push(None);
+                }
+            }
+            for c in text.chars() {
+                chars.push(c);
+                map.push(Some((si, ui)));
+            }
+            if !text.is_empty() {
+                prev = Some((e, s.dir, s.size_dev));
+            }
+        }
+    }
+    (chars, map)
+}
+
+/// Une occurrence à remplacer : du glyphe `from` au glyphe `to` (inclus).
+struct Edit {
+    from: (usize, usize),
+    to: (usize, usize),
+    text: String,
 }
 
 fn rewrite_page(
@@ -409,156 +705,149 @@ fn rewrite_page(
     let options = matcher.options();
     let fonts = load_fonts(doc, page_id)?;
     let content_data = doc.get_page_content(page_id);
-    let content = match Content::decode(&content_data) {
-        Ok(c) => c,
-        Err(_) => return Ok(None),
-    };
+    let Ok(content) = Content::decode(&content_data) else { return Ok(None) };
+    let mut segs = interpret_segments(&content.operations, &fonts);
 
-    // 1er passage : codes déjà utilisés par police (= glyphes présents dans les sous-ensembles).
+    // Codes déjà utilisés par police (= glyphes présents dans les sous-ensembles).
     let mut used: HashMap<Vec<u8>, HashSet<u32>> = HashMap::new();
-    {
-        let mut current: Option<Vec<u8>> = None;
-        for op in &content.operations {
-            match op.operator.as_str() {
-                "Tf" => current = op.operands.first().and_then(|o| o.as_name().ok()).map(<[u8]>::to_vec),
-                "Tj" | "TJ" | "'" | "\"" => {
-                    if let Some(name) = &current
-                        && let Some(font) = fonts.get(name)
-                    {
-                        let set = used.entry(name.clone()).or_default();
-                        for u in operands_to_units(&op.operands, font) {
-                            if let Unit::Code { bytes, .. } = u {
-                                set.insert(FontInfo::code_value(&bytes));
-                            }
-                        }
-                    }
-                }
-                _ => {}
+    for s in &segs {
+        let set = used.entry(s.font.name.clone()).or_default();
+        for u in &s.units {
+            if let Unit::Code { bytes, .. } = u {
+                set.insert(FontInfo::code_value(bytes));
             }
         }
     }
 
-    let mut out_ops: Vec<Operation> = Vec::with_capacity(content.operations.len() + 8);
-    let mut font: Option<FontState> = None;
-    let mut stack: Vec<Option<FontState>> = Vec::new();
-    let mut nth = 0usize;
-    let (mut replaced, mut substituted) = (0usize, 0usize);
-    // Décalage (en unités d'espace texte) à reporter sur la suite de la ligne : quand un mot
-    // remplacé est plus court ou plus long, le texte qui suit sur la même ligne est
-    // repositionné pour ne laisser ni trou ni chevauchement.
-    let mut shift: f32 = 0.0;
-    let mut line_y: Option<f32> = None;
-
-    for mut op in content.operations {
-        match op.operator.as_str() {
-            "q" => stack.push(font.clone()),
-            "Q" => font = stack.pop().unwrap_or(None),
-            "Tf" => {
-                font = match (op.operands.first(), op.operands.get(1)) {
-                    (Some(Object::Name(n)), Some(size)) => {
-                        Some(FontState { name: n.clone(), size: size.as_float().unwrap_or(12.0) })
-                    }
-                    _ => None,
-                };
-            }
-            "Td" => {
-                let ty = op.operands.get(1).and_then(|o| o.as_float().ok()).unwrap_or(0.0);
-                if ty.abs() > 1e-3 {
-                    shift = 0.0;
-                    line_y = None;
-                } else if shift.abs() > 1e-3
-                    && let Some(tx) = op.operands.first().and_then(|o| o.as_float().ok())
-                {
-                    op.operands[0] = Object::Real((tx - shift) as f64);
-                    shift = 0.0;
-                }
-            }
-            "Tm" => {
-                let m: Vec<f32> = op.operands.iter().filter_map(|o| o.as_float().ok()).collect();
-                if m.len() == 6 {
-                    let same_line = line_y.is_some_and(|y| (y - m[5]).abs() < 1e-2);
-                    if same_line && shift.abs() > 1e-3 && m[1].abs() < 1e-6 {
-                        op.operands[4] = Object::Real((m[4] - shift * m[0]) as f64);
-                    }
-                    shift = 0.0;
-                    line_y = Some(m[5]);
-                }
-            }
-            // Un nouveau bloc de texte est positionné indépendamment (cellule de tableau,
-            // colonne…) : on ne le déplace pas.
-            "TD" | "T*" | "'" | "\"" | "BT" | "ET" => {
-                shift = 0.0;
-                line_y = None;
-            }
-            _ => {}
+    // Recherche sur le texte de la page entière : une expression peut traverser
+    // plusieurs opérateurs, blocs BT…ET et polices (Word écrit souvent mot par mot).
+    let (chars, map) = page_text(&segs);
+    let text: String = chars.iter().collect();
+    let mut edits: Vec<Edit> = Vec::new();
+    for (nth, r) in matcher.find_all(&text).into_iter().enumerate() {
+        if targets.is_some_and(|t| !t.contains(&nth)) {
+            continue;
         }
-        if matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"")
-            && let Some(state) = &font
-            && let Some(info) = fonts.get(&state.name)
-        {
-            let mut units = operands_to_units(&op.operands, info);
-            let (text, map) = units_text(&units);
-            let ranges = matcher.find_all(&text);
-            let mut todo = Vec::new();
-            for r in ranges {
-                let this = nth;
-                nth += 1;
-                if targets.is_some_and(|t| !t.contains(&this)) {
-                    continue;
-                }
-                let (us, ue) = (map[r.start], map[r.end - 1]);
-                // Une ligature coupée en deux par la recherche ne peut pas être remplacée.
-                let aligned =
-                    (r.start == 0 || map[r.start - 1] != us) && (r.end == map.len() || map[r.end] != ue);
-                if aligned {
-                    let found: String = text.chars().skip(r.start).take(r.end - r.start).collect();
-                    todo.push((us, ue, found));
-                }
+        let first = (r.start..r.end).find_map(|i| map[i]);
+        let last = (r.start..r.end).rev().find_map(|i| map[i]);
+        let (Some(from), Some(to)) = (first, last) else { continue };
+        // Une ligature coupée par la recherche ne peut pas être remplacée.
+        let cut_before = r.start > 0 && map[r.start - 1] == Some(from);
+        let cut_after = r.end < map.len() && map[r.end] == Some(to);
+        if cut_before || cut_after {
+            continue;
+        }
+        let found: String = chars[r.start..r.end].iter().collect();
+        let text = if options.preserve_case { match_case(&found, replacement) } else { replacement.to_string() };
+        edits.push(Edit { from, to, text });
+    }
+    if edits.is_empty() {
+        return Ok(None);
+    }
+
+    // Décalage (espace appareil) que chaque occurrence impose au reste de la ligne.
+    let mut substituted = 0;
+    let mut fallbacks = BTreeSet::new();
+    let mut match_shift: HashMap<usize, Vec<(usize, f64)>> = HashMap::new(); // seg -> (unité, décalage)
+    let mut new_units: HashMap<usize, Vec<Unit>> = HashMap::new();
+    for s in segs.iter().enumerate().map(|(i, _)| i) {
+        new_units.insert(s, segs[s].units.clone());
+    }
+    // On applique de la fin vers le début pour garder les indices valides.
+    for edit in edits.iter().rev() {
+        let (s0, u0) = edit.from;
+        let (s1, u1) = edit.to;
+        let seg0 = &segs[s0];
+        let info = &fonts[&seg0.font.name];
+        let size = seg0.font.size as f64;
+        let new_unit = match info.encode(&edit.text, used.get(&seg0.font.name)) {
+            Some(bytes) => Unit::Encoded(bytes),
+            None => {
+                substituted += 1;
+                fallbacks.insert(info.fallback);
+                Unit::Foreign(edit.text.clone(), info.fallback)
             }
-            if !todo.is_empty() {
-                let used_codes = used.get(&state.name);
-                let mut delta = Some(0.0f32);
-                for (us, ue, found) in todo.into_iter().rev() {
-                    let wanted = if options.preserve_case { match_case(&found, replacement) } else { replacement.to_string() };
-                    let (new_unit, new_w) = match info.encode(&wanted, used_codes) {
-                        Some(bytes) => {
-                            let w = info.bytes_width(&bytes);
-                            (Unit::Encoded(bytes), w)
-                        }
-                        None => {
-                            substituted += 1;
-                            let w = wanted.chars().map(helvetica_width).sum::<f32>();
-                            (Unit::Foreign(wanted), Some(w))
-                        }
-                    };
-                    let mut old_w = Some(0.0f32);
-                    for u in &units[us..=ue] {
-                        let w = match u {
-                            Unit::Code { bytes, .. } => info.bytes_width(bytes),
-                            Unit::Kern(k) => Some(-k),
-                            _ => Some(0.0),
-                        };
-                        old_w = old_w.zip(w).map(|(a, b)| a + b);
-                    }
-                    delta = delta.zip(old_w.zip(new_w)).map(|(d, (o, n))| d + o - n);
-                    units.splice(us..=ue, std::iter::once(new_unit));
-                    replaced += 1;
-                }
-                if let Some(d) = delta {
-                    shift += d / 1000.0 * state.size;
-                }
-                emit_text_op(&mut out_ops, &op, units, state, info);
+        };
+        let new_w = unit_advance(&new_unit, info, size, seg0.tc, seg0.tw, seg0.th) * seg0.scale;
+        let x_start = seg0.geo[u0].map(|g| g.0).unwrap_or(seg0.start);
+        let x_end = segs[s1].geo[u1].map(|g| g.1).unwrap_or(segs[s1].end);
+        let old_w = (x_end - x_start).dot(seg0.dir);
+        match_shift.entry(s0).or_default().push((u0, new_w - old_w));
+
+        // Segments suivants de l'occurrence : glyphes effacés, remplacés par un espacement
+        // équivalent pour que ce qui reste garde sa place.
+        for s in (s0 + 1..=s1).rev() {
+            let seg = &segs[s];
+            let sinfo = &fonts[&seg.font.name];
+            let ssize = seg.font.size as f64;
+            let end = if s == s1 { u1 } else { seg.units.len().saturating_sub(1) };
+            let units = new_units.get_mut(&s).expect("segment");
+            if units.is_empty() {
                 continue;
             }
+            let adv: f64 = units[..=end].iter().map(|u| unit_advance(u, sinfo, ssize, seg.tc, seg.tw, seg.th)).sum();
+            let k = -(adv / (ssize * seg.th).max(1e-9)) * 1000.0;
+            units.splice(..=end, std::iter::once(Unit::Kern(k as f32)));
+        }
+        let units = new_units.get_mut(&s0).expect("segment");
+        let end = if s1 == s0 { u1 } else { units.len() - 1 };
+        units.splice(u0..=end, std::iter::once(new_unit));
+    }
+
+    // Recalage du reste de la ligne : un segment repositionné qui suit le texte modifié de
+    // près (même ligne, petit écart) est décalé ; un grand écart (cellule de tableau,
+    // colonne) arrête le recalage.
+    let mut kerns: HashMap<usize, f64> = HashMap::new();
+    let mut current = 0.0f64;
+    let mut prev: Option<usize> = None;
+    for i in 0..segs.len() {
+        let s = &segs[i];
+        if s.repositioned {
+            let flowing = prev.is_some_and(|p| {
+                let ps = &segs[p];
+                let d = s.start - ps.end;
+                let size = ps.size_dev.max(s.size_dev);
+                d.cross(ps.dir).abs() < size * 0.3 && d.dot(ps.dir) > -size * 0.5 && d.dot(ps.dir) < size * 0.9
+            });
+            if !flowing {
+                current = 0.0;
+            } else if current.abs() > 1e-3 {
+                kerns.insert(i, current);
+            }
+        }
+        if let Some(shifts) = match_shift.get(&i) {
+            current += shifts.iter().map(|(_, d)| d).sum::<f64>();
+        }
+        if !s.units.is_empty() {
+            prev = Some(i);
+        }
+    }
+    for (i, shift) in &kerns {
+        let s = &segs[*i];
+        let k = -(shift / s.scale / (s.font.size as f64 * s.th).max(1e-9)) * 1000.0;
+        new_units.get_mut(i).expect("segment").insert(0, Unit::Kern(k as f32));
+    }
+
+    // 2e passage : réécriture.
+    let changed: HashSet<usize> =
+        edits.iter().flat_map(|e| e.from.0..=e.to.0).chain(kerns.keys().copied()).collect();
+    let by_op: HashMap<usize, usize> = segs.iter().enumerate().map(|(i, s)| (s.op_index, i)).collect();
+    let mut out_ops: Vec<Operation> = Vec::with_capacity(content.operations.len() + 8);
+    for (oi, op) in content.operations.into_iter().enumerate() {
+        if let Some(&si) = by_op.get(&oi)
+            && changed.contains(&si)
+        {
+            let seg = &mut segs[si];
+            let info = &fonts[&seg.font.name];
+            let units = new_units.remove(&si).unwrap_or_default();
+            emit_text_op(&mut out_ops, &op, units, &seg.font, info);
+            continue;
         }
         out_ops.push(op);
     }
 
-    if replaced == 0 {
-        return Ok(None);
-    }
     let content = Content { operations: out_ops }.encode()?;
-    Ok(Some(PageRewrite { content, replaced, substituted }))
+    Ok(Some(PageRewrite { content, fallbacks, replaced: edits.len(), substituted }))
 }
 
 /// Applique la casse du texte trouvé au remplacement : « CISSE » → « DIOP »,
@@ -615,11 +904,11 @@ fn emit_text_op(out: &mut Vec<Operation>, op: &Operation, units: Vec<Unit>, stat
                 flush_bytes(&mut pending, &mut array);
                 array.push(Object::Real(k as f64));
             }
-            Unit::Foreign(text) => {
+            Unit::Foreign(text, fb) => {
                 flush_bytes(&mut pending, &mut array);
                 flush_array(&mut array, out);
                 let encoded = Encoding::SimpleEncoding(b"WinAnsiEncoding").string_to_bytes(&text);
-                out.push(Operation::new("Tf", vec![Object::Name(FALLBACK_FONT.to_vec()), state.size.into()]));
+                out.push(Operation::new("Tf", vec![Object::Name(fb.resource_name()), state.size.into()]));
                 out.push(Operation::new("Tj", vec![Object::String(encoded, StringFormat::Literal)]));
                 out.push(Operation::new("Tf", vec![Object::Name(state.name.clone()), state.size.into()]));
             }
@@ -630,26 +919,43 @@ fn emit_text_op(out: &mut Vec<Operation>, op: &Operation, units: Vec<Unit>, stat
 }
 
 /// Écrit le nouveau contenu d'une page dans la mise à jour incrémentale.
-fn apply_page_change(inc: &mut IncrementalDocument, page_id: ObjectId, content: Vec<u8>, needs_font: bool) -> Result<()> {
+fn apply_page_change(
+    inc: &mut IncrementalDocument,
+    page_id: ObjectId,
+    content: Vec<u8>,
+    fallbacks: &BTreeSet<Fallback>,
+) -> Result<()> {
     let mut stream = Stream::new(Dictionary::new(), content);
     let _ = stream.compress();
     let stream_id = inc.new_document.add_object(stream);
 
     inc.opt_clone_object_to_new_document(page_id)?;
-    if needs_font {
-        add_fallback_font(inc, page_id)?;
+    for fb in fallbacks {
+        add_fallback_font(inc, page_id, *fb)?;
     }
     let page = inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut)?;
     page.set("Contents", Object::Reference(stream_id));
     Ok(())
 }
 
-fn add_fallback_font(inc: &mut IncrementalDocument, page_id: ObjectId) -> Result<()> {
+fn add_fallback_font(inc: &mut IncrementalDocument, page_id: ObjectId, fb: Fallback) -> Result<()> {
+    // Largeurs explicites : le lecteur place alors le texte exactement comme on l'a calculé
+    // pour recaler la ligne.
+    let win = Encoding::SimpleEncoding(b"WinAnsiEncoding");
+    let widths: Vec<Object> = (32u8..=255)
+        .map(|b| {
+            let c = win.bytes_to_string(&[b]).ok().and_then(|s| s.chars().next()).unwrap_or(' ');
+            Object::Real(fb.width(c).round() as f64)
+        })
+        .collect();
     let helv = dictionary! {
         "Type" => "Font",
         "Subtype" => "Type1",
-        "BaseFont" => "Helvetica",
+        "BaseFont" => fb.base_name(),
         "Encoding" => "WinAnsiEncoding",
+        "FirstChar" => 32,
+        "LastChar" => 255,
+        "Widths" => widths,
     };
     let font_id = inc.new_document.add_object(helv);
 
@@ -682,7 +988,7 @@ fn add_fallback_font(inc: &mut IncrementalDocument, page_id: ObjectId) -> Result
         Some(id) => {
             inc.opt_clone_object_to_new_document(id)?;
             let fonts = inc.new_document.get_object_mut(id).and_then(Object::as_dict_mut)?;
-            fonts.set(FALLBACK_FONT.to_vec(), Object::Reference(font_id));
+            fonts.set(fb.resource_name(), Object::Reference(font_id));
         }
         None => {
             let resources = match resources_id {
@@ -690,7 +996,7 @@ fn add_fallback_font(inc: &mut IncrementalDocument, page_id: ObjectId) -> Result
                 None => inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut)?.get_mut(b"Resources")?,
             };
             let fonts = resources.as_dict_mut()?.get_mut(b"Font")?.as_dict_mut()?;
-            fonts.set(FALLBACK_FONT.to_vec(), Object::Reference(font_id));
+            fonts.set(fb.resource_name(), Object::Reference(font_id));
         }
     }
     Ok(())

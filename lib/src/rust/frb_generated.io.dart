@@ -79,6 +79,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<PageImageDto> dco_decode_list_page_image_dto(dynamic raw);
+
+  @protected
   List<PageSizeDto> dco_decode_list_page_size_dto(dynamic raw);
 
   @protected
@@ -101,6 +104,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SearchHitDto>? dco_decode_opt_list_search_hit_dto(dynamic raw);
+
+  @protected
+  PageImageDto dco_decode_page_image_dto(dynamic raw);
 
   @protected
   PageSizeDto dco_decode_page_size_dto(dynamic raw);
@@ -128,6 +134,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TextRectDto dco_decode_text_rect_dto(dynamic raw);
+
+  @protected
+  int dco_decode_u_16(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -198,6 +207,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<PageImageDto> sse_decode_list_page_image_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PageSizeDto> sse_decode_list_page_size_dto(SseDeserializer deserializer);
 
   @protected
@@ -228,6 +242,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PageImageDto sse_decode_page_image_dto(SseDeserializer deserializer);
+
+  @protected
   PageSizeDto sse_decode_page_size_dto(SseDeserializer deserializer);
 
   @protected
@@ -255,6 +272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TextRectDto sse_decode_text_rect_dto(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -333,6 +353,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_page_image_dto(
+    List<PageImageDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_page_size_dto(
     List<PageSizeDto> self,
     SseSerializer serializer,
@@ -378,6 +404,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_page_image_dto(PageImageDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_page_size_dto(PageSizeDto self, SseSerializer serializer);
 
   @protected
@@ -418,6 +447,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_text_rect_dto(TextRectDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

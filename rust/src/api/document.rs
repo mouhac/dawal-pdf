@@ -102,6 +102,24 @@ pub struct SignatureInfoDto {
     pub signatures: u32,
 }
 
+/// Image placée sur une page.
+#[derive(Debug, Clone)]
+pub struct PageImageDto {
+    pub page: u32,
+    pub name: String,
+    /// Numéro d'objet PDF : sert à remplacer l'image.
+    pub object_id: u32,
+    pub object_gen: u16,
+    /// Rectangle affiché, en points PDF, origine en haut à gauche (comme les résultats de recherche).
+    pub rect: TextRectDto,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    /// Compression : DCTDecode = JPEG, FlateDecode = sans perte…
+    pub filter: String,
+    /// Part de la page couverte (≈ 1 pour une page scannée).
+    pub coverage: f64,
+}
+
 /// `true` si pdfium.dll a été trouvé (sinon seul hayro est utilisable).
 #[frb(sync)]
 pub fn pdfium_available() -> bool {
@@ -225,5 +243,48 @@ impl DawalDocument {
     /// Enregistre le document (mise à jour incrémentale : la révision signée reste intacte).
     pub fn save_as(&mut self, path: String) -> anyhow::Result<()> {
         Ok(self.inner.save_as(&path)?)
+    }
+
+    /// Toutes les images du document avec leur position.
+    pub fn images(&self) -> anyhow::Result<Vec<PageImageDto>> {
+        Ok(self
+            .inner
+            .images()?
+            .into_iter()
+            .map(|im| PageImageDto {
+                page: im.page as u32,
+                name: im.name,
+                object_id: im.object.0,
+                object_gen: im.object.1,
+                rect: TextRectDto {
+                    x: im.rect.x as f64,
+                    y: im.rect.y as f64,
+                    width: im.rect.width as f64,
+                    height: im.rect.height as f64,
+                },
+                pixel_width: im.pixel_width,
+                pixel_height: im.pixel_height,
+                filter: im.filter,
+                coverage: im.coverage as f64,
+            })
+            .collect())
+    }
+
+    /// Remplace une image par un fichier JPEG, PNG, WebP ou BMP (même place, même taille).
+    pub fn replace_image(&mut self, object_id: u32, object_gen: u16, image_path: String) -> anyhow::Result<()> {
+        let bytes = std::fs::read(&image_path)?;
+        Ok(self.inner.replace_image((object_id, object_gen), &bytes)?)
+    }
+
+    /// Pages sans aucun texte (scans) : l'OCR sera nécessaire pour y chercher.
+    pub fn pages_without_text(&self) -> anyhow::Result<Vec<u32>> {
+        let index = self.inner.text_index()?;
+        Ok(index
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.chars.iter().all(|c| c.ch.is_whitespace()))
+            .map(|(i, _)| i as u32)
+            .collect())
     }
 }

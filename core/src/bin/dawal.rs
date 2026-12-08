@@ -96,6 +96,31 @@ fn run(args: &[String]) -> Result<()> {
             );
             doc.save_as(args.get(4).ok_or_else(usage)?)?;
         }
+        Some("images") => {
+            let doc = PdfDocument::open(args.get(1).ok_or_else(usage)?)?;
+            let text = doc.text_index()?;
+            for im in doc.images()? {
+                println!(
+                    "p.{} {} obj {} : {}x{} px {} — zone ({:.0}, {:.0}) {:.0}x{:.0} pt, {:.0} % de la page",
+                    im.page + 1, im.name, im.object.0, im.pixel_width, im.pixel_height, im.filter,
+                    im.rect.x, im.rect.y, im.rect.width, im.rect.height, im.coverage * 100.0
+                );
+            }
+            for (i, p) in text.pages.iter().enumerate() {
+                if p.chars.iter().all(|c| c.ch.is_whitespace()) {
+                    println!("p.{} : aucun texte (page scannée ou image seule → OCR nécessaire)", i + 1);
+                }
+            }
+        }
+        Some("replace-image") => {
+            let mut doc = PdfDocument::open(args.get(1).ok_or_else(usage)?)?;
+            let obj: u32 = args.get(2).ok_or_else(usage)?.parse().map_err(|_| usage())?;
+            let img_path = args.get(3).ok_or_else(usage)?;
+            let img = std::fs::read(img_path).map_err(|source| DawalError::Io { path: img_path.into(), source })?;
+            doc.replace_image((obj, 0), &img)?;
+            doc.save_as(args.get(4).ok_or_else(usage)?)?;
+            println!("image remplacée");
+        }
         _ => return Err(usage()),
     }
     Ok(())

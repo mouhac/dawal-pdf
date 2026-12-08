@@ -14,6 +14,7 @@
 mod document;
 mod engine;
 mod error;
+mod images;
 mod matcher;
 mod ops;
 mod ranges;
@@ -25,6 +26,7 @@ mod text;
 pub use document::{PageSize, PdfDocument, RenderedPage};
 pub use engine::{EnginePreference, RenderBackend, RenderEngine, pdfium_available};
 pub use error::{DawalError, Result};
+pub use images::{PageImage, list_images, replace_image};
 pub use matcher::{CharRange, Matcher, SearchOptions};
 pub use ops::{merge_pdfs, merge_pdfs_bytes, split_every, split_pdf};
 pub use ranges::{PageRange, parse_page_ranges};
