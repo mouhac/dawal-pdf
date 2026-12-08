@@ -14,6 +14,7 @@ import '../app/tools.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'widgets/common.dart';
+import 'edit_layer.dart';
 import 'links_layer.dart';
 import 'ocr_banner.dart';
 import 'page_cache.dart';
@@ -69,6 +70,10 @@ class _ViewerPageState extends State<ViewerPage> {
   bool _replaceOpen = false;
   bool _resultsOpen = true;
   bool _replacing = false;
+
+  // Outil « Modifier le texte »
+  bool _editMode = false;
+  int _editRevision = 0;
 
   // Modifications / enregistrement
   SignatureInfoDto _signature = const SignatureInfoDto(signed: false, signatures: 0);
@@ -406,6 +411,41 @@ class _ViewerPageState extends State<ViewerPage> {
     _replaceFocus.requestFocus();
   }
 
+  /// Valide la modification d'une ligne (outil « Modifier le texte »).
+  Future<bool> _commitLine(TextLineDto line, String text) async {
+    final doc = _doc;
+    if (doc == null) return false;
+    if (!await _ensureEditAllowed()) return false;
+    try {
+      final report = await doc.replaceLine(
+        page: line.page,
+        index: line.index,
+        expected: line.text,
+        newText: text,
+      );
+      if (!mounted) return false;
+      if (report.replaced == 0) return false;
+      if (report.substituted > 0) {
+        showInfo(context, 'Police d\'origine introuvable : texte écrit avec une police de substitution.');
+      } else if (report.systemFont > 0) {
+        showInfo(context, 'Texte écrit avec la police d\'origine installée sur l\'ordinateur.');
+      } else if (report.compatibleFont > 0) {
+        showInfo(context, 'Texte écrit avec une police compatible (mêmes largeurs que l\'originale).');
+      }
+      _afterEdit(doc);
+      setState(() => _editRevision++);
+      return true;
+    } catch (e) {
+      if (mounted) showError(context, e);
+      return false;
+    }
+  }
+
+  void _toggleEditMode() {
+    setState(() => _editMode = !_editMode);
+    _focus.requestFocus();
+  }
+
   Future<void> _replaceAll() async {
     final doc = _doc;
     if (doc == null || !_search.hasHits || _replacing) return;
@@ -555,6 +595,8 @@ class _ViewerPageState extends State<ViewerPage> {
         ctrl(LogicalKeyboardKey.keyS, control: true): _save,
         ctrl(LogicalKeyboardKey.arrowLeft, alt: true): _goBack,
         ctrl(LogicalKeyboardKey.keyS, control: true, shift: true): () => _save(saveAs: true),
+        ctrl(LogicalKeyboardKey.keyE, control: true): _toggleEditMode,
+        if (_editMode && !_searchOpen) ctrl(LogicalKeyboardKey.escape): _toggleEditMode,
         if (_searchOpen) ...{
           ctrl(LogicalKeyboardKey.escape): _closeSearch,
           ctrl(LogicalKeyboardKey.f3): _search.next,
@@ -617,6 +659,19 @@ class _ViewerPageState extends State<ViewerPage> {
                 style: TextButton.styleFrom(
                   foregroundColor: Theme.of(context).colorScheme.onSurface,
                   backgroundColor: _searchOpen ? palette.surfaceHigh : null,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Tooltip(
+              message: 'Modifier le texte (Ctrl+E) : cliquez sur une ligne pour la réécrire',
+              child: TextButton.icon(
+                onPressed: _toggleEditMode,
+                icon: const Icon(LucideIcons.pencilLine, size: 19),
+                label: const Text('Modifier'),
+                style: TextButton.styleFrom(
+                  foregroundColor: _editMode ? DawalColors.brand : Theme.of(context).colorScheme.onSurface,
+                  backgroundColor: _editMode ? DawalColors.brand.withValues(alpha: 0.14) : null,
                 ),
               ),
             ),
@@ -834,24 +889,38 @@ class _ViewerPageState extends State<ViewerPage> {
                                 final size = _pageSizePx(i);
                                 final pageHits = _search.hitsByPage[i];
                                 final pageLinks = _linksByPage[i];
+                                final Widget tile = pageHits == null
+                                    ? _PageTile(cache: _cache!, index: i, scale: renderScale)
+                                    : CustomPaint(
+                                        foregroundPainter: HitHighlightPainter(
+                                          hits: [for (final h in pageHits) _search.hits[h]],
+                                          current: _search.currentHit?.page == i ? _search.currentHit : null,
+                                          pxPerPt: pxPerPt,
+                                        ),
+                                        child: _PageTile(cache: _cache!, index: i, scale: renderScale),
+                                      );
                                 return Center(
                                   child: SizedBox(
                                     width: size.width,
                                     height: size.height,
-                                    child: _withLinks(
-                                      pageLinks,
-                                      pxPerPt,
-                                      pageHits == null
-                                          ? _PageTile(cache: _cache!, index: i, scale: renderScale)
-                                          : CustomPaint(
-                                              foregroundPainter: HitHighlightPainter(
-                                                hits: [for (final h in pageHits) _search.hits[h]],
-                                                current: _search.currentHit?.page == i ? _search.currentHit : null,
-                                                pxPerPt: pxPerPt,
+                                    // En mode Modifier, les liens ne doivent pas capter les clics.
+                                    child: !_editMode
+                                        ? _withLinks(pageLinks, pxPerPt, tile)
+                                        : Stack(
+                                            clipBehavior: Clip.none,
+                                            children: [
+                                              Positioned.fill(child: tile),
+                                              Positioned.fill(
+                                                child: TextEditLayer(
+                                                  document: doc,
+                                                  page: i,
+                                                  pxPerPt: pxPerPt,
+                                                  revision: _editRevision,
+                                                  onCommit: _commitLine,
+                                                ),
                                               ),
-                                              child: _PageTile(cache: _cache!, index: i, scale: renderScale),
-                                            ),
-                                    ),
+                                            ],
+                                          ),
                                   ),
                                 );
                               },
@@ -882,6 +951,13 @@ class _ViewerPageState extends State<ViewerPage> {
                           onDismiss: () => setState(() => _ocrDismissed = true),
                         ),
                       ),
+                    ),
+                  if (_editMode && !_searchOpen)
+                    Positioned(
+                      top: 10,
+                      left: 0,
+                      right: 0,
+                      child: Center(child: _EditHint(onClose: _toggleEditMode)),
                     ),
                   if (_searchOpen)
                     Positioned(
@@ -1167,6 +1243,45 @@ class _StatusPill extends StatelessWidget {
             Text(
               label,
               style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Bandeau du mode « Modifier le texte ».
+class _EditHint extends StatelessWidget {
+  const _EditHint({required this.onClose});
+
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DawalPalette.of(context);
+    return Material(
+      color: palette.surface,
+      elevation: 4,
+      borderRadius: BorderRadius.circular(20),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(LucideIcons.pencilLine, size: 16, color: DawalColors.brand),
+            const SizedBox(width: 8),
+            Text(
+              'Modifier le texte : cliquez sur une ligne · Entrée pour valider · Échap pour annuler',
+              style: TextStyle(fontSize: 13, color: palette.muted),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              tooltip: 'Quitter le mode Modifier (Échap)',
+              visualDensity: VisualDensity.compact,
+              iconSize: 16,
+              onPressed: onClose,
+              icon: const Icon(LucideIcons.x),
             ),
           ],
         ),

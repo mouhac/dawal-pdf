@@ -100,6 +100,29 @@ pub struct ReplaceReportDto {
     pub pages: Vec<u32>,
 }
 
+/// Ligne de texte éditable (outil « Modifier le texte »).
+#[derive(Debug, Clone)]
+pub struct TextLineDto {
+    pub page: u32,
+    /// Numéro de la ligne dans la page : à renvoyer à `replace_line`.
+    pub index: u32,
+    pub text: String,
+    /// Rectangle de la ligne, en points PDF, origine en haut à gauche.
+    pub rect: TextRectDto,
+    /// Taille du texte en points.
+    pub font_size: f64,
+    /// Police d'origine (« Calibri-Bold »).
+    pub font_name: String,
+    pub bold: bool,
+    pub italic: bool,
+    /// 0 sans empattement, 1 avec empattement, 2 chasse fixe.
+    pub family: u8,
+    /// Couleur du texte, 0xRRGGBB.
+    pub color: u32,
+    /// Angle de la ligne de base, en degrés.
+    pub angle: f64,
+}
+
 /// État des signatures numériques.
 #[derive(Debug, Clone, Copy)]
 pub struct SignatureInfoDto {
@@ -310,6 +333,47 @@ impl DawalDocument {
             t.iter().map(|h| ReplaceTarget { page: h.page as usize, nth: h.nth_on_page as usize }).collect()
         });
         let r = self.inner.replace(&query, &replacement, &options.into(), targets.as_deref())?;
+        Ok(ReplaceReportDto {
+            replaced: r.replaced as u32,
+            system_font: r.system_font as u32,
+            compatible_font: r.compatible_font as u32,
+            substituted: r.substituted as u32,
+            pages: r.pages.iter().map(|p| *p as u32).collect(),
+        })
+    }
+
+    /// Lignes de texte éditables d'une page (outil « Modifier le texte »).
+    pub fn text_lines(&self, page: u32) -> anyhow::Result<Vec<TextLineDto>> {
+        Ok(self
+            .inner
+            .text_lines(page as usize)?
+            .into_iter()
+            .map(|l| TextLineDto {
+                page: l.page as u32,
+                index: l.index as u32,
+                text: l.text,
+                rect: TextRectDto {
+                    x: l.rect.x as f64,
+                    y: l.rect.y as f64,
+                    width: l.rect.width as f64,
+                    height: l.rect.height as f64,
+                },
+                font_size: l.font_size as f64,
+                font_name: l.font_name,
+                bold: l.bold,
+                italic: l.italic,
+                family: l.family,
+                color: l.color,
+                angle: l.angle as f64,
+            })
+            .collect())
+    }
+
+    /// Réécrit une ligne en place : seule la partie changée est réécrite, avec la police
+    /// d'origine si possible. `expected` = texte de la ligne tel qu'affiché (sécurité si la
+    /// page a changé). La modification reste en mémoire jusqu'à `save_as`.
+    pub fn replace_line(&mut self, page: u32, index: u32, expected: String, new_text: String) -> anyhow::Result<ReplaceReportDto> {
+        let r = self.inner.replace_line(page as usize, index as usize, &expected, &new_text)?;
         Ok(ReplaceReportDto {
             replaced: r.replaced as u32,
             system_font: r.system_font as u32,

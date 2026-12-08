@@ -185,6 +185,7 @@ impl PdfDocument {
     /// [`Self::save_as`].
     pub fn replace_line(&mut self, page: usize, index: usize, expected: &str, new_text: &str) -> Result<ReplaceReport> {
         self.check_modify()?;
+        self.check_modify()?;
         let (bytes, report) = crate::edit::replace_line(&self.data, page, index, expected, new_text)?;
         if report.replaced > 0 {
             self.reload(bytes)?;

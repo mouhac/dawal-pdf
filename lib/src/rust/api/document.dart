@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `split_target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// Ouvre une adresse `https://…` ou `mailto:…` dans le navigateur / la messagerie par
 /// défaut. Les autres adresses (fichiers, programmes) sont refusées.
@@ -93,6 +93,16 @@ abstract class DawalDocument implements RustOpaqueInterface {
     required String imagePath,
   });
 
+  /// Réécrit une ligne en place : seule la partie changée est réécrite, avec la police
+  /// d'origine si possible. `expected` = texte de la ligne tel qu'affiché (sécurité si la
+  /// page a changé). La modification reste en mémoire jusqu'à `save_as`.
+  Future<ReplaceReportDto> replaceLine({
+    required int page,
+    required int index,
+    required String expected,
+    required String newText,
+  });
+
   /// Reconnaît le texte (OCR) des pages données, ou de toutes les pages sans texte, et
   /// ajoute une couche de texte invisible (recherche, sélection). Le document est modifié
   /// en mémoire ; « Enregistrer » l'écrit. Pour afficher l'avancement, appeler page par page.
@@ -109,6 +119,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
   });
 
   SignatureInfoDto signatureInfo();
+
+  /// Lignes de texte éditables d'une page (outil « Modifier le texte »).
+  Future<List<TextLineDto>> textLines({required int page});
 
   bool get usesPdfium;
 }
@@ -527,6 +540,80 @@ class SignatureInfoDto {
           runtimeType == other.runtimeType &&
           signed == other.signed &&
           signatures == other.signatures;
+}
+
+/// Ligne de texte éditable (outil « Modifier le texte »).
+class TextLineDto {
+  final int page;
+
+  /// Numéro de la ligne dans la page : à renvoyer à `replace_line`.
+  final int index;
+  final String text;
+
+  /// Rectangle de la ligne, en points PDF, origine en haut à gauche.
+  final TextRectDto rect;
+
+  /// Taille du texte en points.
+  final double fontSize;
+
+  /// Police d'origine (« Calibri-Bold »).
+  final String fontName;
+  final bool bold;
+  final bool italic;
+
+  /// 0 sans empattement, 1 avec empattement, 2 chasse fixe.
+  final int family;
+
+  /// Couleur du texte, 0xRRGGBB.
+  final int color;
+
+  /// Angle de la ligne de base, en degrés.
+  final double angle;
+
+  const TextLineDto({
+    required this.page,
+    required this.index,
+    required this.text,
+    required this.rect,
+    required this.fontSize,
+    required this.fontName,
+    required this.bold,
+    required this.italic,
+    required this.family,
+    required this.color,
+    required this.angle,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^
+      index.hashCode ^
+      text.hashCode ^
+      rect.hashCode ^
+      fontSize.hashCode ^
+      fontName.hashCode ^
+      bold.hashCode ^
+      italic.hashCode ^
+      family.hashCode ^
+      color.hashCode ^
+      angle.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextLineDto &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          index == other.index &&
+          text == other.text &&
+          rect == other.rect &&
+          fontSize == other.fontSize &&
+          fontName == other.fontName &&
+          bold == other.bold &&
+          italic == other.italic &&
+          family == other.family &&
+          color == other.color &&
+          angle == other.angle;
 }
 
 /// Rectangle en points PDF, origine en haut à gauche de la page affichée.
