@@ -9,7 +9,7 @@ use std::io::Write;
 
 use hayro::hayro_syntax::Pdf;
 use hayro::kurbo::{Affine, Point, Rect};
-use lopdf::content::Content;
+use lopdf::content::{Content, Operation};
 use lopdf::{Document, IncrementalDocument, Object, ObjectId, Stream, dictionary};
 
 use crate::error::{DawalError, Result};
@@ -32,6 +32,9 @@ pub struct PageImage {
     pub filter: String,
     /// Part de la page couverte (0–1) : ≈ 1 pour une page scannée.
     pub coverage: f32,
+    /// Position de l'opérateur `Do` dans le flux de la page : identifie cette apparition
+    /// de l'image pour la déplacer, la redimensionner ou la supprimer.
+    pub placement: usize,
 }
 
 /// Images de toutes les pages, dans l'ordre de dessin.
@@ -45,7 +48,7 @@ pub fn list_images(data: &[u8]) -> Result<Vec<PageImage>> {
         let to_display = hpage.initial_transform(true).to_kurbo_affine();
         let (w, h) = hpage.render_dimensions();
         let page_area = (w * h).max(1.0) as f64;
-        for (name, object, ctm) in placed_images(&doc, page_id) {
+        for (placement, name, object, ctm) in placed_images(&doc, page_id) {
             let Ok(stream) = doc.get_object(object).and_then(Object::as_stream) else { continue };
             let dict = &stream.dict;
             let int = |k: &[u8]| dict.get(k).and_then(Object::as_i64).unwrap_or(0) as u32;
@@ -75,6 +78,7 @@ pub fn list_images(data: &[u8]) -> Result<Vec<PageImage>> {
                 pixel_height: int(b"Height"),
                 filter,
                 coverage: (visible.area().max(0.0) / page_area) as f32,
+                placement,
             });
         }
     }
@@ -92,14 +96,15 @@ impl ToKurbo for hayro::hayro_syntax::transform::Transform {
     }
 }
 
-/// (nom, objet, matrice en espace utilisateur PDF) de chaque `Do` d'image de la page.
-fn placed_images(doc: &Document, page_id: ObjectId) -> Vec<(Vec<u8>, ObjectId, Affine)> {
+/// (indice de l'opérateur, nom, objet, matrice en espace utilisateur PDF) de chaque `Do`
+/// d'image de la page.
+fn placed_images(doc: &Document, page_id: ObjectId) -> Vec<(usize, Vec<u8>, ObjectId, Affine)> {
     let xobjects = page_xobjects(doc, page_id);
     let Ok(content) = Content::decode(&doc.get_page_content(page_id)) else { return Vec::new() };
     let mut ctm = Affine::IDENTITY;
     let mut stack = Vec::new();
     let mut out = Vec::new();
-    for op in &content.operations {
+    for (index, op) in content.operations.iter().enumerate() {
         let f = |k: usize| {
             op.operands
                 .get(k)
@@ -121,7 +126,7 @@ fn placed_images(doc: &Document, page_id: ObjectId) -> Vec<(Vec<u8>, ObjectId, A
                         .and_then(Object::as_stream)
                         .is_ok_and(|s| s.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Image"));
                     if is_image {
-                        out.push((name.clone(), id, ctm));
+                        out.push((index, name.clone(), id, ctm));
                     }
                 }
             }
@@ -205,6 +210,72 @@ pub fn replace_image(data: &[u8], object: (u32, u16), new_image: &[u8]) -> Resul
     // Même numéro d'objet : toutes les pages qui utilisent l'image la voient changer.
     inc.new_document.set_object(object, Object::Stream(new_stream));
     let mut out = Vec::with_capacity(data.len() + new_image.len() + 1024);
+    inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok(out)
+}
+
+/// Nouvelle place d'une image : rectangle affiché (points PDF, origine en haut à gauche),
+/// ou `None` pour la supprimer de la page.
+pub type ImagePlacement = Option<TextRect>;
+
+/// Déplace / redimensionne (ou supprime, `target = None`) l'apparition `placement` de
+/// l'image sur la page `page`. Les pixels ne sont pas touchés : seule la matrice de
+/// placement change (`q … cm /Im Do Q`), une rotation éventuelle est conservée. `name` est
+/// le nom de ressource attendu (sécurité si la page a changé). Mise à jour incrémentale.
+pub fn transform_image(data: &[u8], page: usize, placement: usize, name: &str, target: ImagePlacement) -> Result<Vec<u8>> {
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = doc
+        .get_pages()
+        .into_values()
+        .nth(page)
+        .ok_or_else(|| DawalError::Edit(format!("la page {} n'existe pas", page + 1)))?;
+    let (_, _, _, ctm) = placed_images(&doc, page_id)
+        .into_iter()
+        .find(|(i, n, _, _)| *i == placement && n == name.as_bytes())
+        .ok_or_else(|| DawalError::Edit("l'image a changé depuis la sélection : réessayez".into()))?;
+    let mut content = Content::decode(&doc.get_page_content(page_id))?;
+
+    match target {
+        None => {
+            content.operations.remove(placement);
+        }
+        Some(r) => {
+            let pdf = Pdf::new(std::sync::Arc::new(data.to_vec())).map_err(|_| DawalError::InvalidPdf)?;
+            let to_display = pdf.pages().get(page).map(|p| p.initial_transform(true).to_kurbo_affine()).unwrap_or_default();
+            let m = to_display * ctm;
+            let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| m * Point::new(x, y));
+            let old = corners[1..].iter().fold(Rect::from_points(corners[0], corners[0]), |r, c| r.union_pt(*c));
+            if old.width() < 1e-6 || old.height() < 1e-6 || r.width <= 0.5 || r.height <= 0.5 {
+                return Err(DawalError::Edit("taille d'image invalide".into()));
+            }
+            // Transformation voulue dans l'espace affiché, ramenée à l'espace utilisateur.
+            let shown = Affine::translate((r.x as f64, r.y as f64))
+                * Affine::scale_non_uniform(r.width as f64 / old.width(), r.height as f64 / old.height())
+                * Affine::translate((-old.x0, -old.y0));
+            let user = to_display.inverse() * shown * to_display;
+            // `cm` multiplie à droite la matrice courante : C = ctm⁻¹ · U · ctm.
+            let c = (ctm.inverse() * user * ctm).as_coeffs();
+            let do_op = content.operations.remove(placement);
+            let wrapped = [
+                Operation::new("q", vec![]),
+                Operation::new("cm", c.iter().map(|v| Object::Real(*v)).collect()),
+                do_op,
+                Operation::new("Q", vec![]),
+            ];
+            content.operations.splice(placement..placement, wrapped);
+        }
+    }
+
+    let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
+    let mut stream = Stream::new(lopdf::Dictionary::new(), content.encode()?);
+    let _ = stream.compress();
+    let stream_id = inc.new_document.add_object(stream);
+    inc.opt_clone_object_to_new_document(page_id)?;
+    inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut)?.set("Contents", Object::Reference(stream_id));
+    let mut out = Vec::with_capacity(data.len() + 4096);
     inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
     Ok(out)
 }

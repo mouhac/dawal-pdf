@@ -168,6 +168,8 @@ pub struct PageImageDto {
     pub filter: String,
     /// Part de la page couverte (≈ 1 pour une page scannée).
     pub coverage: f64,
+    /// Apparition de l'image dans le flux de la page : à renvoyer à `transform_image`.
+    pub placement: u32,
 }
 
 /// Bilan d'une reconnaissance de texte (OCR).
@@ -576,6 +578,18 @@ impl DawalDocument {
         })
     }
 
+    /// Déplace / redimensionne une image (`target` = nouveau rectangle, points PDF, origine
+    /// en haut à gauche) ou la supprime de la page (`target` absent). Pixels intacts.
+    pub fn transform_image(&mut self, page: u32, placement: u32, name: String, target: Option<TextRectDto>) -> anyhow::Result<()> {
+        let target = target.map(|r| dawal_core::TextRect {
+            x: r.x as f32,
+            y: r.y as f32,
+            width: r.width as f32,
+            height: r.height as f32,
+        });
+        Ok(self.inner.transform_image(page as usize, placement as usize, &name, target)?)
+    }
+
     /// Annule la dernière modification (texte, remplacement, image, OCR). `false` si rien à annuler.
     pub fn undo(&mut self) -> anyhow::Result<bool> {
         Ok(self.inner.undo()?)
@@ -636,6 +650,7 @@ impl DawalDocument {
                 pixel_height: im.pixel_height,
                 filter: im.filter,
                 coverage: im.coverage as f64,
+                placement: im.placement as u32,
             })
             .collect())
     }

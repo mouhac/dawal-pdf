@@ -328,6 +328,21 @@ impl PdfDocument {
         Ok(())
     }
 
+    /// Déplace / redimensionne une image sur sa page (`target` = nouveau rectangle affiché)
+    /// ou la supprime (`None`). `placement` et `name` viennent de [`Self::images`].
+    pub fn transform_image(
+        &mut self,
+        page: usize,
+        placement: usize,
+        name: &str,
+        target: Option<crate::text::TextRect>,
+    ) -> Result<()> {
+        self.check_modify()?;
+        let label = if target.is_some() { "Déplacer l'image" } else { "Supprimer l'image" };
+        let bytes = crate::images::transform_image(&self.data, page, placement, name, target)?;
+        self.commit(bytes, label)
+    }
+
     /// Pages sans texte exploitable (scans) : candidates à l'OCR.
     pub fn pages_without_text(&self) -> Result<Vec<usize>> {
         let index = self.text_index()?;

@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../app/theme.dart';
 import '../src/rust/api/document.dart';
 
@@ -272,5 +274,249 @@ class _TextEditLayerState extends State<TextEditLayer> {
         ),
       ),
     );
+  }
+}
+
+/// Calque « Modifier » des images d'une page : clic pour sélectionner, glisser pour
+/// déplacer, poignées d'angle pour redimensionner (proportions conservées, Maj pour les
+/// libérer), Suppr pour supprimer. Comme pour le texte, seule la matrice de placement
+/// change dans le PDF : les pixels restent intacts.
+class ImageEditLayer extends StatefulWidget {
+  const ImageEditLayer({
+    super.key,
+    required this.images,
+    required this.pxPerPt,
+    required this.onTransform,
+    required this.onReplace,
+  });
+
+  /// Images de cette page.
+  final List<PageImageDto> images;
+  final double pxPerPt;
+
+  /// Nouveau rectangle (points PDF), ou `null` pour supprimer.
+  final Future<void> Function(PageImageDto image, TextRectDto? target) onTransform;
+  final Future<void> Function(PageImageDto image) onReplace;
+
+  @override
+  State<ImageEditLayer> createState() => _ImageEditLayerState();
+}
+
+class _ImageEditLayerState extends State<ImageEditLayer> {
+  int? _selected; // placement de l'image sélectionnée
+  Rect? _draft; // rectangle en cours de déplacement (pixels)
+  (String, TextRectDto)? _moved; // dernière image déplacée, pour la garder sélectionnée
+  final _focus = FocusNode();
+
+  @override
+  void didUpdateWidget(covariant ImageEditLayer old) {
+    super.didUpdateWidget(old);
+    if (old.images != widget.images) {
+      _draft = null;
+      final moved = _moved;
+      if (moved != null) {
+        // Après un déplacement, l'image change de place dans le flux : on la retrouve
+        // par son nom et sa nouvelle position.
+        for (final im in widget.images) {
+          if (im.name == moved.$1 &&
+              (im.rect.x - moved.$2.x).abs() < 0.5 &&
+              (im.rect.y - moved.$2.y).abs() < 0.5) {
+            _selected = im.placement;
+          }
+        }
+        _moved = null;
+      }
+      if (!widget.images.any((i) => i.placement == _selected)) _selected = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Rect _rectOf(PageImageDto im) {
+    final f = widget.pxPerPt;
+    return Rect.fromLTWH(im.rect.x * f, im.rect.y * f, im.rect.width * f, im.rect.height * f);
+  }
+
+  PageImageDto? get _current {
+    for (final im in widget.images) {
+      if (im.placement == _selected) return im;
+    }
+    return null;
+  }
+
+  Future<void> _commit(PageImageDto im, Rect r) async {
+    final f = widget.pxPerPt;
+    final old = _rectOf(im);
+    if ((r.left - old.left).abs() < 0.5 &&
+        (r.top - old.top).abs() < 0.5 &&
+        (r.width - old.width).abs() < 0.5 &&
+        (r.height - old.height).abs() < 0.5) {
+      setState(() => _draft = null);
+      return;
+    }
+    final target = TextRectDto(x: r.left / f, y: r.top / f, width: r.width / f, height: r.height / f);
+    _moved = (im.name, target);
+    await widget.onTransform(im, target);
+    if (mounted) setState(() => _draft = null);
+  }
+
+  Future<void> _delete() async {
+    final im = _current;
+    if (im == null) return;
+    setState(() => _selected = null);
+    await widget.onTransform(im, null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Une page scannée (image pleine page) ne se manipule pas : elle bloquerait les clics.
+    final images = widget.images.where((i) => i.coverage < 0.85).toList();
+    if (images.isEmpty) return const SizedBox.shrink();
+    final current = _current;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.delete): _delete,
+        const SingleActivator(LogicalKeyboardKey.backspace): _delete,
+        const SingleActivator(LogicalKeyboardKey.escape): () => setState(() => _selected = null),
+      },
+      child: Focus(
+        focusNode: _focus,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            for (final im in images)
+              if (im.placement != _selected) _idle(im),
+            if (current != null) ..._selectedWidgets(current),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _idle(PageImageDto im) {
+    return Positioned.fromRect(
+      rect: _rectOf(im),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Tooltip(
+          message: 'Image ${im.pixelWidth}×${im.pixelHeight} px · cliquer pour la déplacer ou la redimensionner',
+          waitDuration: const Duration(milliseconds: 900),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              setState(() => _selected = im.placement);
+              _focus.requestFocus();
+            },
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: DawalColors.brand.withValues(alpha: 0.35)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _selectedWidgets(PageImageDto im) {
+    final base = _rectOf(im);
+    final r = _draft ?? base;
+    const handle = 10.0;
+    Widget corner(Alignment a) {
+      // Coin opposé fixe pendant le redimensionnement.
+      return Positioned(
+        left: (a.x < 0 ? r.left : r.right) - handle / 2,
+        top: (a.y < 0 ? r.top : r.bottom) - handle / 2,
+        width: handle,
+        height: handle,
+        child: MouseRegion(
+          cursor: a.x == a.y ? SystemMouseCursors.resizeUpLeftDownRight : SystemMouseCursors.resizeUpRightDownLeft,
+          child: GestureDetector(
+            onPanUpdate: (d) {
+              final cur = _draft ?? base;
+              final fixed = Offset(a.x < 0 ? cur.right : cur.left, a.y < 0 ? cur.bottom : cur.top);
+              final moving = Offset(a.x < 0 ? cur.left : cur.right, a.y < 0 ? cur.top : cur.bottom) + d.delta;
+              var w = (moving.dx - fixed.dx).abs().clamp(8.0, double.infinity);
+              var h = (moving.dy - fixed.dy).abs().clamp(8.0, double.infinity);
+              if (!HardwareKeyboard.instance.isShiftPressed) {
+                // Proportions d'origine conservées.
+                final ratio = base.width / base.height;
+                if (w / h > ratio) {
+                  h = w / ratio;
+                } else {
+                  w = h * ratio;
+                }
+              }
+              final left = a.x < 0 ? fixed.dx - w : fixed.dx;
+              final top = a.y < 0 ? fixed.dy - h : fixed.dy;
+              setState(() => _draft = Rect.fromLTWH(left, top, w, h));
+            },
+            onPanEnd: (_) => _commit(im, _draft ?? base),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border.all(color: DawalColors.brand, width: 1.5),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return [
+      Positioned.fromRect(
+        rect: r,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.move,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanUpdate: (d) => setState(() => _draft = (_draft ?? base).shift(d.delta)),
+            onPanEnd: (_) => _commit(im, _draft ?? base),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: _draft == null ? null : DawalColors.brand.withValues(alpha: 0.12),
+                border: Border.all(color: DawalColors.brand, width: 1.5),
+              ),
+            ),
+          ),
+        ),
+      ),
+      for (final a in const [Alignment.topLeft, Alignment.topRight, Alignment.bottomLeft, Alignment.bottomRight])
+        corner(a),
+      // Petite barre d'actions au-dessus de l'image.
+      Positioned(
+        left: r.left,
+        top: r.top - 38,
+        child: Material(
+          elevation: 3,
+          borderRadius: BorderRadius.circular(8),
+          color: DawalPalette.of(context).surface,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Remplacer l\'image…',
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                onPressed: () => widget.onReplace(im),
+                icon: const Icon(LucideIcons.imageUp),
+              ),
+              IconButton(
+                tooltip: 'Supprimer l\'image (Suppr)',
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                onPressed: _delete,
+                icon: const Icon(LucideIcons.trash2),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ];
   }
 }

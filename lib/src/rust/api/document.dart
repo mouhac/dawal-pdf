@@ -177,6 +177,15 @@ abstract class DawalDocument implements RustOpaqueInterface {
   /// Lignes de texte éditables d'une page (outil « Modifier le texte »).
   Future<List<TextLineDto>> textLines({required int page});
 
+  /// Déplace / redimensionne une image (`target` = nouveau rectangle, points PDF, origine
+  /// en haut à gauche) ou la supprime de la page (`target` absent). Pixels intacts.
+  Future<void> transformImage({
+    required int page,
+    required int placement,
+    required String name,
+    TextRectDto? target,
+  });
+
   /// Annule la dernière modification (texte, remplacement, image, OCR). `false` si rien à annuler.
   Future<bool> undo();
 
@@ -336,6 +345,9 @@ class PageImageDto {
   /// Part de la page couverte (≈ 1 pour une page scannée).
   final double coverage;
 
+  /// Apparition de l'image dans le flux de la page : à renvoyer à `transform_image`.
+  final int placement;
+
   const PageImageDto({
     required this.page,
     required this.name,
@@ -346,6 +358,7 @@ class PageImageDto {
     required this.pixelHeight,
     required this.filter,
     required this.coverage,
+    required this.placement,
   });
 
   @override
@@ -358,7 +371,8 @@ class PageImageDto {
       pixelWidth.hashCode ^
       pixelHeight.hashCode ^
       filter.hashCode ^
-      coverage.hashCode;
+      coverage.hashCode ^
+      placement.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -373,7 +387,8 @@ class PageImageDto {
           pixelWidth == other.pixelWidth &&
           pixelHeight == other.pixelHeight &&
           filter == other.filter &&
-          coverage == other.coverage;
+          coverage == other.coverage &&
+          placement == other.placement;
 }
 
 /// Zone cliquable d'une page. Soit `uri` est rempli (adresse web ou courriel), soit

@@ -51,6 +51,7 @@ class _ViewerPageState extends State<ViewerPage> {
 
   // Liens et signets
   Map<int, List<PageLinkDto>> _linksByPage = const {};
+  Map<int, List<PageImageDto>> _imagesByPage = const {};
   List<OutlineItemDto> _outline = const [];
   bool _showOutline = false;
 
@@ -442,6 +443,53 @@ class _ViewerPageState extends State<ViewerPage> {
     });
     _search.run(keepIndex: keepIndex);
     _loadLinks(doc); // le texte a pu changer (adresses écrites en clair)
+    if (_editMode) _loadImages(doc);
+  }
+
+  // ---------- Images (mode Modifier) ----------
+
+  Future<void> _loadImages(DawalDocument doc) async {
+    try {
+      final images = await doc.images();
+      final byPage = <int, List<PageImageDto>>{};
+      for (final im in images) {
+        byPage.putIfAbsent(im.page, () => []).add(im);
+      }
+      if (mounted && identical(doc, _doc)) setState(() => _imagesByPage = byPage);
+    } catch (_) {
+      if (mounted) setState(() => _imagesByPage = const {});
+    }
+  }
+
+  Future<void> _transformImage(PageImageDto im, TextRectDto? target) async {
+    final doc = _doc;
+    if (doc == null || !await _ensureEditAllowed()) return;
+    try {
+      await doc.transformImage(page: im.page, placement: im.placement, name: im.name, target: target);
+      if (mounted) _afterEdit(doc);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  Future<void> _replaceImageFile(PageImageDto im) async {
+    final doc = _doc;
+    if (doc == null || !await _ensureEditAllowed()) return;
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp']),
+      ],
+    );
+    if (file == null) return;
+    try {
+      await doc.replaceImage(objectId: im.objectId, objectGen: im.objectGen, imagePath: file.path);
+      if (mounted) {
+        showInfo(context, 'Image remplacée (même place, même taille).');
+        _afterEdit(doc);
+      }
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
   }
 
   // ---------- Liens et signets ----------
@@ -586,6 +634,8 @@ class _ViewerPageState extends State<ViewerPage> {
 
   void _toggleEditMode() {
     setState(() => _editMode = !_editMode);
+    final doc = _doc;
+    if (_editMode && doc != null) _loadImages(doc);
     _focus.requestFocus();
   }
 
@@ -1089,6 +1139,14 @@ class _ViewerPageState extends State<ViewerPage> {
                                             children: [
                                               Positioned.fill(child: tile),
                                               Positioned.fill(
+                                                child: ImageEditLayer(
+                                                  images: _imagesByPage[i] ?? const [],
+                                                  pxPerPt: pxPerPt,
+                                                  onTransform: _transformImage,
+                                                  onReplace: _replaceImageFile,
+                                                ),
+                                              ),
+                                              Positioned.fill(
                                                 child: TextEditLayer(
                                                   document: doc,
                                                   page: i,
@@ -1454,7 +1512,7 @@ class _EditHint extends StatelessWidget {
             const Icon(LucideIcons.pencilLine, size: 16, color: DawalColors.brand),
             const SizedBox(width: 8),
             Text(
-              'Modifier le texte : cliquez sur un paragraphe · Entrée pour valider · Maj+Entrée pour aller à la ligne · Échap pour annuler',
+              'Modifier : cliquez sur un paragraphe ou une image · Entrée valide · Maj+Entrée va à la ligne · Échap annule',
               style: TextStyle(fontSize: 13, color: palette.muted),
             ),
             const SizedBox(width: 6),
