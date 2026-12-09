@@ -39,7 +39,7 @@ Future<void> showPreferences(BuildContext context) =>
 void showAbout(BuildContext context) => showAboutDialog(
   context: context,
   applicationName: 'Dawal PDF',
-  applicationVersion: 'version 0.3.1',
+  applicationVersion: 'version 0.3.2',
   applicationIcon: const DawalLogo(size: 48),
   applicationLegalese: '© 2026 Eureka Digital Business\nCœur 100 % Rust · interface Flutter',
 );
