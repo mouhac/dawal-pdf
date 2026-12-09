@@ -112,6 +112,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SearchHitDto> dco_decode_list_search_hit_dto(dynamic raw);
 
   @protected
+  List<TextBlockDto> dco_decode_list_text_block_dto(dynamic raw);
+
+  @protected
   List<TextLineDto> dco_decode_list_text_line_dto(dynamic raw);
 
   @protected
@@ -179,6 +182,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SignatureInfoDto dco_decode_signature_info_dto(dynamic raw);
+
+  @protected
+  TextBlockDto dco_decode_text_block_dto(dynamic raw);
 
   @protected
   TextLineDto dco_decode_text_line_dto(dynamic raw);
@@ -301,6 +307,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TextBlockDto> sse_decode_list_text_block_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TextLineDto> sse_decode_list_text_line_dto(SseDeserializer deserializer);
 
   @protected
@@ -378,6 +389,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SignatureInfoDto sse_decode_signature_info_dto(SseDeserializer deserializer);
+
+  @protected
+  TextBlockDto sse_decode_text_block_dto(SseDeserializer deserializer);
 
   @protected
   TextLineDto sse_decode_text_line_dto(SseDeserializer deserializer);
@@ -525,6 +539,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_text_block_dto(
+    List<TextBlockDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_text_line_dto(
     List<TextLineDto> self,
     SseSerializer serializer,
@@ -634,6 +654,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SignatureInfoDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_text_block_dto(TextBlockDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_text_line_dto(TextLineDto self, SseSerializer serializer);

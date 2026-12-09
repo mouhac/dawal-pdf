@@ -35,7 +35,7 @@ mod text;
 
 pub use document::{PageSize, PdfDocument, RenderedPage};
 pub use engine::{EnginePreference, RenderBackend, RenderEngine, pdfium_available};
-pub use edit::{TextLine, replace_line, text_lines};
+pub use edit::{TextBlock, TextLine, replace_block, replace_line, text_blocks, text_lines};
 pub use error::{DawalError, Result};
 pub use images::{PageImage, list_images, replace_image};
 pub use links::{LinkTarget, OutlineItem, PageLink, normalize_uri, open_url};

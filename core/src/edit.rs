@@ -25,7 +25,7 @@ use hayro::kurbo::{Affine, Point, Rect, Vec2};
 use lopdf::{Document, IncrementalDocument, Object};
 
 use crate::error::{DawalError, Result};
-use crate::replace::{Edit, ReplaceReport, Segment, Unit, apply_edits, apply_page_change, prepare_page};
+use crate::replace::{Edit, NewText, ReplaceReport, Segment, Unit, apply_edits, apply_page_change, prepare_page};
 use crate::text::TextRect;
 
 /// Écart (en tailles de police) au-delà duquel deux morceaux de texte alignés sont
@@ -65,6 +65,21 @@ struct RawLine {
     corners: Vec<Point>,
     first_seg: usize,
     dir: Vec2,
+    /// Origine du premier glyphe et fin du dernier glyphe visible (ligne de base).
+    origin: Point,
+    end: Point,
+    /// Taille du texte (espace utilisateur).
+    size: f64,
+    mcid: Option<i64>,
+}
+
+impl RawLine {
+    fn text(&self) -> String {
+        self.chars.iter().collect::<String>().trim_end().to_string()
+    }
+    fn up(&self) -> Vec2 {
+        Vec2::new(-self.dir.y, self.dir.x)
+    }
 }
 
 /// Filet vertical (bordure de cellule, séparateur de colonnes), espace utilisateur PDF.
@@ -75,15 +90,38 @@ struct VRule {
     y1: f64,
 }
 
+/// Filet horizontal (bordure de ligne de tableau, soulignement de séparation).
+#[derive(Debug, Clone, Copy)]
+struct HRule {
+    y: f64,
+    x0: f64,
+    x1: f64,
+}
+
+/// Filets de la page.
+#[derive(Default)]
+struct Rules {
+    v: Vec<VRule>,
+    h: Vec<HRule>,
+}
+
+impl Rules {
+    /// Un filet horizontal sépare-t-il les lignes de base `a` (au-dessus) et `b` ?
+    fn h_between(&self, a: Point, b: Point, x0: f64, x1: f64) -> bool {
+        let (lo, hi) = (a.y.min(b.y), a.y.max(b.y));
+        self.h.iter().any(|r| r.y > lo + 0.5 && r.y < hi - 0.5 && r.x0 < x1 && r.x1 > x0)
+    }
+}
+
 /// Filets verticaux tracés sur la page : traits (`m`/`l` puis `S`) et rectangles tracés
 /// ou très fins (`re`). Ils séparent les cellules d'un tableau, même serrées.
-fn vertical_rules(ops: &[lopdf::content::Operation]) -> Vec<VRule> {
+fn page_rules(ops: &[lopdf::content::Operation]) -> Rules {
     let num = |o: &Object| o.as_float().ok().map(f64::from).or_else(|| o.as_i64().ok().map(|i| i as f64));
     let mut ctm = Affine::IDENTITY;
     let mut stack = Vec::new();
     let mut pending: Vec<(Point, Point, bool)> = Vec::new(); // (a, b, vient d'un rectangle large)
     let mut current: Option<Point> = None;
-    let mut out = Vec::new();
+    let mut out = Rules::default();
     for op in ops {
         let n: Vec<f64> = op.operands.iter().filter_map(num).collect();
         match op.operator.as_str() {
@@ -115,7 +153,9 @@ fn vertical_rules(ops: &[lopdf::content::Operation]) -> Vec<VRule> {
                         continue;
                     }
                     if (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() > 4.0 {
-                        out.push(VRule { x: (a.x + b.x) / 2.0, y0: a.y.min(b.y), y1: a.y.max(b.y) });
+                        out.v.push(VRule { x: (a.x + b.x) / 2.0, y0: a.y.min(b.y), y1: a.y.max(b.y) });
+                    } else if (a.y - b.y).abs() < 1.0 && (a.x - b.x).abs() > 4.0 {
+                        out.h.push(HRule { y: (a.y + b.y) / 2.0, x0: a.x.min(b.x), x1: a.x.max(b.x) });
                     }
                 }
                 current = None;
@@ -198,7 +238,17 @@ fn group_lines(segs: &[Segment], rules: &[VRule], mcids: &HashMap<usize, i64>) -
                 }
             }
             if new_line {
-                lines.push(RawLine { chars: Vec::new(), map: Vec::new(), corners: Vec::new(), first_seg: si, dir: s.dir });
+                lines.push(RawLine {
+                    chars: Vec::new(),
+                    map: Vec::new(),
+                    corners: Vec::new(),
+                    first_seg: si,
+                    dir: s.dir,
+                    origin: o,
+                    end: e,
+                    size: s.size_dev,
+                    mcid: mcids.get(&s.op_index).copied(),
+                });
             }
             let line = lines.last_mut().expect("ligne en cours");
             for c in text.chars() {
@@ -207,6 +257,7 @@ fn group_lines(segs: &[Segment], rules: &[VRule], mcids: &HashMap<usize, i64>) -
             }
             if !text.chars().all(char::is_whitespace) {
                 line.corners.extend([o - up * 0.21, e - up * 0.21, o + up * 0.79, e + up * 0.79]);
+                line.end = e;
             }
             prev = Some((e, s.dir, s.size_dev));
             prev_mcid = mcids.get(&s.op_index).copied();
@@ -285,8 +336,8 @@ pub fn text_lines(data: &[u8], page: usize) -> Result<Vec<TextLine>> {
     let colors = fill_colors(&prep.operations);
 
     let mut out = Vec::new();
-    let rules = vertical_rules(&prep.operations);
-    for (index, line) in group_lines(&prep.segs, &rules, &marked_ids(&prep.operations)).into_iter().enumerate() {
+    let rules = page_rules(&prep.operations);
+    for (index, line) in group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations)).into_iter().enumerate() {
         let seg = &prep.segs[line.first_seg];
         let info = &prep.fonts[&seg.font.name];
         let mut rect = Rect::from_points(to_display * line.corners[0], to_display * line.corners[1]);
@@ -369,7 +420,7 @@ pub fn replace_line(
     let Some(prep) = prepare_page(&doc, page_id)? else {
         return Err(DawalError::Edit("contenu de la page illisible".into()));
     };
-    let lines = group_lines(&prep.segs, &vertical_rules(&prep.operations), &marked_ids(&prep.operations));
+    let lines = group_lines(&prep.segs, &page_rules(&prep.operations).v, &marked_ids(&prep.operations));
     let line = lines
         .get(index)
         .filter(|l| l.chars.iter().collect::<String>().trim_end() == expected)
@@ -386,7 +437,352 @@ pub fn replace_line(
         return Err(DawalError::Edit("position du texte introuvable".into()));
     };
     let scope: std::collections::HashSet<usize> = line.map.iter().flatten().map(|(s, _)| *s).collect();
-    let change = apply_edits(prep, &[Edit { from, to, text }], Some(&scope))?;
+    let change = apply_edits(prep, &[Edit { from, to, text }], Some(&scope), &[])?;
+    let report = ReplaceReport {
+        replaced: 1,
+        system_font: change.system_font,
+        compatible_font: change.compatible_font,
+        substituted: change.substituted,
+        pages: vec![page],
+    };
+    let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
+    apply_page_change(&mut inc, page_id, change)?;
+    let mut out = Vec::with_capacity(data.len() + 4096);
+    inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok((out, report))
+}
+
+// ---------------------------------------------------------------------------
+// Paragraphes (étape 2 du plan) : plusieurs lignes éditées comme un seul bloc, avec
+// retour à la ligne automatique dans la largeur d'origine.
+// ---------------------------------------------------------------------------
+
+/// Un paragraphe éditable : une ou plusieurs lignes consécutives de même style.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextBlock {
+    pub page: usize,
+    /// Numéro du paragraphe dans la page.
+    pub index: usize,
+    /// Texte du paragraphe, lignes jointes par des espaces (coupures de mots recollées).
+    pub text: String,
+    /// Cadre du paragraphe (points PDF, origine en haut à gauche de la page affichée).
+    pub rect: TextRect,
+    /// Nombre de lignes.
+    pub line_count: usize,
+    /// Interligne en points (distance entre deux lignes de base).
+    pub leading: f32,
+    pub font_size: f32,
+    pub font_name: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub family: u8,
+    pub color: u32,
+    pub angle: f32,
+}
+
+/// Élément de structure (paragraphe, cellule…) de chaque MCID de la page, d'après
+/// l'arbre de structure d'un PDF balisé (`/StructParents` → `/ParentTree`).
+fn mcid_parents(doc: &Document, page_id: lopdf::ObjectId) -> HashMap<i64, lopdf::ObjectId> {
+    let mut out = HashMap::new();
+    let deref = |o: &Object| -> Option<Object> {
+        match o {
+            Object::Reference(id) => doc.get_object(*id).ok().cloned(),
+            other => Some(other.clone()),
+        }
+    };
+    let Some(key) = doc.get_dictionary(page_id).ok().and_then(|p| p.get(b"StructParents").ok()).and_then(|o| o.as_i64().ok())
+    else {
+        return out;
+    };
+    let Some(tree) = doc
+        .catalog()
+        .ok()
+        .and_then(|c| c.get(b"StructTreeRoot").ok())
+        .and_then(deref)
+        .and_then(|r| r.as_dict().ok().and_then(|d| d.get(b"ParentTree").ok().cloned()))
+        .and_then(|t| deref(&t))
+    else {
+        return out;
+    };
+    // Parcours de l'arbre de nombres (/Nums, /Kids) jusqu'à la clé de la page.
+    let mut stack = vec![tree];
+    let mut guard = 0;
+    while let Some(node) = stack.pop() {
+        guard += 1;
+        if guard > 10_000 {
+            break;
+        }
+        let Ok(dict) = node.as_dict() else { continue };
+        if let Some(nums) = dict.get(b"Nums").ok().and_then(|n| deref(n)).and_then(|n| n.as_array().ok().cloned()) {
+            for pair in nums.chunks(2) {
+                if pair.len() == 2 && pair[0].as_i64().ok() == Some(key) {
+                    if let Some(arr) = deref(&pair[1]).and_then(|a| a.as_array().ok().cloned()) {
+                        for (mcid, elem) in arr.iter().enumerate() {
+                            if let Object::Reference(id) = elem {
+                                out.insert(mcid as i64, *id);
+                            }
+                        }
+                    }
+                    return out;
+                }
+            }
+        }
+        if let Some(kids) = dict.get(b"Kids").ok().and_then(|k| deref(k)).and_then(|k| k.as_array().ok().cloned()) {
+            stack.extend(kids.iter().filter_map(|k| deref(k)));
+        }
+    }
+    out
+}
+
+/// Regroupe les lignes (dans l'ordre du flux) en paragraphes. Dans un PDF balisé, deux
+/// lignes de deux éléments de structure différents ne sont jamais réunies.
+fn group_blocks(lines: &[RawLine], parents: &HashMap<i64, lopdf::ObjectId>, rules: &Rules) -> Vec<Vec<usize>> {
+    let mut blocks: Vec<Vec<usize>> = Vec::new();
+    for (i, cur) in lines.iter().enumerate() {
+        // Le bloc précédent d'abord, puis les autres (une ligne ajoutée par Dawal est écrite
+        // à la fin du flux, loin de son paragraphe).
+        let fits = |block: &Vec<usize>| {
+            let prev = &lines[*block.last().expect("bloc non vide")];
+            let same_dir = (prev.dir - cur.dir).hypot() < 1e-3;
+            let size = prev.size.max(cur.size);
+            let same_size = (prev.size - cur.size).abs() <= size * 0.12;
+            let down = (prev.origin - cur.origin).dot(prev.up());
+            let step_ok = down >= size * 0.9 && down <= size * 1.75;
+            // Interligne régulier dans le paragraphe.
+            let regular = block.len() < 2 || {
+                let a = &lines[block[block.len() - 2]];
+                let first = (a.origin - prev.origin).dot(prev.up());
+                (first - down).abs() <= first * 0.15 + 0.5
+            };
+            let (a0, a1) = (prev.origin.to_vec2().dot(prev.dir), prev.end.to_vec2().dot(prev.dir));
+            let (b0, b1) = (cur.origin.to_vec2().dot(prev.dir), cur.end.to_vec2().dot(prev.dir));
+            let overlap = a1.min(b1) - a0.max(b0);
+            let aligned = (a0 - b0).abs() < size * 1.5 || overlap > (a1 - a0).min(b1 - b0) * 0.5;
+            let elem = |l: &RawLine| l.mcid.and_then(|m| parents.get(&m));
+            let same_tag = !(elem(prev).is_some() && elem(cur).is_some() && elem(prev) != elem(cur));
+            // Lignes d'un tableau : séparées par un filet horizontal.
+            let ruled = rules.h_between(prev.origin, cur.origin, a0.min(b0), a1.max(b1));
+            same_dir && same_size && step_ok && regular && aligned && same_tag && !ruled
+        };
+        if let Some(k) = (0..blocks.len()).rev().find(|&k| fits(&blocks[k])) {
+            blocks[k].push(i);
+        } else {
+            blocks.push(vec![i]);
+        }
+    }
+    blocks
+}
+
+/// Texte d'un paragraphe : lignes jointes par une espace, sauf après un trait d'union de
+/// coupure (« exem- » + « ple » → « exemple »).
+fn block_text(lines: &[RawLine], block: &[usize]) -> String {
+    let mut out = String::new();
+    for &i in block {
+        let t = lines[i].text();
+        if out.is_empty() {
+            out = t;
+        } else if out.ends_with('-') && t.starts_with(char::is_lowercase) && out.len() > 1 {
+            out.pop();
+            out.push_str(&t);
+        } else {
+            out.push(' ');
+            out.push_str(&t);
+        }
+    }
+    out
+}
+
+fn display_rect(to_display: Affine, corners: impl IntoIterator<Item = Point>) -> TextRect {
+    let mut it = corners.into_iter().map(|c| to_display * c);
+    let first = it.next().unwrap_or_default();
+    let r = it.fold(Rect::from_points(first, first), |r, p| r.union_pt(p));
+    TextRect { x: r.x0 as f32, y: r.y0 as f32, width: r.width() as f32, height: r.height() as f32 }
+}
+
+/// Paragraphes éditables de la page `page` (à partir de 0).
+pub fn text_blocks(data: &[u8], page: usize) -> Result<Vec<TextBlock>> {
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = page_id_at(&doc, page)?;
+    let pdf = Pdf::new(Arc::new(data.to_vec())).map_err(|_| DawalError::InvalidPdf)?;
+    let to_display: Affine = pdf.pages().get(page).map(|p| p.initial_transform(true).to_kurbo()).unwrap_or_default();
+    let Some(prep) = prepare_page(&doc, page_id)? else { return Ok(Vec::new()) };
+    let names = base_font_names(&doc, page_id);
+    let colors = fill_colors(&prep.operations);
+    let lines = group_lines(&prep.segs, &page_rules(&prep.operations).v, &marked_ids(&prep.operations));
+    let scale = (to_display * Point::new(0.0, 1.0) - to_display * Point::ORIGIN).hypot();
+    let mut out = Vec::new();
+    for (index, block) in group_blocks(&lines, &mcid_parents(&doc, page_id), &page_rules(&prep.operations)).into_iter().enumerate() {
+        let first = &lines[block[0]];
+        let seg = &prep.segs[first.first_seg];
+        let info = &prep.fonts[&seg.font.name];
+        let d = to_display * Point::new(first.dir.x, first.dir.y) - to_display * Point::ORIGIN;
+        let leading = if block.len() > 1 {
+            (first.origin - lines[block[1]].origin).dot(first.up())
+        } else {
+            first.size * 1.2
+        };
+        out.push(TextBlock {
+            page,
+            index,
+            text: block_text(&lines, &block),
+            rect: display_rect(to_display, block.iter().flat_map(|&i| lines[i].corners.iter().copied())),
+            line_count: block.len(),
+            leading: (leading * scale) as f32,
+            font_size: (first.size * scale) as f32,
+            font_name: names.get(&seg.font.name).cloned().unwrap_or_default(),
+            bold: info.fallback.bold,
+            italic: info.fallback.italic,
+            family: info.fallback.family,
+            color: colors.get(&seg.op_index).copied().unwrap_or(0),
+            angle: d.y.atan2(d.x).to_degrees() as f32,
+        });
+    }
+    Ok(out)
+}
+
+/// Largeur (en em) de chaque caractère dans chaque police, mesurée sur les glyphes de la
+/// page (plus petite valeur vue : l'espacement des mots des lignes justifiées est exclu).
+fn measured_widths(segs: &[Segment]) -> HashMap<(Vec<u8>, char), f64> {
+    let mut out: HashMap<(Vec<u8>, char), f64> = HashMap::new();
+    for s in segs {
+        for (u, g) in s.units.iter().zip(&s.geo) {
+            let (Unit::Code { text, .. }, Some((o, e))) = (u, g) else { continue };
+            let mut chars = text.chars();
+            let (Some(c), None) = (chars.next(), chars.next()) else { continue };
+            let w = (*e - *o).dot(s.dir) / s.size_dev.max(1e-6);
+            if w > 0.0 {
+                let entry = out.entry((s.font.name.clone(), c)).or_insert(w);
+                *entry = entry.min(w);
+            }
+        }
+    }
+    out
+}
+
+/// Coupe `text` en lignes : chaque ligne `i` dispose de `avail(i)` unités de largeur.
+/// Les retours à la ligne explicites (`\n`) sont respectés.
+fn wrap(text: &str, width_of: impl Fn(&str) -> f64, avail: impl Fn(usize) -> f64) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for para in text.split('\n') {
+        let mut line = String::new();
+        for word in para.split(' ') {
+            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if !line.is_empty() && width_of(&candidate) > avail(out.len()) {
+                out.push(std::mem::take(&mut line));
+                line = word.to_string();
+            } else {
+                line = candidate;
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// Remplace le texte du paragraphe `index` de la page `page` par `new_text`, avec retour à
+/// la ligne automatique dans la largeur du paragraphe d'origine (un paragraphe d'une seule
+/// ligne ne revient à la ligne que sur un `\n` explicite). Les lignes en trop sont
+/// effacées ; les lignes supplémentaires sont ajoutées en dessous avec le même interligne,
+/// la même police, la même taille et la même couleur. Seules les parties changées des
+/// lignes existantes sont réécrites. Une seule mise à jour incrémentale (donc une seule
+/// étape d'annulation).
+pub fn replace_block(
+    data: &[u8],
+    page: usize,
+    index: usize,
+    expected: &str,
+    new_text: &str,
+) -> Result<(Vec<u8>, ReplaceReport)> {
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = page_id_at(&doc, page)?;
+    let Some(prep) = prepare_page(&doc, page_id)? else {
+        return Err(DawalError::Edit("contenu de la page illisible".into()));
+    };
+    let lines = group_lines(&prep.segs, &page_rules(&prep.operations).v, &marked_ids(&prep.operations));
+    let blocks = group_blocks(&lines, &mcid_parents(&doc, page_id), &page_rules(&prep.operations));
+    let block = blocks
+        .get(index)
+        .filter(|b| block_text(&lines, b) == expected)
+        .ok_or_else(|| DawalError::Edit("le paragraphe a changé depuis la sélection : réessayez".into()))?
+        .clone();
+    let new_text = new_text.replace("\r\n", "\n").replace(['\r', '\t'], " ");
+    if new_text == expected {
+        return Ok((data.to_vec(), ReplaceReport::default()));
+    }
+
+    let first = &lines[block[0]];
+    let last = &lines[*block.last().expect("bloc")];
+    let seg = &prep.segs[first.first_seg];
+    let info = &prep.fonts[&seg.font.name];
+    let widths = measured_widths(&prep.segs);
+    let size = first.size;
+    let width_of = |t: &str| -> f64 {
+        t.chars()
+            .map(|c| widths.get(&(seg.font.name.clone(), c)).copied().unwrap_or(info.fallback.width(c) as f64 / 1000.0) * size)
+            .sum()
+    };
+    // Largeur disponible : jusqu'au bord droit du paragraphe d'origine.
+    let right = block.iter().map(|&i| lines[i].end.to_vec2().dot(first.dir)).fold(f64::MIN, f64::max);
+    let start_of = |k: usize| lines[block[k]].origin.to_vec2().dot(first.dir);
+    let body_start = lines[block[1.min(block.len() - 1)]].origin.to_vec2().dot(first.dir);
+    let wrapped: Vec<String> = if block.len() == 1 {
+        new_text.split('\n').map(str::to_string).collect()
+    } else {
+        // Petite tolérance : la ligne la plus large d'origine doit tenir.
+        wrap(&new_text, &width_of, |k| {
+            let start = if k < block.len() { start_of(k) } else { body_start };
+            right - start + size * 0.05
+        })
+    };
+
+    // Lignes existantes : réécrites (partie changée seulement) ou effacées.
+    let mut edits = Vec::new();
+    for (k, &li) in block.iter().enumerate() {
+        let line = &lines[li];
+        let shown = line.text().chars().count();
+        let mut new: Vec<char> = wrapped.get(k).map(|t| t.chars().collect()).unwrap_or_default();
+        if k < wrapped.len() {
+            new.extend_from_slice(&line.chars[shown..]);
+        }
+        if let Some((a, b, text)) = changed_span(&line.chars, &line.map, &new)
+            && let (Some(from), Some(to)) = (line.map[a], line.map[b - 1])
+        {
+            edits.push(Edit { from, to, text });
+        }
+    }
+    edits.sort_by_key(|e| e.from);
+
+    // Lignes supplémentaires, sous la dernière, alignées sur le corps du paragraphe.
+    let leading = if block.len() > 1 { (first.origin - lines[block[1]].origin).dot(first.up()) } else { size * 1.2 };
+    let last_seg = &prep.segs[last.first_seg];
+    let colors = fill_colors(&prep.operations);
+    let color = colors.get(&last_seg.op_index).copied().unwrap_or(0);
+    let linear = {
+        let c = last_seg.matrix.as_coeffs();
+        Affine::new([c[0], c[1], c[2], c[3], 0.0, 0.0])
+    };
+    let mut extra = Vec::new();
+    for (n, text) in wrapped.iter().enumerate().skip(block.len()) {
+        let down = leading * (n + 1 - block.len()) as f64;
+        let along = body_start - last.origin.to_vec2().dot(first.dir);
+        let p = last.origin - last.up() * down + last.dir * along;
+        extra.push(NewText {
+            font: last_seg.font.clone(),
+            matrix: Affine::translate(p.to_vec2()) * linear,
+            color,
+            text: text.clone(),
+        });
+    }
+
+    let scope: std::collections::HashSet<usize> =
+        block.iter().flat_map(|&i| lines[i].map.iter().flatten().map(|(s, _)| *s)).collect();
+    let change = apply_edits(prep, &edits, Some(&scope), &extra)?;
     let report = ReplaceReport {
         replaced: 1,
         system_font: change.system_font,

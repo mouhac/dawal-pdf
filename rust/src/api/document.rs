@@ -123,6 +123,28 @@ pub struct TextLineDto {
     pub angle: f64,
 }
 
+/// Paragraphe éditable (outil « Modifier le texte ») : une ou plusieurs lignes.
+#[derive(Debug, Clone)]
+pub struct TextBlockDto {
+    pub page: u32,
+    /// Numéro du paragraphe dans la page : à renvoyer à `replace_block`.
+    pub index: u32,
+    /// Texte, lignes jointes par des espaces.
+    pub text: String,
+    /// Cadre du paragraphe, en points PDF, origine en haut à gauche.
+    pub rect: TextRectDto,
+    pub line_count: u32,
+    /// Interligne en points.
+    pub leading: f64,
+    pub font_size: f64,
+    pub font_name: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub family: u8,
+    pub color: u32,
+    pub angle: f64,
+}
+
 /// État des signatures numériques.
 #[derive(Debug, Clone, Copy)]
 pub struct SignatureInfoDto {
@@ -502,6 +524,49 @@ impl DawalDocument {
     /// page a changé). La modification reste en mémoire jusqu'à `save_as`.
     pub fn replace_line(&mut self, page: u32, index: u32, expected: String, new_text: String) -> anyhow::Result<ReplaceReportDto> {
         let r = self.inner.replace_line(page as usize, index as usize, &expected, &new_text)?;
+        Ok(ReplaceReportDto {
+            replaced: r.replaced as u32,
+            system_font: r.system_font as u32,
+            compatible_font: r.compatible_font as u32,
+            substituted: r.substituted as u32,
+            pages: r.pages.iter().map(|p| *p as u32).collect(),
+        })
+    }
+
+    /// Paragraphes éditables d'une page (outil « Modifier le texte »).
+    pub fn text_blocks(&self, page: u32) -> anyhow::Result<Vec<TextBlockDto>> {
+        Ok(self
+            .inner
+            .text_blocks(page as usize)?
+            .into_iter()
+            .map(|b| TextBlockDto {
+                page: b.page as u32,
+                index: b.index as u32,
+                text: b.text,
+                rect: TextRectDto {
+                    x: b.rect.x as f64,
+                    y: b.rect.y as f64,
+                    width: b.rect.width as f64,
+                    height: b.rect.height as f64,
+                },
+                line_count: b.line_count as u32,
+                leading: b.leading as f64,
+                font_size: b.font_size as f64,
+                font_name: b.font_name,
+                bold: b.bold,
+                italic: b.italic,
+                family: b.family,
+                color: b.color,
+                angle: b.angle as f64,
+            })
+            .collect())
+    }
+
+    /// Réécrit un paragraphe avec retour à la ligne automatique dans sa largeur d'origine
+    /// (`\n` = retour à la ligne forcé). Lignes en trop effacées, lignes en plus ajoutées
+    /// dessous avec le même interligne. Une seule étape d'annulation.
+    pub fn replace_block(&mut self, page: u32, index: u32, expected: String, new_text: String) -> anyhow::Result<ReplaceReportDto> {
+        let r = self.inner.replace_block(page as usize, index as usize, &expected, &new_text)?;
         Ok(ReplaceReportDto {
             replaced: r.replaced as u32,
             system_font: r.system_font as u32,

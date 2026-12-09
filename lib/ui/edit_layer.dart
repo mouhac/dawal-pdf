@@ -6,9 +6,10 @@ import '../src/rust/api/document.dart';
 
 /// Calque « Modifier le texte » posé sur une page (comme le mode Modifier d'Acrobat).
 ///
-/// Chaque ligne de texte de la page est entourée d'un cadre discret ; un clic ouvre la
-/// ligne en édition directement à sa place. Entrée (ou clic ailleurs) valide, Échap
-/// annule. La mise en page et les polices sont gérées par le cœur Rust : Flutter ne fait
+/// Chaque paragraphe de la page (ou cellule de tableau) est entouré d'un cadre discret ;
+/// un clic l'ouvre en édition directement à sa place. Le texte revient à la ligne dans la
+/// largeur du paragraphe. Entrée (ou clic ailleurs) valide, Maj+Entrée force un retour à
+/// la ligne, Échap annule. La mise en page et les polices sont gérées par le cœur Rust : Flutter ne fait
 /// qu'afficher les cadres et la zone de saisie.
 class TextEditLayer extends StatefulWidget {
   const TextEditLayer({
@@ -30,16 +31,16 @@ class TextEditLayer extends StatefulWidget {
   final int revision;
 
   /// Applique la modification ; renvoie `true` si le document a changé.
-  final Future<bool> Function(TextLineDto line, String newText) onCommit;
+  final Future<bool> Function(TextBlockDto line, String newText) onCommit;
 
   @override
   State<TextEditLayer> createState() => _TextEditLayerState();
 }
 
 class _TextEditLayerState extends State<TextEditLayer> {
-  List<TextLineDto>? _lines;
+  List<TextBlockDto>? _lines;
   int? _hover;
-  TextLineDto? _editing;
+  TextBlockDto? _editing;
   bool _busy = false;
   final _controller = TextEditingController();
   final _focus = FocusNode();
@@ -72,7 +73,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
   void _load() {
     final page = widget.page;
     final revision = widget.revision;
-    widget.document.textLines(page: page).then(
+    widget.document.textBlocks(page: page).then(
       (lines) {
         if (mounted && widget.page == page && widget.revision == revision) {
           setState(() => _lines = lines);
@@ -84,7 +85,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
     );
   }
 
-  void _start(TextLineDto line) {
+  void _start(TextBlockDto line) {
     if (_busy) return;
     setState(() {
       _editing = line;
@@ -100,6 +101,18 @@ class _TextEditLayerState extends State<TextEditLayer> {
   }
 
   void _cancel() => setState(() => _editing = null);
+
+  /// Maj+Entrée : retour à la ligne forcé dans le paragraphe.
+  void _insertNewline() {
+    final sel = _controller.selection;
+    final text = _controller.text;
+    final start = sel.isValid ? sel.start : text.length;
+    final end = sel.isValid ? sel.end : text.length;
+    _controller.value = TextEditingValue(
+      text: text.replaceRange(start, end, '\n'),
+      selection: TextSelection.collapsed(offset: start + 1),
+    );
+  }
 
   Future<void> _commit() async {
     final line = _editing;
@@ -122,14 +135,14 @@ class _TextEditLayerState extends State<TextEditLayer> {
     }
   }
 
-  Rect _rectOf(TextLineDto l) {
+  Rect _rectOf(TextBlockDto l) {
     final f = widget.pxPerPt;
     return Rect.fromLTWH(l.rect.x * f, l.rect.y * f, l.rect.width * f, l.rect.height * f);
   }
 
   /// Police d'affichage pendant la saisie : la famille d'origine si elle est installée,
   /// sinon une police Windows de la même catégorie.
-  TextStyle _styleOf(TextLineDto l) {
+  TextStyle _styleOf(TextBlockDto l) {
     var family = l.fontName;
     final dash = family.indexOf('-');
     if (dash > 0) family = family.substring(0, dash);
@@ -165,7 +178,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
     );
   }
 
-  Widget _box(TextLineDto line, int i) {
+  Widget _box(TextBlockDto line, int i) {
     final r = _rectOf(line).inflate(2);
     final hovered = _hover == i;
     return Positioned.fromRect(
@@ -177,7 +190,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
           if (_hover == i) setState(() => _hover = null);
         },
         child: Tooltip(
-          message: hovered ? 'Cliquer pour modifier · ${line.fontName} ${line.fontSize.toStringAsFixed(1)} pt' : '',
+          message: hovered ? 'Cliquer pour modifier${line.lineCount > 1 ? ' (${line.lineCount} lignes)' : ''} · ${line.fontName} ${line.fontSize.toStringAsFixed(1)} pt' : '',
           waitDuration: const Duration(milliseconds: 900),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -198,19 +211,26 @@ class _TextEditLayerState extends State<TextEditLayer> {
     );
   }
 
-  Widget _editor(BuildContext context, TextLineDto line) {
+  Widget _editor(BuildContext context, TextBlockDto line) {
     final r = _rectOf(line);
     final style = _styleOf(line);
     // La zone s'allonge vers la droite pendant la saisie (le texte peut dépasser la ligne).
-    final width = (r.width + style.fontSize! * 6).clamp(140.0, double.infinity);
+    // Paragraphe : même largeur que l'original (le texte y revient à la ligne).
+    // Ligne seule : la zone s'allonge vers la droite.
+    final multi = line.lineCount > 1;
+    final width = multi ? r.width + style.fontSize! * 0.6 : (r.width + style.fontSize! * 6).clamp(140.0, double.infinity);
+    final lineHeight = line.lineCount > 1 ? line.leading / line.fontSize : 1.15;
+    final editStyle = style.copyWith(height: lineHeight);
     return Positioned(
       left: r.left - 4,
       top: r.top - 4,
       width: width + 8,
-      height: r.height + 8,
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): _cancel,
+          const SingleActivator(LogicalKeyboardKey.enter, shift: true): _insertNewline,
+          const SingleActivator(LogicalKeyboardKey.enter): _commit,
+          const SingleActivator(LogicalKeyboardKey.numpadEnter): _commit,
         },
         child: Material(
           color: Colors.white,
@@ -229,8 +249,11 @@ class _TextEditLayerState extends State<TextEditLayer> {
                     controller: _controller,
                     focusNode: _focus,
                     enabled: !_busy,
-                    style: style,
-                    maxLines: 1,
+                    style: editStyle,
+                    minLines: line.lineCount,
+                    maxLines: null,
+                    keyboardType: TextInputType.text,
+                    textInputAction: TextInputAction.done,
                     cursorColor: DawalColors.brand,
                     cursorHeight: style.fontSize! * 1.1,
                     decoration: const InputDecoration.collapsed(hintText: ''),

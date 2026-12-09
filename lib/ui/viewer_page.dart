@@ -538,12 +538,12 @@ class _ViewerPageState extends State<ViewerPage> {
   }
 
   /// Valide la modification d'une ligne (outil « Modifier le texte »).
-  Future<bool> _commitLine(TextLineDto line, String text) async {
+  Future<bool> _commitLine(TextBlockDto line, String text) async {
     final doc = _doc;
     if (doc == null) return false;
     if (!await _ensureEditAllowed()) return false;
     try {
-      final report = await doc.replaceLine(
+      final report = await doc.replaceBlock(
         page: line.page,
         index: line.index,
         expected: line.text,
@@ -773,6 +773,8 @@ class _ViewerPageState extends State<ViewerPage> {
     final doc = _doc;
     Widget sep() =>
         Container(width: 1, height: 24, margin: const EdgeInsets.symmetric(horizontal: 8), color: palette.border);
+    // Fenêtre étroite : boutons d'outils sans libellé (le libellé reste dans l'infobulle).
+    final compact = MediaQuery.sizeOf(context).width < 1650;
     return Container(
       height: 48,
       decoration: BoxDecoration(
@@ -794,21 +796,23 @@ class _ViewerPageState extends State<ViewerPage> {
             _ToolbarAction(
               tool: toolInfo(ToolKind.split),
               label: 'Diviser',
+              compact: compact,
               onTap: () => AppScope.read(context).openTool(ToolKind.split, initialFile: widget.path),
             ),
             _ToolbarAction(
               tool: toolInfo(ToolKind.merge),
               label: 'Fusionner',
+              compact: compact,
               onTap: () => AppScope.read(context).openTool(ToolKind.merge),
             ),
-            _ToolbarAction(tool: toolInfo(ToolKind.protect), label: 'Protéger', onTap: _protect),
+            _ToolbarAction(tool: toolInfo(ToolKind.protect), label: 'Protéger', onTap: _protect, compact: compact),
             sep(),
             Tooltip(
               message: 'Rechercher (Ctrl+F) · Remplacer (Ctrl+H)',
               child: TextButton.icon(
                 onPressed: () => _searchOpen ? _closeSearch() : _openSearch(),
                 icon: const Icon(LucideIcons.search, size: 19),
-                label: const Text('Rechercher'),
+                label: Text(compact ? '' : 'Rechercher'),
                 style: TextButton.styleFrom(
                   foregroundColor: Theme.of(context).colorScheme.onSurface,
                   backgroundColor: _searchOpen ? palette.surfaceHigh : null,
@@ -821,7 +825,7 @@ class _ViewerPageState extends State<ViewerPage> {
               child: TextButton.icon(
                 onPressed: _toggleEditMode,
                 icon: const Icon(LucideIcons.pencilLine, size: 19),
-                label: const Text('Modifier'),
+                label: Text(compact ? '' : 'Modifier'),
                 style: TextButton.styleFrom(
                   foregroundColor: _editMode ? DawalColors.brand : Theme.of(context).colorScheme.onSurface,
                   backgroundColor: _editMode ? DawalColors.brand.withValues(alpha: 0.14) : null,
@@ -1128,7 +1132,7 @@ class _ViewerPageState extends State<ViewerPage> {
                     ),
                   if (_editMode && !_searchOpen)
                     Positioned(
-                      top: 10,
+                      bottom: 16,
                       left: 0,
                       right: 0,
                       child: Center(child: _EditHint(onClose: _toggleEditMode)),
@@ -1327,14 +1331,18 @@ class _ErrorState extends StatelessWidget {
 
 /// Bouton d'outil compact dans la barre du lecteur (icône colorée + libellé).
 class _ToolbarAction extends StatelessWidget {
-  const _ToolbarAction({required this.tool, required this.label, required this.onTap});
+  const _ToolbarAction({required this.tool, required this.label, required this.onTap, this.compact = false});
 
   final ToolInfo tool;
   final String label;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
+    if (compact) {
+      return IconButton(tooltip: tool.title, onPressed: onTap, icon: ToolIcon(tool, size: 20));
+    }
     return Tooltip(
       message: tool.title,
       child: TextButton.icon(
@@ -1446,7 +1454,7 @@ class _EditHint extends StatelessWidget {
             const Icon(LucideIcons.pencilLine, size: 16, color: DawalColors.brand),
             const SizedBox(width: 8),
             Text(
-              'Modifier le texte : cliquez sur une ligne · Entrée pour valider · Échap pour annuler',
+              'Modifier le texte : cliquez sur un paragraphe · Entrée pour valider · Maj+Entrée pour aller à la ligne · Échap pour annuler',
               style: TextStyle(fontSize: 13, color: palette.muted),
             ),
             const SizedBox(width: 6),

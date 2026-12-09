@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `split_target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
 
 /// `true` si le fichier demande un mot de passe pour s'ouvrir.
 Future<bool> pdfNeedsPassword({required String path}) =>
@@ -120,6 +120,16 @@ abstract class DawalDocument implements RustOpaqueInterface {
     List<SearchHitDto>? targets,
   });
 
+  /// Réécrit un paragraphe avec retour à la ligne automatique dans sa largeur d'origine
+  /// (`\n` = retour à la ligne forcé). Lignes en trop effacées, lignes en plus ajoutées
+  /// dessous avec le même interligne. Une seule étape d'annulation.
+  Future<ReplaceReportDto> replaceBlock({
+    required int page,
+    required int index,
+    required String expected,
+    required String newText,
+  });
+
   /// Remplace une image par un fichier JPEG, PNG, WebP ou BMP (même place, même taille).
   Future<void> replaceImage({
     required int objectId,
@@ -160,6 +170,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
   SecurityInfoDto security();
 
   SignatureInfoDto signatureInfo();
+
+  /// Paragraphes éditables d'une page (outil « Modifier le texte »).
+  Future<List<TextBlockDto>> textBlocks({required int page});
 
   /// Lignes de texte éditables d'une page (outil « Modifier le texte »).
   Future<List<TextLineDto>> textLines({required int page});
@@ -723,6 +736,82 @@ class SignatureInfoDto {
           runtimeType == other.runtimeType &&
           signed == other.signed &&
           signatures == other.signatures;
+}
+
+/// Paragraphe éditable (outil « Modifier le texte ») : une ou plusieurs lignes.
+class TextBlockDto {
+  final int page;
+
+  /// Numéro du paragraphe dans la page : à renvoyer à `replace_block`.
+  final int index;
+
+  /// Texte, lignes jointes par des espaces.
+  final String text;
+
+  /// Cadre du paragraphe, en points PDF, origine en haut à gauche.
+  final TextRectDto rect;
+  final int lineCount;
+
+  /// Interligne en points.
+  final double leading;
+  final double fontSize;
+  final String fontName;
+  final bool bold;
+  final bool italic;
+  final int family;
+  final int color;
+  final double angle;
+
+  const TextBlockDto({
+    required this.page,
+    required this.index,
+    required this.text,
+    required this.rect,
+    required this.lineCount,
+    required this.leading,
+    required this.fontSize,
+    required this.fontName,
+    required this.bold,
+    required this.italic,
+    required this.family,
+    required this.color,
+    required this.angle,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^
+      index.hashCode ^
+      text.hashCode ^
+      rect.hashCode ^
+      lineCount.hashCode ^
+      leading.hashCode ^
+      fontSize.hashCode ^
+      fontName.hashCode ^
+      bold.hashCode ^
+      italic.hashCode ^
+      family.hashCode ^
+      color.hashCode ^
+      angle.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextBlockDto &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          index == other.index &&
+          text == other.text &&
+          rect == other.rect &&
+          lineCount == other.lineCount &&
+          leading == other.leading &&
+          fontSize == other.fontSize &&
+          fontName == other.fontName &&
+          bold == other.bold &&
+          italic == other.italic &&
+          family == other.family &&
+          color == other.color &&
+          angle == other.angle;
 }
 
 /// Ligne de texte éditable (outil « Modifier le texte »).

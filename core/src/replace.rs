@@ -78,7 +78,7 @@ impl Fallback {
     }
 
     /// Largeur approchée en millièmes d'em (métriques Helvetica ajustées par famille).
-    fn width(&self, c: char) -> f32 {
+    pub(crate) fn width(&self, c: char) -> f32 {
         match self.family {
             2 => 600.0,
             1 => times_width(c) * if self.bold { 1.04 } else { 1.0 },
@@ -519,6 +519,8 @@ pub(crate) struct Segment {
     tw: f64,
     th: f64,
     pub(crate) units: Vec<Unit>,
+    /// Matrice texte complète (espace utilisateur) au début de l'opérateur.
+    pub(crate) matrix: Affine,
     /// Origine et fin (espace appareil) de chaque unité `Code`.
     pub(crate) geo: Vec<Option<(Point, Point)>>,
     start: Point,
@@ -654,6 +656,7 @@ fn interpret_segments(ops: &[Operation], fonts: &BTreeMap<Vec<u8>, FontInfo<'_>>
                 }
                 let end = (ctm * tm) * Point::new(0.0, params.rise);
                 segs.push(Segment {
+                    matrix: full,
                     op_index: i,
                     font: state,
                     tc: params.tc,
@@ -783,7 +786,17 @@ fn rewrite_page(
     if edits.is_empty() {
         return Ok(None);
     }
-    apply_edits(prep, &edits, None).map(Some)
+    apply_edits(prep, &edits, None, &[]).map(Some)
+}
+
+/// Ligne de texte à ajouter à la page (paragraphe allongé) : même police que `font`,
+/// écrite avec la matrice texte `matrix` (espace utilisateur, taille `size` comprise
+/// dans la police) et la couleur 0xRRGGBB.
+pub(crate) struct NewText {
+    pub(crate) font: FontState,
+    pub(crate) matrix: Affine,
+    pub(crate) color: u32,
+    pub(crate) text: String,
 }
 
 /// Applique des modifications (triées dans l'ordre du flux, sans chevauchement) au
@@ -792,7 +805,12 @@ fn rewrite_page(
 /// `shift_scope` : segments que le recalage du reste de la ligne peut décaler (`None` :
 /// tous ceux qui suivent le texte modifié sur la même ligne). L'édition d'une ligne le
 /// limite à la ligne elle-même : la cellule voisine d'un tableau ne bouge pas.
-pub(crate) fn apply_edits(prep: PagePrep<'_>, edits: &[Edit], shift_scope: Option<&HashSet<usize>>) -> Result<PageRewrite> {
+pub(crate) fn apply_edits(
+    prep: PagePrep<'_>,
+    edits: &[Edit],
+    shift_scope: Option<&HashSet<usize>>,
+    extra: &[NewText],
+) -> Result<PageRewrite> {
     let PagePrep { fonts, font_names, operations, mut segs, used } = prep;
     // Décalage (espace appareil) que chaque occurrence impose au reste de la ligne.
     let mut substituted = 0;
@@ -806,22 +824,19 @@ pub(crate) fn apply_edits(prep: PagePrep<'_>, edits: &[Edit], shift_scope: Optio
     for s in segs.iter().enumerate().map(|(i, _)| i) {
         new_units.insert(s, segs[s].units.clone());
     }
-    // On applique de la fin vers le début pour garder les indices valides.
-    for edit in edits.iter().rev() {
-        let (s0, u0) = edit.from;
-        let (s1, u1) = edit.to;
-        let seg0 = &segs[s0];
-        let info = &fonts[&seg0.font.name];
-        let size = seg0.font.size as f64;
-        let new_unit = match info.encode(&edit.text, used.get(&seg0.font.name)) {
+    // Texte neuf → unité écrite avec la police d'origine, la police installée intégrée,
+    // une police compatible ou, en dernier recours, une police standard.
+    let mut make_unit = |name: &Vec<u8>, text: &str| -> Unit {
+        let info = &fonts[name];
+        match info.encode(text, used.get(name)) {
             Some(bytes) => Unit::Encoded(bytes),
             None => {
                 let taken = plans.len();
-                let plan = plans.entry(seg0.font.name.clone()).or_insert_with(|| {
+                let plan = plans.entry(name.clone()).or_insert_with(|| {
                     let font = info.request.as_ref().and_then(find_system_font)?;
                     Some(EmbedPlan::new(font, free_resource_name(&font_names, taken)))
                 });
-                match plan.as_mut().and_then(|p| p.encode(&edit.text).map(|t| (t, p.resource.clone(), p.font().is_bundled()))) {
+                match plan.as_mut().and_then(|p| p.encode(text).map(|t| (t, p.resource.clone(), p.font().is_bundled()))) {
                     Some((t, resource, bundled)) => {
                         if bundled {
                             compatible_font += 1;
@@ -833,11 +848,21 @@ pub(crate) fn apply_edits(prep: PagePrep<'_>, edits: &[Edit], shift_scope: Optio
                     None => {
                         substituted += 1;
                         fallbacks.insert(info.fallback);
-                        Unit::Foreign(edit.text.clone(), info.fallback)
+                        Unit::Foreign(text.to_string(), info.fallback)
                     }
                 }
             }
-        };
+        }
+    };
+    let extra_units: Vec<Unit> = extra.iter().map(|n| make_unit(&n.font.name, &n.text)).collect();
+    // On applique de la fin vers le début pour garder les indices valides.
+    for edit in edits.iter().rev() {
+        let (s0, u0) = edit.from;
+        let (s1, u1) = edit.to;
+        let seg0 = &segs[s0];
+        let info = &fonts[&seg0.font.name];
+        let size = seg0.font.size as f64;
+        let new_unit = make_unit(&seg0.font.name, &edit.text);
         let new_w = unit_advance(&new_unit, info, size, seg0.tc, seg0.tw, seg0.th) * seg0.scale;
         let x_start = seg0.geo[u0].map(|g| g.0).unwrap_or(seg0.start);
         let x_end = segs[s1].geo[u1].map(|g| g.1).unwrap_or(segs[s1].end);
@@ -917,9 +942,42 @@ pub(crate) fn apply_edits(prep: PagePrep<'_>, edits: &[Edit], shift_scope: Optio
         out_ops.push(op);
     }
 
+    if !extra.is_empty() {
+        // Le flux d'origine est isolé dans q … Q (sa matrice ne doit pas s'appliquer aux
+        // lignes ajoutées), en refermant les q laissés ouverts.
+        let mut depth = 0i64;
+        for op in &out_ops {
+            match op.operator.as_str() {
+                "q" => depth += 1,
+                "Q" => depth = (depth - 1).max(0),
+                _ => {}
+            }
+        }
+        let mut wrapped = Vec::with_capacity(out_ops.len() + extra.len() * 8 + 4);
+        wrapped.push(Operation::new("q", vec![]));
+        wrapped.append(&mut out_ops);
+        for _ in 0..=depth {
+            wrapped.push(Operation::new("Q", vec![]));
+        }
+        for (n, unit) in extra.iter().zip(extra_units) {
+            let info = &fonts[&n.font.name];
+            let c = |shift: u32| Object::Real(((n.color >> shift) & 0xFF) as f64 / 255.0);
+            let m = n.matrix.as_coeffs();
+            wrapped.push(Operation::new("q", vec![]));
+            wrapped.push(Operation::new("BT", vec![]));
+            wrapped.push(Operation::new("rg", vec![c(16), c(8), c(0)]));
+            wrapped.push(Operation::new("Tf", vec![Object::Name(n.font.name.clone()), n.font.size.into()]));
+            wrapped.push(Operation::new("Tm", m.iter().map(|v| Object::Real(*v)).collect()));
+            emit_text_op(&mut wrapped, &Operation::new("Tj", vec![]), vec![unit], &n.font, info);
+            wrapped.push(Operation::new("ET", vec![]));
+            wrapped.push(Operation::new("Q", vec![]));
+        }
+        out_ops = wrapped;
+    }
     let content = Content { operations: out_ops }.encode()?;
+    let replaced = edits.len() + extra.len();
     let embedded = plans.into_values().flatten().filter(|p| !p.is_empty()).collect();
-    Ok(PageRewrite { content, fallbacks, embedded, replaced: edits.len(), system_font, compatible_font, substituted })
+    Ok(PageRewrite { content, fallbacks, embedded, replaced, system_font, compatible_font, substituted })
 }
 
 /// Premier nom `DawalF<n>` libre dans les ressources de la page (un PDF déjà modifié par

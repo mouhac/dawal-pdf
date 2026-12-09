@@ -227,6 +227,22 @@ impl PdfDocument {
         Ok(report)
     }
 
+    /// Paragraphes éditables d'une page (outil « Modifier le texte »).
+    pub fn text_blocks(&self, page: usize) -> Result<Vec<crate::edit::TextBlock>> {
+        crate::edit::text_blocks(&self.data, page)
+    }
+
+    /// Réécrit un paragraphe avec retour à la ligne automatique (outil « Modifier le
+    /// texte »). `expected` est le texte du paragraphe tel qu'il était affiché.
+    pub fn replace_block(&mut self, page: usize, index: usize, expected: &str, new_text: &str) -> Result<ReplaceReport> {
+        self.check_modify()?;
+        let (bytes, report) = crate::edit::replace_block(&self.data, page, index, expected, new_text)?;
+        if report.replaced > 0 {
+            self.commit(bytes, "Modifier le texte")?;
+        }
+        Ok(report)
+    }
+
     /// Enregistre une modification dans l'historique puis l'applique.
     fn commit(&mut self, bytes: Vec<u8>, label: &'static str) -> Result<()> {
         let before = self.data.clone();
