@@ -95,7 +95,7 @@ class AppState extends ChangeNotifier {
   void openTool(ToolKind kind, {String? initialFile}) {
     // Outils qui travaillent sur un document ouvert : on choisit le fichier, on l'ouvre,
     // puis le lecteur lance l'outil.
-    if (kind == ToolKind.protect || kind == ToolKind.ocr) {
+    if (kind == ToolKind.protect || kind == ToolKind.ocr || kind == ToolKind.edit) {
       _openToolOnFile(kind, initialFile);
       return;
     }

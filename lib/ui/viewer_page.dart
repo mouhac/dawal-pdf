@@ -196,7 +196,7 @@ class _ViewerPageState extends State<ViewerPage> {
     }
   }
 
-  /// Outil choisi depuis l'accueil (« Protéger », « OCR ») sur ce fichier.
+  /// Outil choisi depuis l'accueil (« Modifier », « Protéger », « OCR ») sur ce fichier.
   void _runPendingTool(String path) {
     final tool = AppScope.read(context).takePendingTool(path);
     if (tool == null) return;
@@ -204,6 +204,8 @@ class _ViewerPageState extends State<ViewerPage> {
       if (!mounted) return;
       if (tool == ToolKind.protect) {
         _protect();
+      } else if (tool == ToolKind.edit) {
+        if (!_editMode) _toggleEditMode();
       } else if (tool == ToolKind.ocr) {
         final doc = _doc;
         if (doc == null) return;

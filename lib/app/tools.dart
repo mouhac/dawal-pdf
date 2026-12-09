@@ -60,6 +60,7 @@ const tools = <ToolInfo>[
     description: 'Modifier ou ajouter du texte, des images, des liens.',
     icon: LucideIcons.squarePen,
     color: Color(0xFFE5483B),
+    available: true,
   ),
   ToolInfo(
     kind: ToolKind.organize,
