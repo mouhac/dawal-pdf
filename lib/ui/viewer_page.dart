@@ -438,6 +438,7 @@ class _ViewerPageState extends State<ViewerPage> {
     setState(() {
       _cache = PageImageCache(doc); // un nouveau cache force le re-rendu de toutes les pages
       _modified = doc.isModified;
+      _editRevision++; // les lignes éditables sont relues
     });
     _search.run(keepIndex: keepIndex);
     _loadLinks(doc); // le texte a pu changer (adresses écrites en clair)
@@ -558,11 +559,28 @@ class _ViewerPageState extends State<ViewerPage> {
         showInfo(context, 'Texte écrit avec une police compatible (mêmes largeurs que l\'originale).');
       }
       _afterEdit(doc);
-      setState(() => _editRevision++);
       return true;
     } catch (e) {
       if (mounted) showError(context, e);
       return false;
+    }
+  }
+
+  bool _historyBusy = false;
+
+  /// Annuler (Ctrl+Z) ou Rétablir (Ctrl+Y) la dernière modification du document.
+  Future<void> _undoRedo({required bool redo}) async {
+    final doc = _doc;
+    if (doc == null || _historyBusy) return;
+    if ((redo ? doc.redoLabel : doc.undoLabel) == null) return;
+    setState(() => _historyBusy = true);
+    try {
+      final done = redo ? await doc.redo() : await doc.undo();
+      if (done && mounted) _afterEdit(doc);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _historyBusy = false);
     }
   }
 
@@ -727,6 +745,9 @@ class _ViewerPageState extends State<ViewerPage> {
         ctrl(LogicalKeyboardKey.arrowLeft, alt: true): _goBack,
         ctrl(LogicalKeyboardKey.keyS, control: true, shift: true): () => _save(saveAs: true),
         ctrl(LogicalKeyboardKey.keyE, control: true): _toggleEditMode,
+        ctrl(LogicalKeyboardKey.keyZ, control: true): () => _undoRedo(redo: false),
+        ctrl(LogicalKeyboardKey.keyY, control: true): () => _undoRedo(redo: true),
+        ctrl(LogicalKeyboardKey.keyZ, control: true, shift: true): () => _undoRedo(redo: true),
         if (_editMode && !_searchOpen) ctrl(LogicalKeyboardKey.escape): _toggleEditMode,
         if (_searchOpen) ...{
           ctrl(LogicalKeyboardKey.escape): _closeSearch,
@@ -806,6 +827,16 @@ class _ViewerPageState extends State<ViewerPage> {
                   backgroundColor: _editMode ? DawalColors.brand.withValues(alpha: 0.14) : null,
                 ),
               ),
+            ),
+            IconButton(
+              tooltip: doc.undoLabel == null ? 'Annuler (Ctrl+Z)' : 'Annuler : ${doc.undoLabel} (Ctrl+Z)',
+              onPressed: doc.undoLabel == null || _historyBusy ? null : () => _undoRedo(redo: false),
+              icon: const Icon(LucideIcons.undo2),
+            ),
+            IconButton(
+              tooltip: doc.redoLabel == null ? 'Rétablir (Ctrl+Y)' : 'Rétablir : ${doc.redoLabel} (Ctrl+Y)',
+              onPressed: doc.redoLabel == null || _historyBusy ? null : () => _undoRedo(redo: true),
+              icon: const Icon(LucideIcons.redo2),
             ),
             if (_security?.encrypted ?? false) ...[
               const SizedBox(width: 6),

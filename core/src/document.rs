@@ -37,6 +37,41 @@ pub struct PdfDocument {
     modified: bool,
     /// PDF protégé (déchiffré en mémoire) ou protection à appliquer à l'enregistrement.
     security: Option<crate::security::Security>,
+    /// Historique Annuler / Rétablir (états du document, voir [`Self::undo`]).
+    history: History,
+}
+
+/// Un état du document dans l'historique.
+struct Snapshot {
+    data: Arc<Vec<u8>>,
+    label: &'static str,
+}
+
+/// Historique Annuler / Rétablir. Chaque modification ajoute ses octets à la fin du
+/// fichier (mise à jour incrémentale) : un état est simplement une version des octets,
+/// partagée via `Arc`. On garde au plus [`History::MAX_STEPS`] états et
+/// [`History::MAX_BYTES`] octets (les plus anciens sont oubliés).
+#[derive(Default)]
+struct History {
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// Octets du dernier enregistrement (ou de l'ouverture).
+    saved: Option<Arc<Vec<u8>>>,
+    /// Protection modifiée depuis l'enregistrement (hors historique).
+    settings_dirty: bool,
+}
+
+impl History {
+    const MAX_STEPS: usize = 100;
+    const MAX_BYTES: usize = 1 << 30;
+
+    fn trim(&mut self) {
+        while self.undo.len() > Self::MAX_STEPS
+            || (self.undo.len() > 1 && self.undo.iter().map(|s| s.data.len()).sum::<usize>() > Self::MAX_BYTES)
+        {
+            self.undo.remove(0);
+        }
+    }
 }
 
 impl PdfDocument {
@@ -81,7 +116,8 @@ impl PdfDocument {
         };
         let data = Arc::new(bytes);
         let engine = open_engine(data.clone(), pref)?;
-        Ok(Self { path: None, data, engine, pref, text: Mutex::new(None), modified: false, security })
+        let history = History { saved: Some(data.clone()), ..History::default() };
+        Ok(Self { path: None, data, engine, pref, text: Mutex::new(None), modified: false, security, history })
     }
 
     /// Moteur réellement utilisé (utile pour l'afficher dans l'interface).
@@ -169,8 +205,7 @@ impl PdfDocument {
         self.check_modify()?;
         let (bytes, report) = replace_text(&self.data, query, replacement, options, targets)?;
         if report.replaced > 0 {
-            self.reload(bytes)?;
-            self.modified = true;
+            self.commit(bytes, "Remplacer")?;
         }
         Ok(report)
     }
@@ -185,13 +220,59 @@ impl PdfDocument {
     /// [`Self::save_as`].
     pub fn replace_line(&mut self, page: usize, index: usize, expected: &str, new_text: &str) -> Result<ReplaceReport> {
         self.check_modify()?;
-        self.check_modify()?;
         let (bytes, report) = crate::edit::replace_line(&self.data, page, index, expected, new_text)?;
         if report.replaced > 0 {
-            self.reload(bytes)?;
-            self.modified = true;
+            self.commit(bytes, "Modifier le texte")?;
         }
         Ok(report)
+    }
+
+    /// Enregistre une modification dans l'historique puis l'applique.
+    fn commit(&mut self, bytes: Vec<u8>, label: &'static str) -> Result<()> {
+        let before = self.data.clone();
+        self.reload(bytes)?;
+        self.history.undo.push(Snapshot { data: before, label });
+        self.history.redo.clear();
+        self.history.trim();
+        self.modified = true;
+        Ok(())
+    }
+
+    /// Annule la dernière modification. Renvoie `false` s'il n'y a rien à annuler.
+    pub fn undo(&mut self) -> Result<bool> {
+        let Some(prev) = self.history.undo.pop() else { return Ok(false) };
+        let current = Snapshot { data: self.data.clone(), label: prev.label };
+        self.restore(prev.data.clone())?;
+        self.history.redo.push(current);
+        Ok(true)
+    }
+
+    /// Rétablit la dernière modification annulée.
+    pub fn redo(&mut self) -> Result<bool> {
+        let Some(next) = self.history.redo.pop() else { return Ok(false) };
+        let current = Snapshot { data: self.data.clone(), label: next.label };
+        self.restore(next.data.clone())?;
+        self.history.undo.push(current);
+        Ok(true)
+    }
+
+    /// Nom de l'action qu'« Annuler » défera (« Modifier le texte »…), s'il y en a une.
+    pub fn undo_label(&self) -> Option<&'static str> {
+        self.history.undo.last().map(|s| s.label)
+    }
+
+    /// Nom de l'action qu'« Rétablir » refera, s'il y en a une.
+    pub fn redo_label(&self) -> Option<&'static str> {
+        self.history.redo.last().map(|s| s.label)
+    }
+
+    fn restore(&mut self, data: Arc<Vec<u8>>) -> Result<()> {
+        self.engine = open_engine(data.clone(), self.pref)?;
+        self.data = data;
+        *self.text.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.modified =
+            self.history.settings_dirty || !self.history.saved.as_ref().is_some_and(|s| Arc::ptr_eq(s, &self.data));
+        Ok(())
     }
 
     fn reload(&mut self, bytes: Vec<u8>) -> Result<()> {
@@ -227,8 +308,7 @@ impl PdfDocument {
     pub fn replace_image(&mut self, object: (u32, u16), new_image: &[u8]) -> Result<()> {
         self.check_modify()?;
         let bytes = crate::images::replace_image(&self.data, object, new_image)?;
-        self.reload(bytes)?;
-        self.modified = true;
+        self.commit(bytes, "Remplacer l'image")?;
         Ok(())
     }
 
@@ -281,8 +361,7 @@ impl PdfDocument {
         };
         let (bytes, report) = crate::ocr::ocr_document_with(&self.data, &targets, mode, progress)?;
         if report.words > 0 {
-            self.reload(bytes)?;
-            self.modified = true;
+            self.commit(bytes, "Reconnaître le texte")?;
         }
         Ok(report)
     }
@@ -330,6 +409,7 @@ impl PdfDocument {
         }
         self.security = Some(crate::security::new_security(options)?);
         self.modified = true;
+        self.history.settings_dirty = true;
         Ok(())
     }
 
@@ -343,6 +423,7 @@ impl PdfDocument {
             Some(_) => {
                 self.security = None;
                 self.modified = true;
+                self.history.settings_dirty = true;
                 Ok(())
             }
         }
@@ -370,6 +451,8 @@ impl PdfDocument {
         std::fs::rename(&tmp, path).map_err(io_err(path))?;
         self.path = Some(path.to_path_buf());
         self.modified = false;
+        self.history.saved = Some(self.data.clone());
+        self.history.settings_dirty = false;
         Ok(())
     }
 }

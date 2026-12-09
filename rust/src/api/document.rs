@@ -511,6 +511,28 @@ impl DawalDocument {
         })
     }
 
+    /// Annule la dernière modification (texte, remplacement, image, OCR). `false` si rien à annuler.
+    pub fn undo(&mut self) -> anyhow::Result<bool> {
+        Ok(self.inner.undo()?)
+    }
+
+    /// Rétablit la dernière modification annulée.
+    pub fn redo(&mut self) -> anyhow::Result<bool> {
+        Ok(self.inner.redo()?)
+    }
+
+    /// Nom de l'action qu'« Annuler » défera, s'il y en a une.
+    #[frb(sync, getter)]
+    pub fn undo_label(&self) -> Option<String> {
+        self.inner.undo_label().map(str::to_string)
+    }
+
+    /// Nom de l'action qu'« Rétablir » refera, s'il y en a une.
+    #[frb(sync, getter)]
+    pub fn redo_label(&self) -> Option<String> {
+        self.inner.redo_label().map(str::to_string)
+    }
+
     /// Modifications non enregistrées ?
     #[frb(sync, getter)]
     pub fn is_modified(&self) -> bool {

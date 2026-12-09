@@ -143,3 +143,45 @@ fn ligne_perimee_refusee() {
     assert_eq!(r.replaced, 0);
     assert!(!doc.is_modified());
 }
+
+#[test]
+fn annuler_et_retablir() {
+    for f in FILES {
+        let mut doc = PdfDocument::open(fixture(f)).unwrap();
+        let original = texts(&doc);
+        assert!(!doc.undo().unwrap() && doc.undo_label().is_none());
+        let line = line_with(&doc.text_lines(0).unwrap(), "Dakar").clone();
+        doc.replace_line(0, line.index, &line.text, "Thiès").unwrap();
+        let line2 = line_with(&doc.text_lines(0).unwrap(), "12500 FCFA").clone();
+        doc.replace_line(0, line2.index, &line2.text, "15000 FCFA").unwrap();
+        let edited = texts(&doc);
+        assert_eq!(doc.undo_label(), Some("Modifier le texte"));
+
+        assert!(doc.undo().unwrap());
+        assert!(doc.undo().unwrap());
+        assert_eq!(texts(&doc), original, "{f}");
+        assert!(!doc.is_modified(), "{f} : retour à l'état ouvert");
+        assert_eq!(doc.bytes(), std::fs::read(fixture(f)).unwrap().as_slice());
+
+        assert!(doc.redo().unwrap());
+        assert!(doc.redo().unwrap());
+        assert!(!doc.redo().unwrap());
+        assert_eq!(texts(&doc), edited, "{f}");
+        assert!(doc.is_modified());
+
+        // Enregistrer puis annuler : le document redevient « modifié ».
+        let dir = tempfile::tempdir().unwrap();
+        doc.save_as(dir.path().join("a.pdf")).unwrap();
+        assert!(!doc.is_modified());
+        doc.undo().unwrap();
+        assert!(doc.is_modified());
+        doc.redo().unwrap();
+        assert!(!doc.is_modified());
+
+        // Une nouvelle modification efface « Rétablir ».
+        doc.undo().unwrap();
+        let line = line_with(&doc.text_lines(0).unwrap(), "Mouhamed Cisse").clone();
+        doc.replace_line(0, line.index, &line.text, "Awa Sy").unwrap();
+        assert!(doc.redo_label().is_none());
+    }
+}

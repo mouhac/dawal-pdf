@@ -90,6 +90,12 @@ abstract class DawalDocument implements RustOpaqueInterface {
   /// Protège le document (AES-256), appliqué à l'enregistrement.
   void protect({required ProtectOptionsDto options});
 
+  /// Rétablit la dernière modification annulée.
+  Future<bool> redo();
+
+  /// Nom de l'action qu'« Rétablir » refera, s'il y en a une.
+  String? get redoLabel;
+
   /// Retire la protection (le fichier enregistré ne sera plus chiffré).
   void removeProtection();
 
@@ -157,6 +163,12 @@ abstract class DawalDocument implements RustOpaqueInterface {
 
   /// Lignes de texte éditables d'une page (outil « Modifier le texte »).
   Future<List<TextLineDto>> textLines({required int page});
+
+  /// Annule la dernière modification (texte, remplacement, image, OCR). `false` si rien à annuler.
+  Future<bool> undo();
+
+  /// Nom de l'action qu'« Annuler » défera, s'il y en a une.
+  String? get undoLabel;
 
   /// Donne le mot de passe des droits : lève les restrictions pour cette session.
   Future<void> unlockPermissions({required String password});
