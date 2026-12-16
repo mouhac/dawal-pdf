@@ -11,6 +11,9 @@
 //! (Rust pur) est le moteur principal, PDFium (feature `pdfium`) sert de secours.
 //! et la manipulation de structure utilise [lopdf](https://github.com/J-F-Liu/lopdf).
 
+mod annotate;
+mod compress;
+mod create;
 mod document;
 mod edit;
 mod engine;
@@ -26,6 +29,7 @@ mod paddle;
 #[cfg(feature = "ocr")]
 mod scan_edit;
 mod ops;
+mod organize;
 mod ranges;
 mod recents;
 mod replace;
@@ -33,6 +37,17 @@ mod security;
 mod system;
 mod text;
 
+pub use annotate::{
+    RichTextBox, ShapeKind, ShapeSpec, TableSpec, TextAlign, add_image_on_page, add_shape, add_table, add_text_box,
+    append_image_page, delete_page_at, insert_blank_page, rotate_page_at,
+};
+pub use compress::{CompressLevel, CompressOptions, CompressReport, compress_pdf, compress_pdf_bytes};
+pub use fonts::available_font_families;
+pub use create::{
+    CreateBlankOptions, CreateFromImagesOptions, CreateFromTextOptions, CreateOrientation, CreatePageFormat,
+    create_blank_pdf, create_blank_pdf_bytes, create_pdf_from_images, create_pdf_from_images_bytes,
+    create_pdf_from_text, create_pdf_from_text_bytes,
+};
 pub use document::{PageSize, PdfDocument, RenderedPage};
 pub use engine::{EnginePreference, RenderBackend, RenderEngine, pdfium_available};
 pub use edit::{TextBlock, TextLine, replace_block, replace_line, text_blocks, text_lines};
@@ -49,6 +64,7 @@ pub use security::{
     PdfPermissions, ProtectOptions, SecurityInfo, pdf_needs_password, protect_pdf, remove_protection, security_info,
 };
 pub use ops::{merge_pdfs, merge_pdfs_bytes, split_every, split_pdf};
+pub use organize::{PageSource, PageSpec, organize_pages, organize_pages_bytes};
 pub use ranges::{PageRange, parse_page_ranges};
 pub use recents::{MAX_RECENTS, RecentFile, RecentStore, config_dir};
 pub use replace::{ReplaceReport, ReplaceTarget, SignatureInfo, document_signature_info, replace_text};

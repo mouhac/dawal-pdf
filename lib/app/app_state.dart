@@ -14,13 +14,24 @@ sealed class AppTab {
 }
 
 class DocumentTab extends AppTab {
-  DocumentTab(this.path);
+  DocumentTab(this.path, {this.untitledName, this.startInEditMode = false});
 
-  /// Modifiable : « Enregistrer sous… » fait suivre l'onglet au nouveau fichier.
-  String path;
+  /// `null` pour un nouveau document créé en mémoire (pas encore enregistré sur disque).
+  /// Modifiable : « Enregistrer » / « Enregistrer sous… » fait suivre l'onglet au nouveau fichier.
+  String? path;
+
+  /// Nom provisoire affiché dans l'onglet avant le premier enregistrement.
+  final String? untitledName;
+
+  /// Ouvre immédiatement le panneau « Modifier » façon Acrobat Pro.
+  final bool startInEditMode;
 
   @override
-  String get title => path.split(RegExp(r'[\\/]')).last;
+  String get title {
+    final p = path;
+    if (p == null) return untitledName ?? 'Nouveau document.pdf';
+    return p.split(RegExp(r'[\\/]')).last;
+  }
 }
 
 class ToolTab extends AppTab {
@@ -80,22 +91,38 @@ class AppState extends ChangeNotifier {
 
   /// Ouvre un PDF dans un onglet (ou réactive l'onglet s'il est déjà ouvert).
   void openDocument(String path) {
-    final existing = tabs.whereType<DocumentTab>().where((t) => _samePath(t.path, path)).firstOrNull;
+    final existing = tabs.whereType<DocumentTab>().where((t) => t.path != null && _samePath(t.path!, path)).firstOrNull;
     if (existing != null) return activate(existing);
     final tab = DocumentTab(path);
     tabs.add(tab);
     activate(tab);
   }
 
-  /// Outil à lancer dès l'ouverture d'un document (« Protéger », « OCR » depuis l'accueil).
+  int _untitledCounter = 1;
+
+  /// Crée un nouveau PDF vierge directement dans l'éditeur visuel complet (outils Acrobat ouverts).
+  void createNewDocument() {
+    final n = _untitledCounter++;
+    final label = n == 1 ? 'Nouveau document.pdf' : 'Nouveau document $n.pdf';
+    final tab = DocumentTab(null, untitledName: label, startInEditMode: true);
+    tabs.add(tab);
+    activate(tab);
+  }
+
+  /// Outil à lancer dès l'ouverture d'un document (« Protéger », « OCR », « Modifier », « Signer »).
   final Map<String, ToolKind> _pendingTools = {};
 
   ToolKind? takePendingTool(String path) => _pendingTools.remove(path.toLowerCase());
 
   void openTool(ToolKind kind, {String? initialFile}) {
+    // « Créer un PDF » ouvre directement l'éditeur visuel complet avec tous les outils Acrobat.
+    if (kind == ToolKind.create) {
+      createNewDocument();
+      return;
+    }
     // Outils qui travaillent sur un document ouvert : on choisit le fichier, on l'ouvre,
     // puis le lecteur lance l'outil.
-    if (kind == ToolKind.protect || kind == ToolKind.ocr || kind == ToolKind.edit) {
+    if (kind == ToolKind.protect || kind == ToolKind.ocr || kind == ToolKind.edit || kind == ToolKind.fillSign) {
       _openToolOnFile(kind, initialFile);
       return;
     }
@@ -110,7 +137,7 @@ class AppState extends ChangeNotifier {
     final path = file ?? (await openFile(acceptedTypeGroups: const [XTypeGroup(label: 'Documents PDF', extensions: ['pdf'])]))?.path;
     if (path == null) return;
     _pendingTools[path.toLowerCase()] = kind;
-    final open = tabs.whereType<DocumentTab>().where((t) => _samePath(t.path, path)).firstOrNull;
+    final open = tabs.whereType<DocumentTab>().where((t) => t.path != null && _samePath(t.path!, path)).firstOrNull;
     if (open != null) {
       // Déjà ouvert : on le rouvre pour que le lecteur lance l'outil.
       tabs.remove(open);
@@ -149,10 +176,15 @@ class AppState extends ChangeNotifier {
     await refreshRecents();
   }
 
-  /// Appelé après « Enregistrer sous… » : l'onglet affiche désormais le nouveau fichier.
-  Future<void> documentSavedAs(String oldPath, String newPath, int pageCount) async {
-    for (final t in tabs.whereType<DocumentTab>().where((t) => _samePath(t.path, oldPath))) {
-      t.path = newPath;
+  /// Appelé après « Enregistrer » (nouveau document) ou « Enregistrer sous… » :
+  /// l'onglet affiche désormais le nouveau fichier.
+  Future<void> documentSavedAs(String? oldPath, String newPath, int pageCount, {int? tabId}) async {
+    for (final t in tabs.whereType<DocumentTab>()) {
+      final matchesTab = tabId != null && t.id == tabId;
+      final matchesPath = oldPath != null && t.path != null && _samePath(t.path!, oldPath);
+      if (matchesTab || matchesPath) {
+        t.path = newPath;
+      }
     }
     notifyListeners();
     await documentOpened(newPath, pageCount);

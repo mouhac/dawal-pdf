@@ -69,7 +69,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProtectOptionsDto dco_decode_box_autoadd_protect_options_dto(dynamic raw);
 
   @protected
+  RichTextBoxDto dco_decode_box_autoadd_rich_text_box_dto(dynamic raw);
+
+  @protected
   SearchOptionsDto dco_decode_box_autoadd_search_options_dto(dynamic raw);
+
+  @protected
+  ShapeSpecDto dco_decode_box_autoadd_shape_spec_dto(dynamic raw);
+
+  @protected
+  TableSpecDto dco_decode_box_autoadd_table_spec_dto(dynamic raw);
 
   @protected
   TextRectDto dco_decode_box_autoadd_text_rect_dto(dynamic raw);
@@ -78,7 +87,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  CompressPreset dco_decode_compress_preset(dynamic raw);
+
+  @protected
+  CompressReportDto dco_decode_compress_report_dto(dynamic raw);
+
+  @protected
+  CreateOrientationDto dco_decode_create_orientation_dto(dynamic raw);
+
+  @protected
+  CreatePageFormatDto dco_decode_create_page_format_dto(dynamic raw);
+
+  @protected
   EngineChoice dco_decode_engine_choice(dynamic raw);
+
+  @protected
+  double dco_decode_f_32(dynamic raw);
 
   @protected
   double dco_decode_f_64(dynamic raw);
@@ -93,6 +117,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<List<String>> dco_decode_list_list_String(dynamic raw);
+
+  @protected
+  List<OrganizePageItemDto> dco_decode_list_organize_page_item_dto(dynamic raw);
+
+  @protected
   List<OutlineItemDto> dco_decode_list_outline_item_dto(dynamic raw);
 
   @protected
@@ -105,7 +135,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageSizeDto> dco_decode_list_page_size_dto(dynamic raw);
 
   @protected
+  Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
+
+  @protected
   Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -115,6 +151,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SearchHitDto> dco_decode_list_search_hit_dto(dynamic raw);
+
+  @protected
+  List<ShapeStrokeDto> dco_decode_list_shape_stroke_dto(dynamic raw);
+
+  @protected
+  List<StrokePointDto> dco_decode_list_stroke_point_dto(dynamic raw);
 
   @protected
   List<TextBlockDto> dco_decode_list_text_block_dto(dynamic raw);
@@ -150,6 +192,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SearchHitDto>? dco_decode_opt_list_search_hit_dto(dynamic raw);
 
   @protected
+  OrganizePageItemDto dco_decode_organize_page_item_dto(dynamic raw);
+
+  @protected
   OutlineItemDto dco_decode_outline_item_dto(dynamic raw);
 
   @protected
@@ -180,6 +225,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplaceReportDto dco_decode_replace_report_dto(dynamic raw);
 
   @protected
+  RichTextBoxDto dco_decode_rich_text_box_dto(dynamic raw);
+
+  @protected
   SearchHitDto dco_decode_search_hit_dto(dynamic raw);
 
   @protected
@@ -189,7 +237,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SecurityInfoDto dco_decode_security_info_dto(dynamic raw);
 
   @protected
+  ShapeKindDto dco_decode_shape_kind_dto(dynamic raw);
+
+  @protected
+  ShapeSpecDto dco_decode_shape_spec_dto(dynamic raw);
+
+  @protected
+  ShapeStrokeDto dco_decode_shape_stroke_dto(dynamic raw);
+
+  @protected
   SignatureInfoDto dco_decode_signature_info_dto(dynamic raw);
+
+  @protected
+  StrokePointDto dco_decode_stroke_point_dto(dynamic raw);
+
+  @protected
+  TableSpecDto dco_decode_table_spec_dto(dynamic raw);
+
+  @protected
+  TextAlignDto dco_decode_text_align_dto(dynamic raw);
 
   @protected
   TextBlockDto dco_decode_text_block_dto(dynamic raw);
@@ -260,7 +326,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RichTextBoxDto sse_decode_box_autoadd_rich_text_box_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SearchOptionsDto sse_decode_box_autoadd_search_options_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ShapeSpecDto sse_decode_box_autoadd_shape_spec_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TableSpecDto sse_decode_box_autoadd_table_spec_dto(
     SseDeserializer deserializer,
   );
 
@@ -273,7 +354,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  CompressPreset sse_decode_compress_preset(SseDeserializer deserializer);
+
+  @protected
+  CompressReportDto sse_decode_compress_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CreateOrientationDto sse_decode_create_orientation_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CreatePageFormatDto sse_decode_create_page_format_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   EngineChoice sse_decode_engine_choice(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
@@ -286,6 +388,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<List<String>> sse_decode_list_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<OrganizePageItemDto> sse_decode_list_organize_page_item_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<OutlineItemDto> sse_decode_list_outline_item_dto(
@@ -304,7 +414,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageSizeDto> sse_decode_list_page_size_dto(SseDeserializer deserializer);
 
   @protected
+  Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
+
+  @protected
   Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -316,6 +432,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SearchHitDto> sse_decode_list_search_hit_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ShapeStrokeDto> sse_decode_list_shape_stroke_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<StrokePointDto> sse_decode_list_stroke_point_dto(
     SseDeserializer deserializer,
   );
 
@@ -361,6 +487,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OrganizePageItemDto sse_decode_organize_page_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   OutlineItemDto sse_decode_outline_item_dto(SseDeserializer deserializer);
 
   @protected
@@ -397,6 +528,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplaceReportDto sse_decode_replace_report_dto(SseDeserializer deserializer);
 
   @protected
+  RichTextBoxDto sse_decode_rich_text_box_dto(SseDeserializer deserializer);
+
+  @protected
   SearchHitDto sse_decode_search_hit_dto(SseDeserializer deserializer);
 
   @protected
@@ -406,7 +540,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SecurityInfoDto sse_decode_security_info_dto(SseDeserializer deserializer);
 
   @protected
+  ShapeKindDto sse_decode_shape_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  ShapeSpecDto sse_decode_shape_spec_dto(SseDeserializer deserializer);
+
+  @protected
+  ShapeStrokeDto sse_decode_shape_stroke_dto(SseDeserializer deserializer);
+
+  @protected
   SignatureInfoDto sse_decode_signature_info_dto(SseDeserializer deserializer);
+
+  @protected
+  StrokePointDto sse_decode_stroke_point_dto(SseDeserializer deserializer);
+
+  @protected
+  TableSpecDto sse_decode_table_spec_dto(SseDeserializer deserializer);
+
+  @protected
+  TextAlignDto sse_decode_text_align_dto(SseDeserializer deserializer);
 
   @protected
   TextBlockDto sse_decode_text_block_dto(SseDeserializer deserializer);
@@ -485,8 +637,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_rich_text_box_dto(
+    RichTextBoxDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_search_options_dto(
     SearchOptionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_shape_spec_dto(
+    ShapeSpecDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_table_spec_dto(
+    TableSpecDto self,
     SseSerializer serializer,
   );
 
@@ -500,7 +670,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_compress_preset(
+    CompressPreset self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_compress_report_dto(
+    CompressReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_create_orientation_dto(
+    CreateOrientationDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_create_page_format_dto(
+    CreatePageFormatDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_engine_choice(EngineChoice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
@@ -513,6 +710,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_list_String(
+    List<List<String>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_organize_page_item_dto(
+    List<OrganizePageItemDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_outline_item_dto(
@@ -539,10 +748,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_f_64_strict(
+    Float64List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_32_strict(
     Uint32List self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -559,6 +777,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_search_hit_dto(
     List<SearchHitDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_shape_stroke_dto(
+    List<ShapeStrokeDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_stroke_point_dto(
+    List<StrokePointDto> self,
     SseSerializer serializer,
   );
 
@@ -617,6 +847,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_organize_page_item_dto(
+    OrganizePageItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_outline_item_dto(
     OutlineItemDto self,
     SseSerializer serializer,
@@ -665,6 +901,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_rich_text_box_dto(
+    RichTextBoxDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_search_hit_dto(SearchHitDto self, SseSerializer serializer);
 
   @protected
@@ -680,10 +922,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_shape_kind_dto(ShapeKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shape_spec_dto(ShapeSpecDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shape_stroke_dto(
+    ShapeStrokeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_signature_info_dto(
     SignatureInfoDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_stroke_point_dto(
+    StrokePointDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_table_spec_dto(TableSpecDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_align_dto(TextAlignDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_text_block_dto(TextBlockDto self, SseSerializer serializer);

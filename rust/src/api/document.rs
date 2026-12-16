@@ -344,6 +344,128 @@ pub fn pdfium_available() -> bool {
     dawal_core::pdfium_available()
 }
 
+/// Liste des familles de polices utilisables dans l'éditeur (polices intégrées + système).
+#[frb(sync)]
+pub fn available_fonts() -> Vec<String> {
+    dawal_core::available_font_families()
+}
+
+/// Alignement horizontal d'une zone de texte riche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextAlignDto {
+    Left,
+    Center,
+    Right,
+}
+
+impl From<TextAlignDto> for dawal_core::TextAlign {
+    fn from(a: TextAlignDto) -> Self {
+        match a {
+            TextAlignDto::Left => Self::Left,
+            TextAlignDto::Center => Self::Center,
+            TextAlignDto::Right => Self::Right,
+        }
+    }
+}
+
+/// Zone de texte mise en forme à ajouter sur une page.
+#[derive(Debug, Clone)]
+pub struct RichTextBoxDto {
+    pub page: u32,
+    pub rect: TextRectDto,
+    pub text: String,
+    pub font_family: String,
+    pub font_size: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub color: u32,
+    pub background_color: Option<u32>,
+    pub align: TextAlignDto,
+    pub line_spacing: f64,
+    pub char_spacing: f64,
+}
+
+/// Type de forme, annotation ou tracé à main levée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeKindDto {
+    Highlight,
+    Underline,
+    Strikethrough,
+    Rectangle,
+    Ellipse,
+    Line,
+    Arrow,
+    Freehand,
+}
+
+impl From<ShapeKindDto> for dawal_core::ShapeKind {
+    fn from(k: ShapeKindDto) -> Self {
+        match k {
+            ShapeKindDto::Highlight => Self::Highlight,
+            ShapeKindDto::Underline => Self::Underline,
+            ShapeKindDto::Strikethrough => Self::Strikethrough,
+            ShapeKindDto::Rectangle => Self::Rectangle,
+            ShapeKindDto::Ellipse => Self::Ellipse,
+            ShapeKindDto::Line => Self::Line,
+            ShapeKindDto::Arrow => Self::Arrow,
+            ShapeKindDto::Freehand => Self::Freehand,
+        }
+    }
+}
+
+/// Point en coordonnées PDF affichées (origine en haut à gauche).
+#[derive(Debug, Clone, Copy)]
+pub struct StrokePointDto {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Un tracé continu (suite de points) pour le pinceau ou la signature manuscrite.
+#[derive(Debug, Clone)]
+pub struct ShapeStrokeDto {
+    pub points: Vec<StrokePointDto>,
+}
+
+/// Forme, surlignage, soulignement, coloriage ou signature vectorielle.
+#[derive(Debug, Clone)]
+pub struct ShapeSpecDto {
+    pub page: u32,
+    pub kind: ShapeKindDto,
+    pub rect: TextRectDto,
+    pub strokes: Vec<ShapeStrokeDto>,
+    pub stroke_color: Option<u32>,
+    pub fill_color: Option<u32>,
+    pub stroke_width: f64,
+    pub opacity: f64,
+}
+
+/// Tableau complet à insérer sur une page.
+#[derive(Debug, Clone)]
+pub struct TableSpecDto {
+    pub page: u32,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub rows: Vec<Vec<String>>,
+    pub col_weights: Vec<f64>,
+    pub header_row: bool,
+    pub header_bg: u32,
+    pub header_text_color: u32,
+    pub cell_bg: Option<u32>,
+    pub zebra_bg: Option<u32>,
+    pub border_color: u32,
+    pub border_width: f64,
+    pub font_family: String,
+    pub font_size: f64,
+    pub text_color: u32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub cell_padding: f64,
+}
+
 /// Document PDF ouvert. Côté Dart c'est un objet opaque : les octets restent en mémoire Rust.
 #[frb(opaque)]
 pub struct DawalDocument {
@@ -359,6 +481,16 @@ impl DawalDocument {
     /// Ouvre un PDF protégé avec son mot de passe (d'ouverture ou des droits).
     pub fn open_with_password(path: String, password: String, engine: EngineChoice) -> anyhow::Result<DawalDocument> {
         Ok(Self { inner: PdfDocument::open_with_password(&path, Some(&password), engine.into())? })
+    }
+
+    /// Crée un nouveau PDF vierge en mémoire pour l'éditeur visuel (« Créer un PDF »).
+    pub fn new_blank(
+        format: crate::api::tools::CreatePageFormatDto,
+        landscape: bool,
+        page_count: u32,
+        engine: EngineChoice,
+    ) -> anyhow::Result<DawalDocument> {
+        Ok(Self { inner: PdfDocument::new_blank(format.into(), landscape, page_count as usize, engine.into())? })
     }
 
     /// Sécurité du document : chiffrement, mot de passe d'ouverture, droits.
@@ -588,6 +720,139 @@ impl DawalDocument {
             height: r.height as f32,
         });
         Ok(self.inner.transform_image(page as usize, placement as usize, &name, target)?)
+    }
+
+    /// Ajoute une zone de texte formaté sur une page (gras, italique, souligné, police, couleur…).
+    pub fn add_text_box(&mut self, spec: RichTextBoxDto) -> anyhow::Result<()> {
+        let core_spec = dawal_core::RichTextBox {
+            page: spec.page as usize,
+            rect: dawal_core::TextRect {
+                x: spec.rect.x as f32,
+                y: spec.rect.y as f32,
+                width: spec.rect.width as f32,
+                height: spec.rect.height as f32,
+            },
+            text: spec.text,
+            font_family: spec.font_family,
+            font_size: spec.font_size as f32,
+            bold: spec.bold,
+            italic: spec.italic,
+            underline: spec.underline,
+            strikethrough: spec.strikethrough,
+            color: spec.color,
+            background_color: spec.background_color,
+            align: spec.align.into(),
+            line_spacing: spec.line_spacing as f32,
+            char_spacing: spec.char_spacing as f32,
+        };
+        Ok(self.inner.add_text_box(&core_spec)?)
+    }
+
+    /// Ajoute un surlignage, soulignement, forme, coloriage ou signature manuscrite.
+    pub fn add_shape(&mut self, spec: ShapeSpecDto) -> anyhow::Result<()> {
+        let core_spec = dawal_core::ShapeSpec {
+            page: spec.page as usize,
+            kind: spec.kind.into(),
+            rect: dawal_core::TextRect {
+                x: spec.rect.x as f32,
+                y: spec.rect.y as f32,
+                width: spec.rect.width as f32,
+                height: spec.rect.height as f32,
+            },
+            strokes: spec
+                .strokes
+                .into_iter()
+                .map(|s| s.points.into_iter().map(|p| (p.x as f32, p.y as f32)).collect())
+                .collect(),
+            stroke_color: spec.stroke_color,
+            fill_color: spec.fill_color,
+            stroke_width: spec.stroke_width as f32,
+            opacity: spec.opacity as f32,
+        };
+        Ok(self.inner.add_shape(&core_spec)?)
+    }
+
+    /// Insère un tableau mis en forme sur une page.
+    pub fn add_table(&mut self, spec: TableSpecDto) -> anyhow::Result<()> {
+        let core_spec = dawal_core::TableSpec {
+            page: spec.page as usize,
+            x: spec.x as f32,
+            y: spec.y as f32,
+            width: spec.width as f32,
+            rows: spec.rows,
+            col_weights: spec.col_weights.into_iter().map(|w| w as f32).collect(),
+            header_row: spec.header_row,
+            header_bg: spec.header_bg,
+            header_text_color: spec.header_text_color,
+            cell_bg: spec.cell_bg,
+            zebra_bg: spec.zebra_bg,
+            border_color: spec.border_color,
+            border_width: spec.border_width as f32,
+            font_family: spec.font_family,
+            font_size: spec.font_size as f32,
+            text_color: spec.text_color,
+            bold: spec.bold,
+            italic: spec.italic,
+            underline: spec.underline,
+            cell_padding: spec.cell_padding as f32,
+        };
+        Ok(self.inner.add_table(&core_spec)?)
+    }
+
+    /// Insère une image (ou signature image) depuis un fichier sur une page.
+    pub fn add_image_file(&mut self, page: u32, rect: TextRectDto, image_path: String) -> anyhow::Result<()> {
+        let bytes = std::fs::read(&image_path)?;
+        self.add_image_bytes(page, rect, bytes)
+    }
+
+    /// Insère une image (ou signature image) depuis des octets en mémoire sur une page.
+    pub fn add_image_bytes(&mut self, page: u32, rect: TextRectDto, image_bytes: Vec<u8>) -> anyhow::Result<()> {
+        let r = dawal_core::TextRect {
+            x: rect.x as f32,
+            y: rect.y as f32,
+            width: rect.width as f32,
+            height: rect.height as f32,
+        };
+        Ok(self.inner.add_image(page as usize, r, &image_bytes)?)
+    }
+
+    /// Insère une page vierge après `after_page` (ou à la fin si `None`).
+    pub fn insert_blank_page(
+        &mut self,
+        after_page: Option<u32>,
+        format: crate::api::tools::CreatePageFormatDto,
+        landscape: bool,
+    ) -> anyhow::Result<()> {
+        Ok(self.inner.insert_blank_page(after_page.map(|p| p as usize), format.into(), landscape)?)
+    }
+
+    /// Supprime la page `page` (0-indexée).
+    pub fn delete_page(&mut self, page: u32) -> anyhow::Result<()> {
+        Ok(self.inner.delete_page(page as usize)?)
+    }
+
+    /// Pivote la page `page` de `delta_degrees` (90, -90, 180…).
+    pub fn rotate_page(&mut self, page: u32, delta_degrees: i32) -> anyhow::Result<()> {
+        Ok(self.inner.rotate_page(page as usize, delta_degrees)?)
+    }
+
+    /// Ajoute une nouvelle page contenant une image après `after_page` (ou à la fin).
+    pub fn append_image_page(
+        &mut self,
+        image_path: String,
+        after_page: Option<u32>,
+        format: crate::api::tools::CreatePageFormatDto,
+        orientation: crate::api::tools::CreateOrientationDto,
+        margin_pt: f32,
+    ) -> anyhow::Result<()> {
+        let bytes = std::fs::read(&image_path)?;
+        Ok(self.inner.append_image_page(
+            &bytes,
+            after_page.map(|p| p as usize),
+            format.into(),
+            orientation.into(),
+            margin_pt,
+        )?)
     }
 
     /// Annule la dernière modification (texte, remplacement, image, OCR). `false` si rien à annuler.

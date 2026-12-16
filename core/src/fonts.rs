@@ -181,10 +181,50 @@ fn pdf_text(bytes: &[u8]) -> String {
 }
 
 impl FontRequest {
+    pub(crate) fn is_bold(&self) -> bool {
+        self.weight >= 600
+    }
+
+    pub(crate) fn is_italic(&self) -> bool {
+        self.italic
+    }
+
+    pub(crate) fn family_code(&self) -> u8 {
+        match self.category {
+            Category::Sans => 0,
+            Category::Serif => 1,
+            Category::Mono => 2,
+        }
+    }
+
     /// Construit la demande à partir d'un nom de police seul (« ABCDEF+Calibri-Bold »).
-    #[cfg_attr(not(any(test, feature = "ocr")), allow(dead_code))]
     pub(crate) fn from_name(base: &str) -> Option<Self> {
         Self::build(base, None, None, None, None)
+    }
+
+    /// Construit une demande explicite à partir d'une famille choisie par l'utilisateur
+    /// et des styles gras / italique.
+    pub(crate) fn from_family_style(family: &str, bold: bool, italic: bool) -> Self {
+        let fam = family.trim();
+        let fam = if fam.is_empty() { "Arial" } else { fam };
+        let style = match (bold, italic) {
+            (true, true) => "-BoldItalic",
+            (true, false) => "-Bold",
+            (false, true) => "-Italic",
+            (false, false) => "",
+        };
+        let composed = format!("{fam}{style}");
+        let weight = if bold { Some(700.0) } else { Some(400.0) };
+        let angle = if italic { Some(-12.0) } else { Some(0.0) };
+        Self::build(&composed, Some(fam), None, weight, angle).unwrap_or_else(|| Self {
+            ps_names: vec![key(&composed)],
+            families: vec![key(fam)],
+            family_with_style: None,
+            weight: if bold { 700 } else { 400 },
+            italic,
+            serif: Category::from_name(fam) == Category::Serif,
+            category: Category::from_name(fam),
+        })
     }
 
     /// Construit la demande à partir du dictionnaire de police du PDF.
@@ -309,7 +349,7 @@ impl SystemFont {
 
     /// Glyphe et largeur (millièmes d'em, arrondie) de chaque caractère, ou `None` s'il en
     /// manque un.
-    fn glyphs(&self, text: &str) -> Option<Vec<(char, u16, f32)>> {
+    pub(crate) fn glyphs(&self, text: &str) -> Option<Vec<(char, u16, f32)>> {
         let face = self.face()?;
         let upem = face.units_per_em() as f32;
         text.chars()
@@ -430,6 +470,49 @@ fn weight_distance(info: &fontdb::FaceInfo, req: &FontRequest) -> u16 {
 
 fn is_italic(info: &fontdb::FaceInfo) -> bool {
     info.style != fontdb::Style::Normal
+}
+
+/// Liste des familles de polices utilisables dans l'éditeur (polices compatibles intégrées
+/// d'abord, puis polices installées sur le système, triées et sans doublons).
+pub fn available_font_families() -> Vec<String> {
+    const CURATED: &[&str] = &[
+        "Arial",
+        "Calibri",
+        "Times New Roman",
+        "Cambria",
+        "Courier New",
+        "Georgia",
+        "Verdana",
+        "Palatino",
+        "Century Gothic",
+        "Century Schoolbook",
+        "Bookman",
+        "Arial Narrow",
+    ];
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for &name in CURATED {
+        if seen.insert(key(name)) {
+            out.push(name.to_string());
+        }
+    }
+    let db = database();
+    let mut extra: Vec<String> = Vec::new();
+    for info in db.faces() {
+        if let Some((fam, _)) = info.families.first() {
+            let trimmed = fam.trim();
+            if trimmed.is_empty() || trimmed.starts_with('.') {
+                continue;
+            }
+            let k = key(trimmed);
+            if !k.is_empty() && seen.insert(k) {
+                extra.push(trimmed.to_string());
+            }
+        }
+    }
+    extra.sort_by_key(|s| s.to_ascii_lowercase());
+    out.extend(extra.into_iter().take(120));
+    out
 }
 
 /// Cherche parmi les polices installées celle qui correspond à la police du PDF.

@@ -7,8 +7,10 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import 'tools.dart';
+
 // These functions are ignored because they are not marked as `pub`: `split_target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// `true` si le fichier demande un mot de passe pour s'ouvrir.
 Future<bool> pdfNeedsPassword({required String path}) =>
@@ -38,10 +40,49 @@ Future<String> downloadOcrModels() =>
 bool pdfiumAvailable() =>
     RustLib.instance.api.crateApiDocumentPdfiumAvailable();
 
+/// Liste des familles de polices utilisables dans l'éditeur (polices intégrées + système).
+List<String> availableFonts() =>
+    RustLib.instance.api.crateApiDocumentAvailableFonts();
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>>
 abstract class DawalDocument implements RustOpaqueInterface {
+  /// Insère une image (ou signature image) depuis des octets en mémoire sur une page.
+  Future<void> addImageBytes({
+    required int page,
+    required TextRectDto rect,
+    required List<int> imageBytes,
+  });
+
+  /// Insère une image (ou signature image) depuis un fichier sur une page.
+  Future<void> addImageFile({
+    required int page,
+    required TextRectDto rect,
+    required String imagePath,
+  });
+
+  /// Ajoute un surlignage, soulignement, forme, coloriage ou signature manuscrite.
+  Future<void> addShape({required ShapeSpecDto spec});
+
+  /// Insère un tableau mis en forme sur une page.
+  Future<void> addTable({required TableSpecDto spec});
+
+  /// Ajoute une zone de texte formaté sur une page (gras, italique, souligné, police, couleur…).
+  Future<void> addTextBox({required RichTextBoxDto spec});
+
+  /// Ajoute une nouvelle page contenant une image après `after_page` (ou à la fin).
+  Future<void> appendImagePage({
+    required String imagePath,
+    int? afterPage,
+    required CreatePageFormatDto format,
+    required CreateOrientationDto orientation,
+    required double marginPt,
+  });
+
   /// Les droits permettent-ils de modifier le document ?
   bool get canModify;
+
+  /// Supprime la page `page` (0-indexée).
+  Future<void> deletePage({required int page});
 
   /// Nom lisible du moteur réellement utilisé, ex. « hayro (Rust) ».
   String get engineLabel;
@@ -49,11 +90,31 @@ abstract class DawalDocument implements RustOpaqueInterface {
   /// Toutes les images du document avec leur position.
   Future<List<PageImageDto>> images();
 
+  /// Insère une page vierge après `after_page` (ou à la fin si `None`).
+  Future<void> insertBlankPage({
+    int? afterPage,
+    required CreatePageFormatDto format,
+    required bool landscape,
+  });
+
   /// Modifications non enregistrées ?
   bool get isModified;
 
   /// Liens cliquables de toutes les pages (annotations du PDF + adresses écrites en clair).
   Future<List<PageLinkDto>> links();
+
+  /// Crée un nouveau PDF vierge en mémoire pour l'éditeur visuel (« Créer un PDF »).
+  static Future<DawalDocument> newBlank({
+    required CreatePageFormatDto format,
+    required bool landscape,
+    required int pageCount,
+    required EngineChoice engine,
+  }) => RustLib.instance.api.crateApiDocumentDawalDocumentNewBlank(
+    format: format,
+    landscape: landscape,
+    pageCount: pageCount,
+    engine: engine,
+  );
 
   /// Ouvre un PDF depuis son chemin (exécuté hors du thread UI).
   static Future<DawalDocument> open({
@@ -146,6 +207,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
     required String expected,
     required String newText,
   });
+
+  /// Pivote la page `page` de `delta_degrees` (90, -90, 180…).
+  Future<void> rotatePage({required int page, required int deltaDegrees});
 
   /// Reconnaît le texte (OCR) des pages données, ou de toutes les pages sans texte, et
   /// ajoute une couche de texte invisible (recherche, sélection). Le document est modifié
@@ -595,6 +659,78 @@ class ReplaceReportDto {
           pages == other.pages;
 }
 
+/// Zone de texte mise en forme à ajouter sur une page.
+class RichTextBoxDto {
+  final int page;
+  final TextRectDto rect;
+  final String text;
+  final String fontFamily;
+  final double fontSize;
+  final bool bold;
+  final bool italic;
+  final bool underline;
+  final bool strikethrough;
+  final int color;
+  final int? backgroundColor;
+  final TextAlignDto align;
+  final double lineSpacing;
+  final double charSpacing;
+
+  const RichTextBoxDto({
+    required this.page,
+    required this.rect,
+    required this.text,
+    required this.fontFamily,
+    required this.fontSize,
+    required this.bold,
+    required this.italic,
+    required this.underline,
+    required this.strikethrough,
+    required this.color,
+    this.backgroundColor,
+    required this.align,
+    required this.lineSpacing,
+    required this.charSpacing,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^
+      rect.hashCode ^
+      text.hashCode ^
+      fontFamily.hashCode ^
+      fontSize.hashCode ^
+      bold.hashCode ^
+      italic.hashCode ^
+      underline.hashCode ^
+      strikethrough.hashCode ^
+      color.hashCode ^
+      backgroundColor.hashCode ^
+      align.hashCode ^
+      lineSpacing.hashCode ^
+      charSpacing.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RichTextBoxDto &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          rect == other.rect &&
+          text == other.text &&
+          fontFamily == other.fontFamily &&
+          fontSize == other.fontSize &&
+          bold == other.bold &&
+          italic == other.italic &&
+          underline == other.underline &&
+          strikethrough == other.strikethrough &&
+          color == other.color &&
+          backgroundColor == other.backgroundColor &&
+          align == other.align &&
+          lineSpacing == other.lineSpacing &&
+          charSpacing == other.charSpacing;
+}
+
 /// Une occurrence trouvée.
 class SearchHitDto {
   /// Page (0-indexée).
@@ -734,6 +870,83 @@ class SecurityInfoDto {
           owner == other.owner;
 }
 
+/// Type de forme, annotation ou tracé à main levée.
+enum ShapeKindDto {
+  highlight,
+  underline,
+  strikethrough,
+  rectangle,
+  ellipse,
+  line,
+  arrow,
+  freehand,
+}
+
+/// Forme, surlignage, soulignement, coloriage ou signature vectorielle.
+class ShapeSpecDto {
+  final int page;
+  final ShapeKindDto kind;
+  final TextRectDto rect;
+  final List<ShapeStrokeDto> strokes;
+  final int? strokeColor;
+  final int? fillColor;
+  final double strokeWidth;
+  final double opacity;
+
+  const ShapeSpecDto({
+    required this.page,
+    required this.kind,
+    required this.rect,
+    required this.strokes,
+    this.strokeColor,
+    this.fillColor,
+    required this.strokeWidth,
+    required this.opacity,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^
+      kind.hashCode ^
+      rect.hashCode ^
+      strokes.hashCode ^
+      strokeColor.hashCode ^
+      fillColor.hashCode ^
+      strokeWidth.hashCode ^
+      opacity.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShapeSpecDto &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          kind == other.kind &&
+          rect == other.rect &&
+          strokes == other.strokes &&
+          strokeColor == other.strokeColor &&
+          fillColor == other.fillColor &&
+          strokeWidth == other.strokeWidth &&
+          opacity == other.opacity;
+}
+
+/// Un tracé continu (suite de points) pour le pinceau ou la signature manuscrite.
+class ShapeStrokeDto {
+  final List<StrokePointDto> points;
+
+  const ShapeStrokeDto({required this.points});
+
+  @override
+  int get hashCode => points.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShapeStrokeDto &&
+          runtimeType == other.runtimeType &&
+          points == other.points;
+}
+
 /// État des signatures numériques.
 class SignatureInfoDto {
   final bool signed;
@@ -752,6 +965,124 @@ class SignatureInfoDto {
           signed == other.signed &&
           signatures == other.signatures;
 }
+
+/// Point en coordonnées PDF affichées (origine en haut à gauche).
+class StrokePointDto {
+  final double x;
+  final double y;
+
+  const StrokePointDto({required this.x, required this.y});
+
+  @override
+  int get hashCode => x.hashCode ^ y.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StrokePointDto &&
+          runtimeType == other.runtimeType &&
+          x == other.x &&
+          y == other.y;
+}
+
+/// Tableau complet à insérer sur une page.
+class TableSpecDto {
+  final int page;
+  final double x;
+  final double y;
+  final double width;
+  final List<List<String>> rows;
+  final Float64List colWeights;
+  final bool headerRow;
+  final int headerBg;
+  final int headerTextColor;
+  final int? cellBg;
+  final int? zebraBg;
+  final int borderColor;
+  final double borderWidth;
+  final String fontFamily;
+  final double fontSize;
+  final int textColor;
+  final bool bold;
+  final bool italic;
+  final bool underline;
+  final double cellPadding;
+
+  const TableSpecDto({
+    required this.page,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.rows,
+    required this.colWeights,
+    required this.headerRow,
+    required this.headerBg,
+    required this.headerTextColor,
+    this.cellBg,
+    this.zebraBg,
+    required this.borderColor,
+    required this.borderWidth,
+    required this.fontFamily,
+    required this.fontSize,
+    required this.textColor,
+    required this.bold,
+    required this.italic,
+    required this.underline,
+    required this.cellPadding,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^
+      x.hashCode ^
+      y.hashCode ^
+      width.hashCode ^
+      rows.hashCode ^
+      colWeights.hashCode ^
+      headerRow.hashCode ^
+      headerBg.hashCode ^
+      headerTextColor.hashCode ^
+      cellBg.hashCode ^
+      zebraBg.hashCode ^
+      borderColor.hashCode ^
+      borderWidth.hashCode ^
+      fontFamily.hashCode ^
+      fontSize.hashCode ^
+      textColor.hashCode ^
+      bold.hashCode ^
+      italic.hashCode ^
+      underline.hashCode ^
+      cellPadding.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TableSpecDto &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          x == other.x &&
+          y == other.y &&
+          width == other.width &&
+          rows == other.rows &&
+          colWeights == other.colWeights &&
+          headerRow == other.headerRow &&
+          headerBg == other.headerBg &&
+          headerTextColor == other.headerTextColor &&
+          cellBg == other.cellBg &&
+          zebraBg == other.zebraBg &&
+          borderColor == other.borderColor &&
+          borderWidth == other.borderWidth &&
+          fontFamily == other.fontFamily &&
+          fontSize == other.fontSize &&
+          textColor == other.textColor &&
+          bold == other.bold &&
+          italic == other.italic &&
+          underline == other.underline &&
+          cellPadding == other.cellPadding;
+}
+
+/// Alignement horizontal d'une zone de texte riche.
+enum TextAlignDto { left, center, right }
 
 /// Paragraphe éditable (outil « Modifier le texte ») : une ou plusieurs lignes.
 class TextBlockDto {

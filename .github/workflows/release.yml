@@ -1,7 +1,7 @@
-# Publie l'installateur Windows sur la page « Releases » de GitHub.
-# Déclenché par un tag « v0.3.1 » (git tag v0.3.1 && git push origin v0.3.1)
+# Publie les installateurs Windows (.exe) et Ubuntu Linux (.deb) sur la page « Releases » de GitHub.
+# Déclenché par un tag « v0.6.0 » (git tag v0.6.0 && git push origin v0.6.0)
 # ou manuellement depuis l'onglet Actions.
-name: Installateur Windows
+name: Releases Windows & Ubuntu Linux
 
 on:
   push:
@@ -37,23 +37,72 @@ jobs:
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
 
-      - name: Compiler et créer l'installateur
+      - name: Compiler et créer l'installateur Windows
         shell: pwsh
         run: |
           flutter pub get
           powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 
-      - name: Publier la version
+      - name: Exporter l'installateur Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: DawalPDF-Windows-Setup
+          path: dist/DawalPDF-Setup-*.exe
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dépendances système Ubuntu (GTK3, CMake, Ninja, Clang)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev dpkg-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.2"
+          channel: stable
+          cache: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust -> target
+            core -> target
+
+      - name: Compiler et créer le paquet Ubuntu (.deb)
+        run: |
+          chmod +x rust_builder/cargokit/run_build_tool.sh installer/build-deb.sh
+          flutter config --enable-linux-desktop
+          flutter pub get
+          flutter build linux --release
+          bash installer/build-deb.sh
+
+      - name: Exporter le paquet Ubuntu (.deb)
+        uses: actions/upload-artifact@v4
+        with:
+          name: DawalPDF-Ubuntu-deb
+          path: dist/dawal-pdf_*_amd64.deb
+
+  release:
+    needs: [windows, linux]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Publier la release Windows & Ubuntu Linux
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
         with:
           name: Dawal PDF ${{ github.ref_name }}
-          files: dist/DawalPDF-Setup-*.exe
+          files: release-files/*
           generate_release_notes: true
-
-      - name: Garder l'installateur (lancement manuel)
-        uses: actions/upload-artifact@v4
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        with:
-          name: DawalPDF-Setup
-          path: dist/DawalPDF-Setup-*.exe

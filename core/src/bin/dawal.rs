@@ -15,6 +15,7 @@
 //!                 [--no-copy] [--no-modify] [--no-annotate] [--no-assemble]   (AES-256)
 //!   dawal unprotect fichier.pdf sortie.pdf MDP
 //!   dawal security fichier.pdf [MDP]
+//!   dawal compress fichier.pdf sortie.pdf [--sans-perte|--equilibre|--maximum] [--sans-metadonnees]
 
 use dawal_core::*;
 use std::process::ExitCode;
@@ -234,6 +235,28 @@ fn run(args: &[String]) -> Result<()> {
                 );
                 println!("{} page(s)", doc.page_count());
             }
+        }
+        Some("compress") => {
+            let input = args.get(1).ok_or_else(usage)?;
+            let out = args.get(2).ok_or_else(usage)?;
+            let level = if args.iter().any(|a| a == "--sans-perte") {
+                CompressLevel::Lossless
+            } else if args.iter().any(|a| a == "--maximum") {
+                CompressLevel::Strong
+            } else {
+                CompressLevel::Balanced
+            };
+            let strip_metadata = args.iter().any(|a| a == "--sans-metadonnees");
+            let report = compress_pdf(input, out, &CompressOptions { level, strip_metadata })?;
+            println!(
+                "{} → {} (-{:.1} %, {} image(s) optimisée(s), {} doublon(s), {} flux)",
+                report.original_bytes,
+                report.compressed_bytes,
+                report.saved_percent(),
+                report.images_optimized,
+                report.duplicates_removed,
+                report.streams_recompressed
+            );
         }
         _ => return Err(usage()),
     }

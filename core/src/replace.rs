@@ -235,6 +235,9 @@ pub(crate) struct FontInfo<'a> {
     /// Largeurs des polices CID (tableau /W), en millièmes d'em.
     cid_widths: HashMap<u32, f32>,
     default_cid_width: f32,
+    /// Facteur de conversion des largeurs de glyphe vers l'espace texte : `1/1000` pour les
+    /// polices standard/Type0, ou `FontMatrix[0]` pour les polices Type3 (ISO 32000, 9.6.5).
+    glyph_scale: f64,
     pub(crate) fallback: Fallback,
     /// Description de la police pour la retrouver parmi les polices installées.
     request: Option<FontRequest>,
@@ -314,20 +317,43 @@ fn load_fonts<'a>(doc: &'a Document, page_id: ObjectId) -> Result<BTreeMap<Vec<u
             1
         };
         let base = font.get(b"BaseFont").and_then(Object::as_name).unwrap_or(b"");
-        let subset = base.len() > 7 && base[6] == b'+' && base[..6].iter().all(u8::is_ascii_uppercase);
+        let is_type3 = subtype == b"Type3";
+        let subset = is_type3 || (base.len() > 7 && base[6] == b'+' && base[..6].iter().all(u8::is_ascii_uppercase));
         let first_char = font.get(b"FirstChar").and_then(Object::as_i64).unwrap_or(0);
+        let to_f32 = |o: &Object| o.as_float().ok().or_else(|| o.as_i64().ok().map(|i| i as f32));
         let widths = font
             .get_deref(b"Widths", doc)
             .and_then(Object::as_array)
-            .map(|a| a.iter().map(|w| w.as_float().unwrap_or(0.0)).collect())
+            .map(|a| a.iter().map(|w| to_f32(w).unwrap_or(0.0)).collect())
             .unwrap_or_default();
         let missing_width = font
             .get_deref(b"FontDescriptor", doc)
             .and_then(Object::as_dict)
-            .and_then(|d| d.get(b"MissingWidth"))
-            .and_then(Object::as_float)
+            .ok()
+            .and_then(|d| d.get(b"MissingWidth").ok())
+            .and_then(to_f32)
             .unwrap_or(0.0);
+        let glyph_scale = if is_type3 {
+            font.get_deref(b"FontMatrix", doc)
+                .and_then(Object::as_array)
+                .ok()
+                .and_then(|m| Some(m.first().and_then(num)?.hypot(m.get(1).and_then(num).unwrap_or(0.0))))
+                .filter(|&s| s > 0.0)
+                .unwrap_or(0.001)
+        } else {
+            0.001
+        };
         let (cid_widths, default_cid_width) = if code_len == 2 { cid_widths(doc, font) } else { (HashMap::new(), 1000.0) };
+        let base_fb = Fallback::for_base_font(&String::from_utf8_lossy(base));
+        let request = FontRequest::from_pdf_font(doc, font);
+        let fallback = match &request {
+            Some(req) => Fallback {
+                family: req.family_code(),
+                bold: req.is_bold() || base_fb.bold,
+                italic: req.is_italic() || base_fb.italic,
+            },
+            None => base_fb,
+        };
         out.insert(
             name,
             FontInfo {
@@ -339,8 +365,9 @@ fn load_fonts<'a>(doc: &'a Document, page_id: ObjectId) -> Result<BTreeMap<Vec<u
                 missing_width,
                 cid_widths,
                 default_cid_width,
-                fallback: Fallback::for_base_font(&String::from_utf8_lossy(base)),
-                request: FontRequest::from_pdf_font(doc, font),
+                glyph_scale,
+                fallback,
+                request,
             },
         );
     }
@@ -363,9 +390,10 @@ fn cid_widths(doc: &Document, font: &Dictionary) -> (HashMap<u32, f32>, f32) {
     else {
         return (map, 1000.0);
     };
-    let dw = desc.get(b"DW").and_then(Object::as_float).unwrap_or(1000.0);
+    let num_f32 = |o: &Object| o.as_float().ok().or_else(|| o.as_i64().ok().map(|i| i as f32));
+    let dw = desc.get(b"DW").ok().and_then(num_f32).unwrap_or(1000.0);
     if let Ok(w) = desc.get_deref(b"W", doc).and_then(Object::as_array) {
-        let num = |o: &Object| o.as_float().ok().or_else(|| o.as_i64().ok().map(|i| i as f32));
+        let num = num_f32;
         let mut i = 0;
         while i < w.len() {
             let Some(first) = w[i].as_i64().ok() else { break };
@@ -545,9 +573,9 @@ fn unit_advance(u: &Unit, info: &FontInfo<'_>, size: f64, tc: f64, tw: f64, th: 
             .split_codes(bytes)
             .into_iter()
             .map(|c| {
-                let w = info.width(c).unwrap_or(500.0) as f64;
+                let w_em = info.width(c).map(|w| w as f64 * info.glyph_scale).unwrap_or(0.5);
                 let word = if info.code_len == 1 && c == [32] { tw } else { 0.0 };
-                (w / 1000.0 * size + tc + word) * th
+                (w_em * size + tc + word) * th
             })
             .sum(),
         Unit::Kern(k) => -(*k as f64) / 1000.0 * size * th,

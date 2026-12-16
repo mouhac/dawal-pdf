@@ -147,3 +147,25 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 Produit `dist\DawalPDF-Setup-<version>.exe` : assistant en français, installation sans droits
 administrateur dans `%LOCALAPPDATA%\Programs\Dawal PDF`, raccourcis menu Démarrer et Bureau,
 « Ouvrir avec » pour les .pdf, désinstallation depuis Paramètres > Applications.
+
+## Version Linux Ubuntu (.deb)
+
+Chaque publication sur GitHub (ou déclenchement manuel dans **Actions → Releases Windows & Ubuntu Linux**)
+compile automatiquement le paquet Ubuntu `dawal-pdf_<version>_amd64.deb`.
+
+### Installer sur Ubuntu
+```bash
+sudo apt install ./dawal-pdf_*_amd64.deb
+```
+
+Le paquet installe Dawal PDF dans `/opt/dawal-pdf`, ajoute la commande `dawal-pdf`, l'icône dans
+le lanceur d'applications et l'association `.pdf`. Dans **Préférences → Définir par défaut**,
+Dawal configure automatiquement `xdg-mime` pour devenir le lecteur PDF par défaut.
+
+### Compiler soi-même sur Ubuntu
+```bash
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev dpkg-dev
+flutter config --enable-linux-desktop
+flutter pub get
+bash installer/build-deb.sh
+```

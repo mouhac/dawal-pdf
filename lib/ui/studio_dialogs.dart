@@ -1,0 +1,1137 @@
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:file_selector/file_selector.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../app/theme.dart';
+import 'studio_models.dart';
+
+/// Résultat du constructeur de tableau.
+class TableBuilderResult {
+  const TableBuilderResult({required this.draft, required this.placeInteractive});
+  final TableDraft draft;
+  final bool placeInteractive;
+}
+
+class _TablePreset {
+  const _TablePreset({
+    required this.name,
+    required this.headerBg,
+    required this.headerText,
+    required this.zebraBg,
+    required this.borderColor,
+  });
+  final String name;
+  final int headerBg;
+  final int headerText;
+  final int zebraBg;
+  final int borderColor;
+}
+
+const _tablePresets = <_TablePreset>[
+  _TablePreset(
+    name: 'Marine',
+    headerBg: 0x1E3A5F,
+    headerText: 0xFFFFFF,
+    zebraBg: 0xF1F5F9,
+    borderColor: 0x94A3B8,
+  ),
+  _TablePreset(
+    name: 'Corail',
+    headerBg: 0xE5483B,
+    headerText: 0xFFFFFF,
+    zebraBg: 0xFEF2F2,
+    borderColor: 0xFCA5A5,
+  ),
+  _TablePreset(
+    name: 'Ardoise',
+    headerBg: 0x334155,
+    headerText: 0xFFFFFF,
+    zebraBg: 0xF8FAFC,
+    borderColor: 0xCBD5E1,
+  ),
+  _TablePreset(
+    name: 'Émeraude',
+    headerBg: 0x0F766E,
+    headerText: 0xFFFFFF,
+    zebraBg: 0xF0FDFA,
+    borderColor: 0x99F6E4,
+  ),
+  _TablePreset(
+    name: 'Minimal',
+    headerBg: 0xF1F5F9,
+    headerText: 0x111827,
+    zebraBg: 0xFFFFFF,
+    borderColor: 0xCBD5E1,
+  ),
+];
+
+/// Ouvre le constructeur interactif de tableau (lignes, colonnes, style, cellules éditables).
+Future<TableBuilderResult?> showTableBuilderDialog(
+  BuildContext context, {
+  required List<String> fonts,
+  TableDraft? initial,
+  double maxPageWidthPt = 500.0,
+}) {
+  return showDialog<TableBuilderResult>(
+    context: context,
+    builder: (_) => _TableBuilderDialog(
+      fonts: fonts,
+      initial: initial,
+      maxPageWidthPt: maxPageWidthPt,
+    ),
+  );
+}
+
+class _TableBuilderDialog extends StatefulWidget {
+  const _TableBuilderDialog({
+    required this.fonts,
+    required this.initial,
+    required this.maxPageWidthPt,
+  });
+
+  final List<String> fonts;
+  final TableDraft? initial;
+  final double maxPageWidthPt;
+
+  @override
+  State<_TableBuilderDialog> createState() => _TableBuilderDialogState();
+}
+
+class _TableBuilderDialogState extends State<_TableBuilderDialog> {
+  late List<List<TextEditingController>> _grid;
+  late bool _headerRow;
+  late bool _zebra;
+  late int _headerBg;
+  late int _headerText;
+  late int _zebraBg;
+  late int _borderColor;
+  late String _fontFamily;
+  late double _fontSize;
+  late bool _bold;
+  late bool _italic;
+  late bool _underline;
+  late double _widthPt;
+
+  @override
+  void initState() {
+    super.initState();
+    final init = widget.initial;
+    _headerRow = init?.headerRow ?? true;
+    _zebra = init == null ? true : init.zebraBg != null;
+    _headerBg = init?.headerBg ?? _tablePresets.first.headerBg;
+    _headerText = init?.headerTextColor ?? _tablePresets.first.headerText;
+    _zebraBg = init?.zebraBg ?? _tablePresets.first.zebraBg;
+    _borderColor = init?.borderColor ?? _tablePresets.first.borderColor;
+    _fontFamily = init?.fontFamily ?? (widget.fonts.isNotEmpty ? widget.fonts.first : 'Arial');
+    _fontSize = init?.fontSize ?? 11.0;
+    _bold = init?.bold ?? false;
+    _italic = init?.italic ?? false;
+    _underline = init?.underline ?? false;
+    _widthPt = (init?.widthPt ?? (widget.maxPageWidthPt * 0.84)).clamp(160.0, widget.maxPageWidthPt);
+
+    if (init != null && init.rows.isNotEmpty) {
+      _grid = [
+        for (final row in init.rows) [for (final cell in row) TextEditingController(text: cell)],
+      ];
+    } else {
+      _grid = [
+        [
+          TextEditingController(text: 'Colonne 1'),
+          TextEditingController(text: 'Colonne 2'),
+          TextEditingController(text: 'Colonne 3'),
+        ],
+        [
+          TextEditingController(text: 'Élément A'),
+          TextEditingController(text: 'Détail'),
+          TextEditingController(text: '100'),
+        ],
+        [
+          TextEditingController(text: 'Élément B'),
+          TextEditingController(text: 'Détail'),
+          TextEditingController(text: '200'),
+        ],
+        [
+          TextEditingController(text: 'Total'),
+          TextEditingController(text: ''),
+          TextEditingController(text: '300'),
+        ],
+      ];
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final row in _grid) {
+      for (final c in row) {
+        c.dispose();
+      }
+    }
+    super.dispose();
+  }
+
+  int get _rows => _grid.length;
+  int get _cols => _grid.isEmpty ? 0 : _grid.first.length;
+
+  void _addRow() {
+    if (_rows >= 25) return;
+    setState(() {
+      _grid.add([for (var c = 0; c < _cols; c++) TextEditingController()]);
+    });
+  }
+
+  void _removeRow() {
+    if (_rows <= 1) return;
+    setState(() {
+      final removed = _grid.removeLast();
+      for (final c in removed) {
+        c.dispose();
+      }
+    });
+  }
+
+  void _addCol() {
+    if (_cols >= 10) return;
+    setState(() {
+      for (var r = 0; r < _rows; r++) {
+        _grid[r].add(TextEditingController(text: r == 0 && _headerRow ? 'Colonne ${_cols + 1}' : ''));
+      }
+    });
+  }
+
+  void _removeCol() {
+    if (_cols <= 1) return;
+    setState(() {
+      for (final row in _grid) {
+        row.removeLast().dispose();
+      }
+    });
+  }
+
+  TableDraft _buildDraft() => TableDraft(
+        rows: [
+          for (final row in _grid) [for (final c in row) c.text],
+        ],
+        headerRow: _headerRow,
+        headerBg: _headerBg,
+        headerTextColor: _headerText,
+        cellBg: 0xFFFFFF,
+        zebraBg: _zebra ? _zebraBg : null,
+        borderColor: _borderColor,
+        borderWidth: 0.75,
+        fontFamily: _fontFamily,
+        fontSize: _fontSize,
+        textColor: 0x111827,
+        bold: _bold,
+        italic: _italic,
+        underline: _underline,
+        cellPadding: 6.0,
+        widthPt: _widthPt,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DawalPalette.of(context);
+    final fontOptions = widget.fonts.contains(_fontFamily) ? widget.fonts : [_fontFamily, ...widget.fonts];
+
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 860, maxHeight: 680),
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(LucideIcons.table2, color: DawalColors.brand, size: 22),
+                  const SizedBox(width: 10),
+                  const Text(
+                    'Créer et insérer un tableau',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                  ),
+                  const Spacer(),
+                  IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(LucideIcons.x)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              // Barre de configuration du tableau
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: palette.surfaceHigh,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: palette.border),
+                ),
+                child: Wrap(
+                  spacing: 16,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _StepperChip(label: 'Lignes', value: _rows, onMinus: _removeRow, onPlus: _addRow),
+                    _StepperChip(label: 'Colonnes', value: _cols, onMinus: _removeCol, onPlus: _addCol),
+                    // Styles / Thèmes de tableau
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Style : ', style: TextStyle(fontSize: 12.5, color: palette.muted)),
+                        for (final p in _tablePresets)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: Tooltip(
+                              message: p.name,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () => setState(() {
+                                  _headerBg = p.headerBg;
+                                  _headerText = p.headerText;
+                                  _zebraBg = p.zebraBg;
+                                  _borderColor = p.borderColor;
+                                }),
+                                child: Container(
+                                  width: 22,
+                                  height: 22,
+                                  decoration: BoxDecoration(
+                                    color: Color(0xFF000000 | p.headerBg),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: _headerBg == p.headerBg ? DawalColors.brand : palette.border,
+                                      width: _headerBg == p.headerBg ? 2.5 : 1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    // En-tête et zébrage
+                    FilterChip(
+                      label: const Text('En-tête'),
+                      selected: _headerRow,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (v) => setState(() => _headerRow = v),
+                    ),
+                    FilterChip(
+                      label: const Text('Zébrage'),
+                      selected: _zebra,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (v) => setState(() => _zebra = v),
+                    ),
+                    // Police + taille + B/I/U
+                    DropdownButton<String>(
+                      value: _fontFamily,
+                      isDense: true,
+                      underline: const SizedBox.shrink(),
+                      items: [
+                        for (final f in fontOptions.take(30))
+                          DropdownMenuItem(value: f, child: Text(f, style: const TextStyle(fontSize: 13))),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _fontFamily = v);
+                      },
+                    ),
+                    DropdownButton<double>(
+                      value: _fontSize,
+                      isDense: true,
+                      underline: const SizedBox.shrink(),
+                      items: [
+                        for (final s in const [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0])
+                          DropdownMenuItem(value: s, child: Text('${s.toInt()} pt')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _fontSize = v);
+                      },
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _MiniToggle(
+                          tooltip: 'Gras',
+                          active: _bold,
+                          onTap: () => setState(() => _bold = !_bold),
+                          child: const Text('B', style: TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                        _MiniToggle(
+                          tooltip: 'Italique',
+                          active: _italic,
+                          onTap: () => setState(() => _italic = !_italic),
+                          child: const Text('I', style: TextStyle(fontStyle: FontStyle.italic, fontWeight: FontWeight.w600)),
+                        ),
+                        _MiniToggle(
+                          tooltip: 'Souligné',
+                          active: _underline,
+                          onTap: () => setState(() => _underline = !_underline),
+                          child: const Text(
+                            'U',
+                            style: TextStyle(decoration: TextDecoration.underline, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              // Grille interactive éditable
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: palette.border),
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(14),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 740),
+                        child: Table(
+                          border: TableBorder.all(color: Color(0xFF000000 | _borderColor), width: 1),
+                          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                          children: [
+                            for (var r = 0; r < _rows; r++)
+                              TableRow(
+                                decoration: BoxDecoration(
+                                  color: _headerRow && r == 0
+                                      ? Color(0xFF000000 | _headerBg)
+                                      : (_zebra && r.isEven ? Color(0xFF000000 | _zebraBg) : Colors.white),
+                                ),
+                                children: [
+                                  for (var c = 0; c < _cols; c++)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      child: TextField(
+                                        controller: _grid[r][c],
+                                        maxLines: null,
+                                        style: TextStyle(
+                                          fontSize: (_fontSize + 1.5).clamp(11.0, 17.0),
+                                          fontWeight: (_headerRow && r == 0) || _bold ? FontWeight.w700 : FontWeight.w400,
+                                          fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
+                                          decoration: _underline ? TextDecoration.underline : TextDecoration.none,
+                                          color: _headerRow && r == 0
+                                              ? Color(0xFF000000 | _headerText)
+                                              : const Color(0xFF111827),
+                                        ),
+                                        decoration: InputDecoration.collapsed(
+                                          hintText: r == 0 && _headerRow ? 'En-tête' : 'Cellule…',
+                                          hintStyle: TextStyle(
+                                            color: (_headerRow && r == 0
+                                                    ? Color(0xFF000000 | _headerText)
+                                                    : const Color(0xFF94A3B8))
+                                                .withValues(alpha: 0.55),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Text(
+                    'Largeur : ${_widthPt.round()} pt',
+                    style: TextStyle(fontSize: 12.5, color: palette.muted),
+                  ),
+                  SizedBox(
+                    width: 150,
+                    child: Slider(
+                      value: _widthPt,
+                      min: 160,
+                      max: math.max(200, widget.maxPageWidthPt),
+                      onChanged: (v) => setState(() => _widthPt = v),
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Annuler'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.pop(
+                      context,
+                      TableBuilderResult(draft: _buildDraft(), placeInteractive: true),
+                    ),
+                    icon: const Icon(LucideIcons.mousePointerClick, size: 17),
+                    label: const Text('Placer à la souris'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: () => Navigator.pop(
+                      context,
+                      TableBuilderResult(draft: _buildDraft(), placeInteractive: false),
+                    ),
+                    icon: const Icon(LucideIcons.check, size: 17),
+                    label: const Text('Insérer sur la page'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StepperChip extends StatelessWidget {
+  const _StepperChip({
+    required this.label,
+    required this.value,
+    required this.onMinus,
+    required this.onPlus,
+  });
+  final String label;
+  final int value;
+  final VoidCallback onMinus;
+  final VoidCallback onPlus;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DawalPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: palette.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('$label : ', style: TextStyle(fontSize: 12.5, color: palette.muted)),
+          IconButton(
+            onPressed: onMinus,
+            icon: const Icon(LucideIcons.minus, size: 14),
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+          ),
+          Text('$value', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+          IconButton(
+            onPressed: onPlus,
+            icon: const Icon(LucideIcons.plus, size: 14),
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniToggle extends StatelessWidget {
+  const _MiniToggle({required this.tooltip, required this.active, required this.onTap, required this.child});
+  final String tooltip;
+  final bool active;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        child: Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? DawalColors.brand.withValues(alpha: 0.18) : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+            border: active ? Border.all(color: DawalColors.brand) : null,
+          ),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: active ? DawalColors.brand : null, fontSize: 13.5),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ===========================================================================
+// Atelier de signature (Dessiner / Saisir / Importer une image)
+// ===========================================================================
+
+/// Ouvre l'atelier « Signer » (dessiner à la souris, saisir son nom ou importer une image).
+Future<SavedSignature?> showSignatureStudioDialog(
+  BuildContext context, {
+  required List<SavedSignature> savedSignatures,
+  required ValueChanged<String> onDeleteSaved,
+}) {
+  return showDialog<SavedSignature>(
+    context: context,
+    builder: (_) => _SignatureStudioDialog(
+      savedSignatures: savedSignatures,
+      onDeleteSaved: onDeleteSaved,
+    ),
+  );
+}
+
+class _SignatureStudioDialog extends StatefulWidget {
+  const _SignatureStudioDialog({
+    required this.savedSignatures,
+    required this.onDeleteSaved,
+  });
+
+  final List<SavedSignature> savedSignatures;
+  final ValueChanged<String> onDeleteSaved;
+
+  @override
+  State<_SignatureStudioDialog> createState() => _SignatureStudioDialogState();
+}
+
+class _SignatureStudioDialogState extends State<_SignatureStudioDialog> {
+  SignatureKind _mode = SignatureKind.drawn;
+  int _color = 0x1D4ED8; // Bleu stylo classique
+  double _strokeWidth = 2.6;
+
+  // Mode Dessiner
+  final List<List<Offset>> _strokes = [];
+  List<Offset>? _currentStroke;
+  Size _padSize = const Size(560, 180);
+
+  // Mode Saisir
+  final _nameCtrl = TextEditingController();
+  String _typedFont = 'Times New Roman';
+
+  // Mode Image
+  String? _imagePath;
+
+  late List<SavedSignature> _saved;
+
+  static const _sigColors = [0x111827, 0x1D4ED8, 0xDC2626, 0x0F766E, 0x7C3AED];
+
+  @override
+  void initState() {
+    super.initState();
+    _saved = List.of(widget.savedSignatures);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  bool get _canSave => switch (_mode) {
+        SignatureKind.drawn => _strokes.any((s) => s.isNotEmpty),
+        SignatureKind.typed => _nameCtrl.text.trim().isNotEmpty,
+        SignatureKind.image => _imagePath != null && _imagePath!.isNotEmpty,
+      };
+
+  Future<void> _pickImage() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp']),
+      ],
+    );
+    if (file != null && mounted) {
+      setState(() => _imagePath = file.path);
+    }
+  }
+
+  SavedSignature _buildSignature() {
+    final id = 'sig_${DateTime.now().microsecondsSinceEpoch}';
+    switch (_mode) {
+      case SignatureKind.drawn:
+        var minX = double.infinity;
+        var maxX = double.negativeInfinity;
+        var minY = double.infinity;
+        var maxY = double.negativeInfinity;
+        for (final s in _strokes) {
+          for (final p in s) {
+            if (p.dx < minX) minX = p.dx;
+            if (p.dx > maxX) maxX = p.dx;
+            if (p.dy < minY) minY = p.dy;
+            if (p.dy > maxY) maxY = p.dy;
+          }
+        }
+        final w = math.max(12.0, maxX - minX);
+        final h = math.max(12.0, maxY - minY);
+        final norm = [
+          for (final s in _strokes)
+            if (s.isNotEmpty) [for (final p in s) Offset((p.dx - minX) / w, (p.dy - minY) / h)],
+        ];
+        return SavedSignature(
+          id: id,
+          label: 'Signature manuscrite',
+          kind: SignatureKind.drawn,
+          color: _color,
+          strokes: norm,
+          strokeWidth: _strokeWidth,
+          aspectRatio: (w / h).clamp(0.8, 5.0),
+        );
+      case SignatureKind.typed:
+        final txt = _nameCtrl.text.trim();
+        return SavedSignature(
+          id: id,
+          label: txt,
+          kind: SignatureKind.typed,
+          color: _color,
+          typedText: txt,
+          fontFamily: _typedFont,
+          aspectRatio: (txt.length * 0.55).clamp(1.8, 6.0),
+        );
+      case SignatureKind.image:
+        final path = _imagePath!;
+        final name = path.split(RegExp(r'[\\/]')).last;
+        return SavedSignature(
+          id: id,
+          label: name,
+          kind: SignatureKind.image,
+          color: _color,
+          imagePath: path,
+          aspectRatio: 2.5,
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DawalPalette.of(context);
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 680, maxHeight: 600),
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(LucideIcons.signature, color: DawalColors.brand, size: 22),
+                  const SizedBox(width: 10),
+                  const Text(
+                    'Créer ou choisir une signature',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                  ),
+                  const Spacer(),
+                  IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(LucideIcons.x)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<SignatureKind>(
+                segments: const [
+                  ButtonSegment(value: SignatureKind.drawn, icon: Icon(LucideIcons.penTool), label: Text('Dessiner')),
+                  ButtonSegment(value: SignatureKind.typed, icon: Icon(LucideIcons.type), label: Text('Saisir')),
+                  ButtonSegment(value: SignatureKind.image, icon: Icon(LucideIcons.image), label: Text('Image')),
+                ],
+                selected: {_mode},
+                onSelectionChanged: (s) => setState(() => _mode = s.first),
+              ),
+              const SizedBox(height: 14),
+              if (_mode != SignatureKind.image)
+                Row(
+                  children: [
+                    Text('Encre : ', style: TextStyle(fontSize: 13, color: palette.muted)),
+                    for (final c in _sigColors)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => setState(() => _color = c),
+                          child: Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: Color(0xFF000000 | c),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: _color == c ? DawalColors.brand : palette.border,
+                                width: _color == c ? 2.5 : 1,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_mode == SignatureKind.drawn) ...[
+                      const Spacer(),
+                      Text('Trait : ', style: TextStyle(fontSize: 13, color: palette.muted)),
+                      SizedBox(
+                        width: 100,
+                        child: Slider(
+                          value: _strokeWidth,
+                          min: 1.2,
+                          max: 6.0,
+                          onChanged: (v) => setState(() => _strokeWidth = v),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: _strokes.isEmpty ? null : () => setState(() => _strokes.clear()),
+                        icon: const Icon(LucideIcons.eraser, size: 16),
+                        label: const Text('Effacer'),
+                      ),
+                    ],
+                  ],
+                ),
+              const SizedBox(height: 10),
+              // Zone principale de création
+              Expanded(
+                child: switch (_mode) {
+                  SignatureKind.drawn => _buildDrawPad(palette),
+                  SignatureKind.typed => _buildTypedPad(palette),
+                  SignatureKind.image => _buildImagePad(palette),
+                },
+              ),
+              if (_saved.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text('Signatures enregistrées (clic pour utiliser)', style: TextStyle(fontSize: 12.5, color: palette.muted)),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 64,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _saved.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, i) {
+                      final sig = _saved[i];
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => Navigator.pop(context, sig),
+                        child: Container(
+                          width: 150,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: palette.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(child: SignaturePreview(signature: sig)),
+                              IconButton(
+                                tooltip: 'Supprimer',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                                icon: const Icon(LucideIcons.trash2, size: 14, color: Colors.black54),
+                                onPressed: () {
+                                  widget.onDeleteSaved(sig.id);
+                                  setState(() => _saved.removeAt(i));
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annuler')),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: _canSave ? () => Navigator.pop(context, _buildSignature()) : null,
+                    icon: const Icon(LucideIcons.check, size: 17),
+                    label: const Text('Utiliser cette signature'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDrawPad(DawalPalette palette) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _padSize = constraints.biggest;
+        return Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: palette.border, width: 1.5),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: Stack(
+              children: [
+                // Ligne de base discrète pour guider la signature
+                Positioned(
+                  left: 28,
+                  right: 28,
+                  bottom: 42,
+                  child: Container(height: 1, color: const Color(0xFFE2E8F0)),
+                ),
+                if (_strokes.isEmpty)
+                  const Center(
+                    child: Text(
+                      'Dessinez votre signature ici à la souris ou au stylet',
+                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+                    ),
+                  ),
+                Positioned.fill(
+                  child: GestureDetector(
+                    onPanStart: (d) {
+                      final p = _clampToPad(d.localPosition);
+                      setState(() {
+                        _currentStroke = [p];
+                        _strokes.add(_currentStroke!);
+                      });
+                    },
+                    onPanUpdate: (d) {
+                      final cur = _currentStroke;
+                      if (cur == null) return;
+                      final p = _clampToPad(d.localPosition);
+                      if (cur.isEmpty || (cur.last - p).distance >= 1.5) {
+                        setState(() => cur.add(p));
+                      }
+                    },
+                    onPanEnd: (_) => _currentStroke = null,
+                    child: CustomPaint(
+                      painter: _RawStrokesPainter(
+                        strokes: _strokes,
+                        color: Color(0xFF000000 | _color),
+                        strokeWidth: _strokeWidth,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Offset _clampToPad(Offset p) => Offset(
+        p.dx.clamp(4.0, math.max(4.0, _padSize.width - 4.0)),
+        p.dy.clamp(4.0, math.max(4.0, _padSize.height - 4.0)),
+      );
+
+  Widget _buildTypedPad(DawalPalette palette) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _nameCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Votre nom ou vos initiales',
+                  hintText: 'Ex. M. Diop',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            const SizedBox(width: 12),
+            DropdownButton<String>(
+              value: _typedFont,
+              items: const [
+                DropdownMenuItem(value: 'Times New Roman', child: Text('Élégante (Serif)')),
+                DropdownMenuItem(value: 'Palatino', child: Text('Calligraphie (Palatino)')),
+                DropdownMenuItem(value: 'Arial', child: Text('Moderne (Sans)')),
+                DropdownMenuItem(value: 'Courier New', child: Text('Machine à écrire')),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _typedFont = v);
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Expanded(
+          child: Container(
+            alignment: Alignment.center,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: palette.border),
+            ),
+            child: Text(
+              _nameCtrl.text.trim().isEmpty ? 'Aperçu de votre signature' : _nameCtrl.text.trim(),
+              style: TextStyle(
+                fontFamily: _typedFont,
+                fontSize: 36,
+                fontStyle: FontStyle.italic,
+                fontWeight: FontWeight.w600,
+                color: _nameCtrl.text.trim().isEmpty ? const Color(0xFF94A3B8) : Color(0xFF000000 | _color),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildImagePad(DawalPalette palette) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: palette.border),
+      ),
+      child: _imagePath == null
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(LucideIcons.imagePlus, size: 48, color: Color(0xFF94A3B8)),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Importez une image de votre signature (PNG transparent conseillé)',
+                    style: TextStyle(color: Color(0xFF475569)),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: _pickImage,
+                    icon: const Icon(LucideIcons.folderOpen, size: 17),
+                    label: const Text('Choisir une image…'),
+                  ),
+                ],
+              ),
+            )
+          : Stack(
+              children: [
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Image.file(File(_imagePath!), fit: BoxFit.contain),
+                  ),
+                ),
+                Positioned(
+                  right: 10,
+                  top: 10,
+                  child: OutlinedButton.icon(
+                    onPressed: _pickImage,
+                    icon: const Icon(LucideIcons.refreshCw, size: 15),
+                    label: const Text('Changer'),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class _RawStrokesPainter extends CustomPainter {
+  const _RawStrokesPainter({
+    required this.strokes,
+    required this.color,
+    required this.strokeWidth,
+  });
+
+  final List<List<Offset>> strokes;
+  final Color color;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    for (final s in strokes) {
+      if (s.isEmpty) continue;
+      if (s.length == 1) {
+        canvas.drawCircle(s.first, strokeWidth / 2, paint..style = PaintingStyle.fill);
+        paint.style = PaintingStyle.stroke;
+        continue;
+      }
+      final path = Path()..moveTo(s.first.dx, s.first.dy);
+      for (var i = 1; i < s.length; i++) {
+        path.lineTo(s[i].dx, s[i].dy);
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RawStrokesPainter old) => true;
+}
+
+/// Petit aperçu visuel d'une [SavedSignature] (utilisé dans le panneau latéral et la liste).
+class SignaturePreview extends StatelessWidget {
+  const SignaturePreview({super.key, required this.signature});
+  final SavedSignature signature;
+
+  @override
+  Widget build(BuildContext context) {
+    switch (signature.kind) {
+      case SignatureKind.drawn:
+        return CustomPaint(
+          painter: _NormalizedSignaturePainter(signature),
+          child: const SizedBox.expand(),
+        );
+      case SignatureKind.typed:
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            signature.typedText,
+            style: TextStyle(
+              fontFamily: signature.fontFamily,
+              fontSize: 22,
+              fontStyle: FontStyle.italic,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF000000 | signature.color),
+            ),
+          ),
+        );
+      case SignatureKind.image:
+        final file = File(signature.imagePath);
+        if (!file.existsSync()) {
+          return const Center(child: Icon(LucideIcons.imageOff, size: 18, color: Colors.black38));
+        }
+        return Image.file(file, fit: BoxFit.contain);
+    }
+  }
+}
+
+class _NormalizedSignaturePainter extends CustomPainter {
+  const _NormalizedSignaturePainter(this.sig);
+  final SavedSignature sig;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Color(0xFF000000 | sig.color)
+      ..strokeWidth = (sig.strokeWidth * 0.75).clamp(1.2, 3.5)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    const pad = 4.0;
+    final w = math.max(1.0, size.width - pad * 2);
+    final h = math.max(1.0, size.height - pad * 2);
+    for (final s in sig.strokes) {
+      if (s.isEmpty) continue;
+      final path = Path()..moveTo(pad + s.first.dx * w, pad + s.first.dy * h);
+      for (var i = 1; i < s.length; i++) {
+        path.lineTo(pad + s[i].dx * w, pad + s[i].dy * h);
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _NormalizedSignaturePainter old) => old.sig != sig;
+}

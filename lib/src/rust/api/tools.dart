@@ -8,6 +8,79 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `paths`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`
+
+/// Compresse `input` vers `output` selon `level` et `strip_metadata`.
+Future<CompressReportDto> compressPdf({
+  required String input,
+  required String output,
+  required CompressPreset level,
+  required bool stripMetadata,
+}) => RustLib.instance.api.crateApiToolsCompressPdf(
+  input: input,
+  output: output,
+  level: level,
+  stripMetadata: stripMetadata,
+);
+
+/// Réorganise, supprime, pivote, duplique, extrait ou insère des pages vers `output`.
+/// Renvoie le nombre de pages écrites.
+Future<int> organizePdf({
+  required List<String> sources,
+  required List<OrganizePageItemDto> pages,
+  required String output,
+}) => RustLib.instance.api.crateApiToolsOrganizePdf(
+  sources: sources,
+  pages: pages,
+  output: output,
+);
+
+/// Crée un PDF à partir d'images (PNG, JPEG, WebP, BMP). Renvoie le nombre de pages créées.
+Future<int> createPdfFromImages({
+  required List<String> imagePaths,
+  required String output,
+  required CreatePageFormatDto format,
+  required CreateOrientationDto orientation,
+  required double marginPt,
+}) => RustLib.instance.api.crateApiToolsCreatePdfFromImages(
+  imagePaths: imagePaths,
+  output: output,
+  format: format,
+  orientation: orientation,
+  marginPt: marginPt,
+);
+
+/// Crée un PDF de pages vierges. Renvoie le nombre de pages créées.
+Future<int> createBlankPdf({
+  required String output,
+  required int pageCount,
+  required CreatePageFormatDto format,
+  required bool landscape,
+}) => RustLib.instance.api.crateApiToolsCreateBlankPdf(
+  output: output,
+  pageCount: pageCount,
+  format: format,
+  landscape: landscape,
+);
+
+/// Crée un PDF mis en page depuis un titre facultatif et un texte. Renvoie le nombre de pages créées.
+Future<int> createPdfFromText({
+  required String output,
+  String? title,
+  required String body,
+  required CreatePageFormatDto format,
+  required bool landscape,
+  required double fontSize,
+  required double marginPt,
+}) => RustLib.instance.api.crateApiToolsCreatePdfFromText(
+  output: output,
+  title: title,
+  body: body,
+  format: format,
+  landscape: landscape,
+  fontSize: fontSize,
+  marginPt: marginPt,
+);
 
 /// Fusionne `inputs` (dans l'ordre) vers `output`. Renvoie le nombre de pages produites.
 Future<int> mergePdfs({required List<String> inputs, required String output}) =>
@@ -41,3 +114,104 @@ String? validateRanges({required String ranges, required int pageCount}) =>
       ranges: ranges,
       pageCount: pageCount,
     );
+
+/// Niveau de compression PDF.
+enum CompressPreset {
+  /// Sans perte : aucune altération des images ni du texte.
+  lossless,
+
+  /// Équilibré : images ramenées à 150 DPI, JPEG qualité 75 (recommandé).
+  balanced,
+
+  /// Maximum : images ramenées à 100 DPI, JPEG qualité 55.
+  strong,
+}
+
+/// Bilan d'une compression PDF.
+class CompressReportDto {
+  final BigInt originalBytes;
+  final BigInt compressedBytes;
+  final int imagesOptimized;
+  final int streamsRecompressed;
+  final int duplicatesRemoved;
+
+  const CompressReportDto({
+    required this.originalBytes,
+    required this.compressedBytes,
+    required this.imagesOptimized,
+    required this.streamsRecompressed,
+    required this.duplicatesRemoved,
+  });
+
+  @override
+  int get hashCode =>
+      originalBytes.hashCode ^
+      compressedBytes.hashCode ^
+      imagesOptimized.hashCode ^
+      streamsRecompressed.hashCode ^
+      duplicatesRemoved.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CompressReportDto &&
+          runtimeType == other.runtimeType &&
+          originalBytes == other.originalBytes &&
+          compressedBytes == other.compressedBytes &&
+          imagesOptimized == other.imagesOptimized &&
+          streamsRecompressed == other.streamsRecompressed &&
+          duplicatesRemoved == other.duplicatesRemoved;
+}
+
+/// Orientation de page pour la création depuis des images.
+enum CreateOrientationDto { auto, portrait, landscape }
+
+/// Format de page pour la création d'un nouveau PDF.
+enum CreatePageFormatDto { a4, letter, a3, fitImage }
+
+/// Élément d'un plan de réorganisation de pages.
+class OrganizePageItemDto {
+  /// Indice dans `sources` (ignoré si `blank == true`).
+  final int sourceIndex;
+
+  /// Page 0-indexée dans la source (ignorée si `blank == true`).
+  final int pageIndex;
+
+  /// Rotation supplémentaire en degrés (multiple de 90 : 0, 90, 180, 270, -90…).
+  final int rotateDelta;
+
+  /// Si `true`, insère une page vierge (`blank_width` × `blank_height` pt).
+  final bool blank;
+  final double blankWidth;
+  final double blankHeight;
+
+  const OrganizePageItemDto({
+    required this.sourceIndex,
+    required this.pageIndex,
+    required this.rotateDelta,
+    required this.blank,
+    required this.blankWidth,
+    required this.blankHeight,
+  });
+
+  @override
+  int get hashCode =>
+      sourceIndex.hashCode ^
+      pageIndex.hashCode ^
+      rotateDelta.hashCode ^
+      blank.hashCode ^
+      blankWidth.hashCode ^
+      blankHeight.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OrganizePageItemDto &&
+          runtimeType == other.runtimeType &&
+          sourceIndex == other.sourceIndex &&
+          pageIndex == other.pageIndex &&
+          rotateDelta == other.rotateDelta &&
+          blank == other.blank &&
+          blankWidth == other.blankWidth &&
+          blankHeight == other.blankHeight;
+}

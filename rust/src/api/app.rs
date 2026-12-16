@@ -53,7 +53,7 @@ pub fn recent_clear() -> anyhow::Result<()> {
     Ok(RecentStore::default().clear()?)
 }
 
-/// État de l'association .pdf sous Windows.
+/// État de l'association .pdf sur le système (Windows et Linux).
 pub struct PdfHandlerStatusDto {
     pub supported: bool,
     pub registered: bool,
@@ -63,7 +63,11 @@ pub struct PdfHandlerStatusDto {
 #[frb(sync)]
 pub fn pdf_handler_state() -> PdfHandlerStatusDto {
     let s = pdf_handler_status();
-    PdfHandlerStatusDto { supported: cfg!(windows), registered: s.registered, is_default: s.is_default }
+    PdfHandlerStatusDto {
+        supported: cfg!(any(windows, target_os = "linux")),
+        registered: s.registered,
+        is_default: s.is_default,
+    }
 }
 
 /// Enregistre l'exécutable courant comme lecteur PDF puis ouvre la page des Paramètres Windows

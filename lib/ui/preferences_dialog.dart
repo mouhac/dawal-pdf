@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -7,12 +9,16 @@ import '../src/rust/api/app.dart';
 import '../src/rust/api/document.dart';
 import 'widgets/common.dart';
 
-/// Enregistre Dawal PDF auprès de Windows puis ouvre la page « Applications par défaut »
-/// où l'utilisateur confirme (Windows interdit de le faire sans son clic).
+/// Enregistre Dawal PDF comme lecteur PDF par défaut (Windows : ouvre les Paramètres ;
+/// Linux Ubuntu : applique immédiatement via xdg-mime).
 Future<void> setAsDefaultPdfApp(BuildContext context) async {
   try {
     await makeDefaultPdfApp();
     if (!context.mounted) return;
+    if (Platform.isLinux) {
+      showInfo(context, 'Dawal PDF est maintenant votre lecteur PDF par défaut sur Ubuntu.');
+      return;
+    }
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -39,7 +45,7 @@ Future<void> showPreferences(BuildContext context) =>
 void showAbout(BuildContext context) => showAboutDialog(
   context: context,
   applicationName: 'Dawal PDF',
-  applicationVersion: 'version 0.4.0',
+  applicationVersion: 'version 0.6.0',
   applicationIcon: const DawalLogo(size: 48),
   applicationLegalese: '© 2026 Eureka Digital Business\nCœur 100 % Rust · interface Flutter',
 );
@@ -114,7 +120,7 @@ class _PreferencesDialogState extends State<_PreferencesDialog> {
                           ButtonSegment(
                             value: ThemeMode.system,
                             icon: Icon(LucideIcons.monitor),
-                            label: Text('Comme Windows'),
+                            label: Text('Système'),
                           ),
                         ],
                         selected: {app.themeMode},
@@ -123,7 +129,7 @@ class _PreferencesDialogState extends State<_PreferencesDialog> {
                     ]),
                     section('Lecteur PDF par défaut', LucideIcons.fileDown, [
                       if (!handler.supported)
-                        Text('Disponible uniquement sous Windows.', style: TextStyle(color: palette.muted))
+                        Text('Disponible sous Windows et Linux.', style: TextStyle(color: palette.muted))
                       else ...[
                         Row(
                           children: [
@@ -152,7 +158,9 @@ class _PreferencesDialogState extends State<_PreferencesDialog> {
                                 setState(() {});
                               },
                               child: Text(
-                                handler.isDefault ? 'Ouvrir les paramètres Windows' : 'Définir par défaut',
+                                handler.isDefault
+                                    ? (Platform.isLinux ? 'Réappliquer par défaut' : 'Ouvrir les paramètres Windows')
+                                    : 'Définir par défaut',
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -171,7 +179,7 @@ class _PreferencesDialogState extends State<_PreferencesDialog> {
                     section('Moteur de rendu', LucideIcons.cpu, [
                       Text(
                         'hayro (100 % Rust) affiche vos documents. '
-                        '${pdfium ? 'PDFium est installé et prend le relais si un fichier pose problème.' : 'PDFium (secours) n\'est pas installé : placez pdfium.dll à côté de dawal_pdf.exe pour l\'activer.'}',
+                        '${pdfium ? 'PDFium est installé et prend le relais si un fichier pose problème.' : Platform.isLinux ? 'PDFium (secours) n\'est pas installé : placez libpdfium.so à côté de dawal_pdf pour l\'activer.' : 'PDFium (secours) n\'est pas installé : placez pdfium.dll à côté de dawal_pdf.exe pour l\'activer.'}',
                         style: TextStyle(color: palette.muted, height: 1.4),
                       ),
                     ]),

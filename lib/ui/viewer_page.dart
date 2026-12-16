@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../src/rust/api/document.dart';
+import '../src/rust/api/tools.dart';
 import '../app/app_state.dart';
 import '../app/theme.dart';
 import '../app/tools.dart';
@@ -20,6 +21,10 @@ import 'ocr_banner.dart';
 import 'security_dialogs.dart';
 import 'page_cache.dart';
 import 'search_panel.dart';
+import 'studio_dialogs.dart';
+import 'studio_layer.dart';
+import 'studio_models.dart';
+import 'studio_panel.dart';
 
 /// 1 point PDF = 1/72 pouce ; Windows affiche 96 px logiques par pouce à 100 %.
 const double _ptToPx = 96 / 72;
@@ -27,9 +32,21 @@ const double _pageGap = 16;
 const _zoomSteps = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 
 class ViewerPage extends StatefulWidget {
-  const ViewerPage({super.key, required this.path});
+  const ViewerPage({
+    super.key,
+    this.path,
+    this.tabId,
+    this.startInEditMode = false,
+    this.initialFormat = CreatePageFormatDto.a4,
+    this.initialLandscape = false,
+  });
 
-  final String path;
+  /// `null` pour un nouveau document vierge créé dans l'éditeur visuel.
+  final String? path;
+  final int? tabId;
+  final bool startInEditMode;
+  final CreatePageFormatDto initialFormat;
+  final bool initialLandscape;
 
   @override
   State<ViewerPage> createState() => _ViewerPageState();
@@ -74,9 +91,12 @@ class _ViewerPageState extends State<ViewerPage> {
   bool _resultsOpen = true;
   bool _replacing = false;
 
-  // Outil « Modifier le texte »
+  // Outil « Modifier » & atelier Acrobat Pro (texte riche, surlignage, formes, tableaux, signature)
   bool _editMode = false;
   int _editRevision = 0;
+  final StudioState _studio = StudioState();
+  List<String> _fonts = const ['Arial', 'Calibri', 'Times New Roman', 'Cambria', 'Courier New'];
+  bool _studioBusy = false;
 
   // Modifications / enregistrement
   SignatureInfoDto _signature = const SignatureInfoDto(signed: false, signatures: 0);
@@ -97,6 +117,17 @@ class _ViewerPageState extends State<ViewerPage> {
     super.initState();
     _scroll.addListener(_onScroll);
     _search.addListener(_onSearchChanged);
+    try {
+      final f = availableFonts();
+      if (f.isNotEmpty) _fonts = f;
+    } catch (_) {}
+    _studio.loadSignatures().then((_) {
+      if (mounted) setState(() {});
+    });
+    if (widget.startInEditMode) {
+      _editMode = true;
+      _studio.tool = StudioTool.addText;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _open(widget.path));
   }
 
@@ -119,37 +150,48 @@ class _ViewerPageState extends State<ViewerPage> {
     if (mounted) setState(() {});
   }
 
-  /// Chemin actuel du document (change après « Enregistrer sous… »).
-  String get _path => _doc?.path ?? widget.path;
+  /// Chemin actuel du document (`null` pour un nouveau document non encore enregistré).
+  String? get _path => _doc?.path ?? widget.path;
 
   // ---------- Ouverture ----------
 
-  Future<void> _open(String path, {EngineChoice engine = EngineChoice.auto}) async {
+  Future<void> _open(String? path, {EngineChoice engine = EngineChoice.auto}) async {
     setState(() {
       _loading = true;
       _openError = null;
     });
     try {
-      final doc = await _openDocument(path, engine);
+      final DawalDocument? doc;
+      if (path == null) {
+        doc = await DawalDocument.newBlank(
+          format: widget.initialFormat,
+          landscape: widget.initialLandscape,
+          pageCount: 1,
+          engine: engine,
+        );
+      } else {
+        doc = await _openDocument(path, engine);
+      }
       if (!mounted) return;
       if (doc == null) {
         setState(() => _openError = 'Ce document est protégé par un mot de passe : ouverture annulée.');
         return;
       }
+      final loaded = doc;
       setState(() {
-        _doc = doc;
-        _sizes = doc.pageSizes();
-        _cache = PageImageCache(doc);
-        _signature = doc.signatureInfo();
-        _security = doc.security();
+        _doc = loaded;
+        _sizes = loaded.pageSizes();
+        _cache = PageImageCache(loaded);
+        _signature = loaded.signatureInfo();
+        _security = loaded.security();
         _signedEditAccepted = false;
-        _modified = doc.isModified;
+        _modified = loaded.isModified;
         _currentPage = 0;
         _pageField.text = '1';
         _fitWidth = true;
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
-      _search.document = doc;
+      _search.document = loaded;
       if (_searchOpen && _search.query.isNotEmpty) {
         _search.run();
         _queryFocus.requestFocus();
@@ -157,13 +199,15 @@ class _ViewerPageState extends State<ViewerPage> {
         _search.clearResults();
         _focus.requestFocus();
       }
-      AppScope.read(context).documentOpened(path, doc.pageCount);
+      if (path != null) {
+        AppScope.read(context).documentOpened(path, loaded.pageCount);
+      }
       _scannedPages = const [];
       _ocrDismissed = false;
-      _refreshScannedPages(doc);
+      if (path != null) _refreshScannedPages(loaded);
       _backStack.clear();
-      _loadLinks(doc, withOutline: true);
-      _runPendingTool(path);
+      _loadLinks(loaded, withOutline: true);
+      if (path != null) _runPendingTool(path);
     } catch (e) {
       if (mounted) setState(() => _openError = e);
     } finally {
@@ -207,6 +251,14 @@ class _ViewerPageState extends State<ViewerPage> {
         _protect();
       } else if (tool == ToolKind.edit) {
         if (!_editMode) _toggleEditMode();
+      } else if (tool == ToolKind.fillSign) {
+        if (!_editMode) _toggleEditMode();
+        setState(() => _studio.tool = StudioTool.signature);
+        if (_studio.activeSignature == null) {
+          _openSignatureStudio();
+        } else {
+          showInfo(context, 'Cliquez ou glissez sur la page pour poser votre signature.');
+        }
       } else if (tool == ToolKind.ocr) {
         final doc = _doc;
         if (doc == null) return;
@@ -434,9 +486,14 @@ class _ViewerPageState extends State<ViewerPage> {
     return ok;
   }
 
-  /// Après un remplacement : nouveau rendu des pages et nouvelle recherche.
+  /// Après une modification : nouveau rendu des pages, dimensions à jour et nouvelle recherche.
   void _afterEdit(DawalDocument doc, {int? keepIndex}) {
+    final newSizes = doc.pageSizes();
+    final clampedPage = newSizes.isEmpty ? 0 : _currentPage.clamp(0, newSizes.length - 1);
     setState(() {
+      _sizes = newSizes;
+      _currentPage = clampedPage;
+      _pageField.text = '${clampedPage + 1}';
       _cache = PageImageCache(doc); // un nouveau cache force le re-rendu de toutes les pages
       _modified = doc.isModified;
       _editRevision++; // les lignes éditables sont relues
@@ -444,6 +501,196 @@ class _ViewerPageState extends State<ViewerPage> {
     _search.run(keepIndex: keepIndex);
     _loadLinks(doc); // le texte a pu changer (adresses écrites en clair)
     if (_editMode) _loadImages(doc);
+  }
+
+  // ---------- Outils riches (Atelier Acrobat Pro) ----------
+
+  Future<void> _runStudioOp(Future<void> Function(DawalDocument doc) op, {String? successMessage}) async {
+    final doc = _doc;
+    if (doc == null || _studioBusy) return;
+    if (!await _ensureEditAllowed()) return;
+    setState(() => _studioBusy = true);
+    try {
+      await op(doc);
+      if (!mounted) return;
+      _afterEdit(doc);
+      if (successMessage != null) showInfo(context, successMessage);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _studioBusy = false);
+    }
+  }
+
+  Future<void> _addTextBox(RichTextBoxDto spec) => _runStudioOp((doc) => doc.addTextBox(spec: spec));
+
+  Future<void> _addShape(ShapeSpecDto spec) => _runStudioOp((doc) => doc.addShape(spec: spec));
+
+  Future<void> _addTable(TableSpecDto spec) => _runStudioOp(
+        (doc) => doc.addTable(spec: spec),
+        successMessage: 'Tableau inséré sur la page ${spec.page + 1}.',
+      );
+
+  Future<void> _openTableBuilder() async {
+    final pageW = _sizes.isNotEmpty ? _sizes[_currentPage.clamp(0, _sizes.length - 1)].width : 595.0;
+    final res = await showTableBuilderDialog(
+      context,
+      fonts: _fonts,
+      initial: _studio.pendingTable,
+      maxPageWidthPt: math.max(200.0, pageW - 40.0),
+    );
+    if (res == null || !mounted) return;
+    setState(() => _studio.pendingTable = res.draft);
+    if (res.placeInteractive) {
+      setState(() => _studio.tool = StudioTool.table);
+      showInfo(context, 'Cliquez ou glissez sur la page pour placer le tableau.');
+    } else {
+      final x = math.max(24.0, (pageW - res.draft.widthPt) / 2);
+      await _addTable(res.draft.toSpec(page: _currentPage, x: x, y: 120.0));
+    }
+  }
+
+  Future<void> _openSignatureStudio() async {
+    final sig = await showSignatureStudioDialog(
+      context,
+      savedSignatures: _studio.savedSignatures,
+      onDeleteSaved: (id) async {
+        await _studio.deleteSignature(id);
+        if (mounted) setState(() {});
+      },
+    );
+    if (sig == null || !mounted) return;
+    await _studio.saveSignature(sig);
+    if (!mounted) return;
+    setState(() {
+      if (!_editMode) _editMode = true;
+      _studio.tool = StudioTool.signature;
+    });
+    showInfo(context, 'Signature prête : cliquez ou glissez sur la page pour la poser.');
+  }
+
+  Future<void> _placeSignature(int page, TextRectDto rect, SavedSignature sig) async {
+    switch (sig.kind) {
+      case SignatureKind.drawn:
+        final strokes = [
+          for (final s in sig.strokes)
+            ShapeStrokeDto(
+              points: [
+                for (final p in s) StrokePointDto(x: rect.x + p.dx * rect.width, y: rect.y + p.dy * rect.height),
+              ],
+            ),
+        ];
+        await _runStudioOp(
+          (doc) => doc.addShape(
+            spec: ShapeSpecDto(
+              page: page,
+              kind: ShapeKindDto.freehand,
+              rect: rect,
+              strokes: strokes,
+              strokeColor: sig.color,
+              fillColor: null,
+              strokeWidth: sig.strokeWidth,
+              opacity: 1.0,
+            ),
+          ),
+          successMessage: 'Signature posée sur la page ${page + 1}.',
+        );
+      case SignatureKind.typed:
+        final size = (rect.height * 0.72).clamp(12.0, 48.0);
+        await _runStudioOp(
+          (doc) => doc.addTextBox(
+            spec: RichTextBoxDto(
+              page: page,
+              rect: rect,
+              text: sig.typedText,
+              fontFamily: sig.fontFamily,
+              fontSize: size,
+              bold: true,
+              italic: true,
+              underline: false,
+              strikethrough: false,
+              color: sig.color,
+              backgroundColor: null,
+              align: TextAlignDto.left,
+              lineSpacing: 1.15,
+              charSpacing: 0.2,
+            ),
+          ),
+          successMessage: 'Signature posée sur la page ${page + 1}.',
+        );
+      case SignatureKind.image:
+        await _runStudioOp(
+          (doc) => doc.addImageFile(page: page, rect: rect, imagePath: sig.imagePath),
+          successMessage: 'Signature posée sur la page ${page + 1}.',
+        );
+    }
+  }
+
+  Future<void> _pickImageToPlace() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp']),
+      ],
+    );
+    if (file == null || !mounted) return;
+    setState(() {
+      _studio.pendingImagePath = file.path;
+      _studio.tool = StudioTool.addImage;
+    });
+    showInfo(context, 'Cliquez ou glissez sur la page pour placer l\'image.');
+  }
+
+  Future<void> _placeImage(int page, TextRectDto rect, String imagePath) => _runStudioOp(
+        (doc) => doc.addImageFile(page: page, rect: rect, imagePath: imagePath),
+        successMessage: 'Image insérée sur la page ${page + 1}.',
+      );
+
+  Future<void> _rotateCurrentPage(int delta) => _runStudioOp(
+        (doc) => doc.rotatePage(page: _currentPage, deltaDegrees: delta),
+        successMessage: 'Page ${_currentPage + 1} pivotée.',
+      );
+
+  Future<void> _addBlankPage(CreatePageFormatDto format, bool landscape) async {
+    final target = _currentPage + 1;
+    await _runStudioOp(
+      (doc) => doc.insertBlankPage(afterPage: _currentPage, format: format, landscape: landscape),
+      successMessage: 'Nouvelle page ajoutée (page ${target + 1}).',
+    );
+    if (mounted && target < _sizes.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _goToPage(target));
+    }
+  }
+
+  Future<void> _addImagePage() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp']),
+      ],
+    );
+    if (file == null || !mounted) return;
+    final target = _currentPage + 1;
+    await _runStudioOp(
+      (doc) => doc.appendImagePage(
+        imagePath: file.path,
+        afterPage: _currentPage,
+        format: CreatePageFormatDto.a4,
+        orientation: CreateOrientationDto.auto,
+        marginPt: 28.35,
+      ),
+      successMessage: 'Page image ajoutée (page ${target + 1}).',
+    );
+    if (mounted && target < _sizes.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _goToPage(target));
+    }
+  }
+
+  Future<void> _deleteCurrentPage() async {
+    if (_sizes.length <= 1) return;
+    final p = _currentPage;
+    await _runStudioOp(
+      (doc) => doc.deletePage(page: p),
+      successMessage: 'Page ${p + 1} supprimée.',
+    );
   }
 
   // ---------- Images (mode Modifier) ----------
@@ -741,13 +988,14 @@ class _ViewerPageState extends State<ViewerPage> {
     final doc = _doc;
     if (doc == null || _saving) return;
     final oldPath = _path;
-    var target = oldPath;
-    if (saveAs) {
-      final sep = oldPath.lastIndexOf(RegExp(r'[\\/]'));
+    final mustPrompt = saveAs || oldPath == null;
+    var target = oldPath ?? '';
+    if (mustPrompt) {
+      final sep = oldPath?.lastIndexOf(RegExp(r'[\\/]')) ?? -1;
       final location = await getSaveLocation(
         acceptedTypeGroups: const [pdfTypeGroup],
-        initialDirectory: sep > 0 ? oldPath.substring(0, sep) : null,
-        suggestedName: oldPath.substring(sep + 1),
+        initialDirectory: oldPath != null && sep > 0 ? oldPath.substring(0, sep) : null,
+        suggestedName: oldPath != null ? oldPath.substring(sep + 1) : 'nouveau_document.pdf',
         confirmButtonText: 'Enregistrer',
       );
       if (location == null || !mounted) return;
@@ -765,7 +1013,7 @@ class _ViewerPageState extends State<ViewerPage> {
       final name = target.split(RegExp(r'[\\/]')).last;
       showInfo(context, 'Document enregistré : $name');
       if (target != oldPath) {
-        AppScope.read(context).documentSavedAs(oldPath, target, doc.pageCount);
+        AppScope.read(context).documentSavedAs(oldPath, target, doc.pageCount, tabId: widget.tabId);
       }
     } catch (e) {
       if (mounted) showError(context, e);
@@ -847,13 +1095,25 @@ class _ViewerPageState extends State<ViewerPage> {
               tool: toolInfo(ToolKind.split),
               label: 'Diviser',
               compact: compact,
-              onTap: () => AppScope.read(context).openTool(ToolKind.split, initialFile: widget.path),
+              onTap: () => AppScope.read(context).openTool(ToolKind.split, initialFile: _path),
             ),
             _ToolbarAction(
               tool: toolInfo(ToolKind.merge),
               label: 'Fusionner',
               compact: compact,
               onTap: () => AppScope.read(context).openTool(ToolKind.merge),
+            ),
+            _ToolbarAction(
+              tool: toolInfo(ToolKind.organize),
+              label: 'Organiser',
+              compact: compact,
+              onTap: () => AppScope.read(context).openTool(ToolKind.organize, initialFile: _path),
+            ),
+            _ToolbarAction(
+              tool: toolInfo(ToolKind.compress),
+              label: 'Compresser',
+              compact: compact,
+              onTap: () => AppScope.read(context).openTool(ToolKind.compress, initialFile: _path),
             ),
             _ToolbarAction(tool: toolInfo(ToolKind.protect), label: 'Protéger', onTap: _protect, compact: compact),
             sep(),
@@ -871,7 +1131,7 @@ class _ViewerPageState extends State<ViewerPage> {
             ),
             const SizedBox(width: 4),
             Tooltip(
-              message: 'Modifier le texte (Ctrl+E) : cliquez sur une ligne pour la réécrire',
+              message: 'Outils Modifier (Ctrl+E) : texte riche, polices, gras, souligné, tableaux, formes, coloriage',
               child: TextButton.icon(
                 onPressed: _toggleEditMode,
                 icon: const Icon(LucideIcons.pencilLine, size: 19),
@@ -879,6 +1139,31 @@ class _ViewerPageState extends State<ViewerPage> {
                 style: TextButton.styleFrom(
                   foregroundColor: _editMode ? DawalColors.brand : Theme.of(context).colorScheme.onSurface,
                   backgroundColor: _editMode ? DawalColors.brand.withValues(alpha: 0.14) : null,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Tooltip(
+              message: 'Signer : dessiner, saisir ou importer votre signature',
+              child: TextButton.icon(
+                onPressed: () {
+                  if (!_editMode) _toggleEditMode();
+                  if (_studio.activeSignature == null) {
+                    _openSignatureStudio();
+                  } else {
+                    setState(() => _studio.tool = StudioTool.signature);
+                    showInfo(context, 'Cliquez ou glissez sur la page pour poser votre signature.');
+                  }
+                },
+                icon: const Icon(LucideIcons.signature, size: 19),
+                label: Text(compact ? '' : 'Signer'),
+                style: TextButton.styleFrom(
+                  foregroundColor: _editMode && _studio.tool == StudioTool.signature
+                      ? DawalColors.brand
+                      : Theme.of(context).colorScheme.onSurface,
+                  backgroundColor: _editMode && _studio.tool == StudioTool.signature
+                      ? DawalColors.brand.withValues(alpha: 0.14)
+                      : null,
                 ),
               ),
             ),
@@ -994,7 +1279,7 @@ class _ViewerPageState extends State<ViewerPage> {
             sep(),
             _EngineMenu(
               label: doc.engineLabel,
-              onSelected: (e) => _open(widget.path, engine: e),
+              onSelected: (e) => _open(_path, engine: e),
             ),
           ] else
             const Spacer(),
@@ -1055,7 +1340,7 @@ class _ViewerPageState extends State<ViewerPage> {
       children: [
         if (_showThumbnails) ...[
           SizedBox(
-            width: _showOutline && _outline.isNotEmpty ? 260 : 190,
+            width: _showOutline && _outline.isNotEmpty ? 260 : 176,
             child: Column(
               children: [
                 if (_outline.isNotEmpty) _sidebarTabs(context),
@@ -1073,6 +1358,26 @@ class _ViewerPageState extends State<ViewerPage> {
           ),
           const VerticalDivider(width: 1),
         ],
+        if (_editMode)
+          StudioEditPanel(
+            studio: _studio,
+            fonts: _fonts,
+            pageCount: _sizes.length,
+            currentPage: _currentPage,
+            busy: _studioBusy,
+            onChanged: () => setState(() {}),
+            onClose: _toggleEditMode,
+            onOpenTableBuilder: _openTableBuilder,
+            onOpenSignatureStudio: _openSignatureStudio,
+            onPickImageToPlace: _pickImageToPlace,
+            onRotatePage: _rotateCurrentPage,
+            onAddBlankPage: _addBlankPage,
+            onAddImagePage: _addImagePage,
+            onDeleteCurrentPage: _deleteCurrentPage,
+            onOpenOrganize: _path == null
+                ? null
+                : () => AppScope.read(context).openTool(ToolKind.organize, initialFile: _path),
+          ),
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -1138,23 +1443,42 @@ class _ViewerPageState extends State<ViewerPage> {
                                             clipBehavior: Clip.none,
                                             children: [
                                               Positioned.fill(child: tile),
-                                              Positioned.fill(
-                                                child: ImageEditLayer(
-                                                  images: _imagesByPage[i] ?? const [],
-                                                  pxPerPt: pxPerPt,
-                                                  onTransform: _transformImage,
-                                                  onReplace: _replaceImageFile,
+                                              if (_studio.tool == StudioTool.selectEdit) ...[
+                                                Positioned.fill(
+                                                  child: ImageEditLayer(
+                                                    images: _imagesByPage[i] ?? const [],
+                                                    pxPerPt: pxPerPt,
+                                                    onTransform: _transformImage,
+                                                    onReplace: _replaceImageFile,
+                                                  ),
                                                 ),
-                                              ),
-                                              Positioned.fill(
-                                                child: TextEditLayer(
-                                                  document: doc,
-                                                  page: i,
-                                                  pxPerPt: pxPerPt,
-                                                  revision: _editRevision,
-                                                  onCommit: _commitLine,
+                                                Positioned.fill(
+                                                  child: TextEditLayer(
+                                                    document: doc,
+                                                    page: i,
+                                                    pxPerPt: pxPerPt,
+                                                    revision: _editRevision,
+                                                    onCommit: _commitLine,
+                                                  ),
                                                 ),
-                                              ),
+                                              ] else
+                                                Positioned.fill(
+                                                  child: StudioCanvasLayer(
+                                                    page: i,
+                                                    pageWidthPt: _sizes[i].width,
+                                                    pageHeightPt: _sizes[i].height,
+                                                    pxPerPt: pxPerPt,
+                                                    studio: _studio,
+                                                    onAddTextBox: _addTextBox,
+                                                    onAddShape: _addShape,
+                                                    onAddTable: _addTable,
+                                                    onPlaceSignature: _placeSignature,
+                                                    onPlaceImage: _placeImage,
+                                                    onNeedTable: _openTableBuilder,
+                                                    onNeedSignature: _openSignatureStudio,
+                                                    onNeedImage: _pickImageToPlace,
+                                                  ),
+                                                ),
                                             ],
                                           ),
                                   ),
@@ -1188,12 +1512,26 @@ class _ViewerPageState extends State<ViewerPage> {
                         ),
                       ),
                     ),
+                  if (_editMode)
+                    Positioned(
+                      left: 14,
+                      top: 18,
+                      child: StudioQuickRail(
+                        activeTool: _studio.tool,
+                        onSelectTool: (t) => setState(() => _studio.tool = t),
+                        onOpenTable: _openTableBuilder,
+                        onOpenSignature: _openSignatureStudio,
+                        onPickImage: _pickImageToPlace,
+                      ),
+                    ),
                   if (_editMode && !_searchOpen)
                     Positioned(
                       bottom: 16,
                       left: 0,
                       right: 0,
-                      child: Center(child: _EditHint(onClose: _toggleEditMode)),
+                      child: Center(
+                        child: _EditHint(tool: _studio.tool, onClose: _toggleEditMode),
+                      ),
                     ),
                   if (_searchOpen)
                     Positioned(
@@ -1491,11 +1829,30 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
-/// Bandeau du mode « Modifier le texte ».
+/// Bandeau contextuel du mode « Modifier ».
 class _EditHint extends StatelessWidget {
-  const _EditHint({required this.onClose});
+  const _EditHint({required this.tool, required this.onClose});
 
+  final StudioTool tool;
   final VoidCallback onClose;
+
+  String get _hint => switch (tool) {
+        StudioTool.selectEdit =>
+          'Modifier : cliquez sur un paragraphe ou une image · Entrée valide · Échap annule',
+        StudioTool.addText =>
+          'Texte riche : cliquez ou tracez un cadre sur la page · Ctrl+Entrée valide · Échap annule',
+        StudioTool.highlight => 'Surligneur : glissez sur la zone à surligner',
+        StudioTool.underline => 'Souligner : glissez sous le texte à souligner',
+        StudioTool.strikethrough => 'Barrer : glissez sur le texte à barrer',
+        StudioTool.draw => 'Colorier / Pinceau : dessinez librement sur la page',
+        StudioTool.rectangle => 'Rectangle : glissez pour tracer (activez « Colorier l\'intérieur » pour remplir)',
+        StudioTool.ellipse => 'Cercle / Ellipse : glissez pour tracer',
+        StudioTool.line => 'Ligne : glissez d\'un point à l\'autre',
+        StudioTool.arrow => 'Flèche : glissez vers la cible',
+        StudioTool.table => 'Tableau : cliquez ou glissez sur la page pour placer le tableau',
+        StudioTool.signature => 'Signature : cliquez ou glissez sur la page pour poser votre signature',
+        StudioTool.addImage => 'Image : cliquez ou glissez sur la page pour insérer l\'image',
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -1511,10 +1868,7 @@ class _EditHint extends StatelessWidget {
           children: [
             const Icon(LucideIcons.pencilLine, size: 16, color: DawalColors.brand),
             const SizedBox(width: 8),
-            Text(
-              'Modifier : cliquez sur un paragraphe ou une image · Entrée valide · Maj+Entrée va à la ligne · Échap annule',
-              style: TextStyle(fontSize: 13, color: palette.muted),
-            ),
+            Text(_hint, style: TextStyle(fontSize: 13, color: palette.muted)),
             const SizedBox(width: 6),
             IconButton(
               tooltip: 'Quitter le mode Modifier (Échap)',

@@ -102,6 +102,24 @@ impl PdfDocument {
         Self::from_bytes_with(bytes, EnginePreference::Auto)
     }
 
+    /// Crée un nouveau PDF vierge en mémoire, prêt à être composé dans l'éditeur visuel
+    /// avant son premier enregistrement.
+    pub fn new_blank(
+        format: crate::create::CreatePageFormat,
+        landscape: bool,
+        page_count: usize,
+        pref: EnginePreference,
+    ) -> Result<Self> {
+        let bytes = crate::create::create_blank_pdf_bytes(&crate::create::CreateBlankOptions {
+            page_count,
+            format,
+            landscape,
+        })?;
+        let mut doc = Self::from_bytes_with(bytes, pref)?;
+        doc.modified = true;
+        Ok(doc)
+    }
+
     pub fn from_bytes_with(bytes: Vec<u8>, pref: EnginePreference) -> Result<Self> {
         Self::from_bytes_with_password(bytes, None, pref)
     }
@@ -341,6 +359,84 @@ impl PdfDocument {
         let label = if target.is_some() { "Déplacer l'image" } else { "Supprimer l'image" };
         let bytes = crate::images::transform_image(&self.data, page, placement, name, target)?;
         self.commit(bytes, label)
+    }
+
+    /// Ajoute une zone de texte mis en forme sur une page (gras, italique, souligné, police, couleur…).
+    pub fn add_text_box(&mut self, spec: &crate::annotate::RichTextBox) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::add_text_box(&self.data, spec)?;
+        self.commit(bytes, "Ajouter du texte")
+    }
+
+    /// Ajoute un surlignage, soulignement, barré, forme, coloriage ou signature vectorielle.
+    pub fn add_shape(&mut self, spec: &crate::annotate::ShapeSpec) -> Result<()> {
+        self.check_modify()?;
+        let label = match spec.kind {
+            crate::annotate::ShapeKind::Highlight => "Surligner",
+            crate::annotate::ShapeKind::Underline => "Souligner",
+            crate::annotate::ShapeKind::Strikethrough => "Barrer",
+            crate::annotate::ShapeKind::Rectangle => "Ajouter un rectangle",
+            crate::annotate::ShapeKind::Ellipse => "Ajouter une ellipse",
+            crate::annotate::ShapeKind::Line => "Tracer une ligne",
+            crate::annotate::ShapeKind::Arrow => "Ajouter une flèche",
+            crate::annotate::ShapeKind::Freehand => "Dessiner",
+        };
+        let bytes = crate::annotate::add_shape(&self.data, spec)?;
+        self.commit(bytes, label)
+    }
+
+    /// Insère un tableau mis en forme sur une page.
+    pub fn add_table(&mut self, spec: &crate::annotate::TableSpec) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::add_table(&self.data, spec)?;
+        self.commit(bytes, "Insérer un tableau")
+    }
+
+    /// Insère une image ou signature image sur une page.
+    pub fn add_image(&mut self, page: usize, rect: crate::text::TextRect, image_bytes: &[u8]) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::add_image_on_page(&self.data, page, rect, image_bytes)?;
+        self.commit(bytes, "Insérer une image")
+    }
+
+    /// Insère une page vierge après `after_page` (ou à la fin si `None`).
+    pub fn insert_blank_page(
+        &mut self,
+        after_page: Option<usize>,
+        format: crate::create::CreatePageFormat,
+        landscape: bool,
+    ) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::insert_blank_page(&self.data, after_page, format, landscape)?;
+        self.commit(bytes, "Ajouter une page")
+    }
+
+    /// Supprime une page du document (refusé s'il ne reste qu'une seule page).
+    pub fn delete_page(&mut self, page: usize) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::delete_page_at(&self.data, page)?;
+        self.commit(bytes, "Supprimer la page")
+    }
+
+    /// Pivote la page `page` de `delta_degrees` degrés (90, -90, 180…).
+    pub fn rotate_page(&mut self, page: usize, delta_degrees: i32) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::rotate_page_at(&self.data, page, delta_degrees)?;
+        self.commit(bytes, "Pivoter la page")
+    }
+
+    /// Insère une page créée à partir d'une image.
+    pub fn append_image_page(
+        &mut self,
+        image_bytes: &[u8],
+        after_page: Option<usize>,
+        format: crate::create::CreatePageFormat,
+        orientation: crate::create::CreateOrientation,
+        margin_pt: f32,
+    ) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::append_image_page(&self.data, image_bytes, after_page, format, orientation, margin_pt)?;
+        self.commit(bytes, "Ajouter une page image")
     }
 
     /// Pages sans texte exploitable (scans) : candidates à l'OCR.

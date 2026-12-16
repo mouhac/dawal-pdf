@@ -6,8 +6,10 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../app/app_state.dart';
 import '../app/theme.dart';
 import '../app/tools.dart';
+import 'compress_page.dart';
 import 'home_page.dart';
 import 'merge_page.dart';
+import 'organize_page.dart';
 import 'preferences_dialog.dart';
 import 'split_page.dart';
 import 'viewer_page.dart';
@@ -48,6 +50,7 @@ class _ShellState extends State<Shell> {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyO, control: true): _openDialog,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): app.createNewDocument,
         const SingleActivator(LogicalKeyboardKey.keyW, control: true): app.closeActiveTab,
         const SingleActivator(LogicalKeyboardKey.tab, control: true): () => _nextTab(app),
         const SingleActivator(LogicalKeyboardKey.comma, control: true): () => showPreferences(context),
@@ -93,9 +96,15 @@ class _ShellState extends State<Shell> {
   }
 
   Widget _tabBody(AppTab tab) => switch (tab) {
-    DocumentTab(:final path) => ViewerPage(path: path),
+    DocumentTab(:final id, :final path, :final startInEditMode) => ViewerPage(
+      tabId: id,
+      path: path,
+      startInEditMode: startInEditMode,
+    ),
     ToolTab(kind: ToolKind.merge) => const MergePage(),
     ToolTab(kind: ToolKind.split, :final initialFile) => SplitPage(initialFile: initialFile),
+    ToolTab(kind: ToolKind.organize, :final initialFile) => OrganizePage(initialFile: initialFile),
+    ToolTab(kind: ToolKind.compress, :final initialFile) => CompressPage(initialFile: initialFile),
     ToolTab() => const Center(child: Text('Outil bientôt disponible')),
   };
 }
@@ -128,6 +137,11 @@ class _TopBar extends StatelessWidget {
                 scrollDirection: Axis.horizontal,
                 children: [for (final t in app.tabs) _TabChip(tab: t, selected: t.id == app.activeTabId)],
               ),
+            ),
+            IconButton(
+              tooltip: 'Créer un nouveau PDF (Ctrl+N)',
+              onPressed: app.createNewDocument,
+              icon: const Icon(LucideIcons.filePlus),
             ),
             IconButton(
               tooltip: 'Ouvrir un fichier (Ctrl+O)',
@@ -168,6 +182,12 @@ class _MainMenu extends StatelessWidget {
         style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
       ),
       menuChildren: [
+        MenuItemButton(
+          leadingIcon: const Icon(LucideIcons.filePlus),
+          shortcut: const SingleActivator(LogicalKeyboardKey.keyN, control: true),
+          onPressed: app.createNewDocument,
+          child: const Text('Nouveau PDF…'),
+        ),
         MenuItemButton(
           leadingIcon: const Icon(LucideIcons.folderOpen),
           shortcut: const SingleActivator(LogicalKeyboardKey.keyO, control: true),

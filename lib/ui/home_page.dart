@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -444,10 +445,14 @@ class _DefaultAppCardState extends State<_DefaultAppCard> {
                 Expanded(
                   child: Text(
                     !state.supported
-                        ? 'Sous Windows, Dawal peut devenir votre lecteur PDF : un double-clic sur un fichier l\'ouvre ici.'
+                        ? 'Sous Windows et Linux, Dawal peut devenir votre lecteur PDF : un double-clic sur un fichier l\'ouvre ici.'
                         : done
-                        ? 'Dawal PDF ouvre vos fichiers PDF. Un double-clic dans l\'Explorateur les affiche ici.'
-                        : 'Un double-clic sur un PDF dans l\'Explorateur l\'ouvrira directement dans Dawal.',
+                        ? (Platform.isLinux
+                            ? 'Dawal PDF ouvre vos fichiers PDF. Un double-clic dans vos fichiers les affiche ici.'
+                            : 'Dawal PDF ouvre vos fichiers PDF. Un double-clic dans l\'Explorateur les affiche ici.')
+                        : (Platform.isLinux
+                            ? 'Un double-clic sur un PDF dans vos fichiers l\'ouvrira directement dans Dawal.'
+                            : 'Un double-clic sur un PDF dans l\'Explorateur l\'ouvrira directement dans Dawal.'),
                     style: TextStyle(color: palette.muted, height: 1.4),
                     overflow: TextOverflow.fade,
                   ),
@@ -475,7 +480,7 @@ class _DefaultAppCardState extends State<_DefaultAppCard> {
                             if (context.mounted) showError(context, e);
                           }
                         },
-                        child: const Text('Gérer dans Windows'),
+                        child: Text(Platform.isLinux ? 'Réappliquer' : 'Gérer dans Windows'),
                       ),
                     ],
                   ),

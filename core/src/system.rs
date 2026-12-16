@@ -115,37 +115,118 @@ mod imp {
     }
 }
 
-/// Enregistre Dawal PDF (exécutable `exe`) comme application capable d'ouvrir les PDF.
-/// Ne nécessite pas de droits administrateur (écrit uniquement dans `HKEY_CURRENT_USER`).
-pub fn register_pdf_handler(exe: impl AsRef<std::path::Path>) -> Result<()> {
-    #[cfg(windows)]
-    return imp::register(exe.as_ref());
-    #[cfg(not(windows))]
-    {
-        let _ = exe;
-        Err(DawalError::System("disponible uniquement sous Windows".into()))
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    const DESKTOP_FILE: &str = "dawal-pdf.desktop";
+
+    fn user_apps_dir() -> Result<PathBuf> {
+        let base = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .ok_or_else(|| DawalError::System("dossier HOME introuvable".into()))?;
+        Ok(base.join("applications"))
+    }
+
+    fn user_desktop_path() -> Result<PathBuf> {
+        Ok(user_apps_dir()?.join(DESKTOP_FILE))
+    }
+
+    pub fn register(exe: &Path) -> Result<()> {
+        let apps_dir = user_apps_dir()?;
+        std::fs::create_dir_all(&apps_dir).map_err(|e| DawalError::System(e.to_string()))?;
+        let desktop_path = apps_dir.join(DESKTOP_FILE);
+        let exe_str = exe.to_string_lossy().replace('"', "\\\"");
+        let content = format!(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Name={APP_NAME}\n\
+             Comment=Lecteur et éditeur PDF natif (cœur Rust, interface Flutter)\n\
+             Exec=\"{exe_str}\" %F\n\
+             Icon=dawal-pdf\n\
+             Terminal=false\n\
+             Categories=Office;Viewer;Utility;\n\
+             MimeType=application/pdf;\n\
+             StartupWMClass=com.eurekadigital.dawalpdf\n"
+        );
+        std::fs::write(&desktop_path, content).map_err(|e| DawalError::System(e.to_string()))?;
+
+        // Définit immédiatement Dawal PDF comme lecteur PDF par défaut via xdg-mime.
+        let status = Command::new("xdg-mime")
+            .args(["default", DESKTOP_FILE, "application/pdf"])
+            .status()
+            .map_err(|e| DawalError::System(format!("xdg-mime introuvable : {e}")))?;
+        if !status.success() {
+            return Err(DawalError::System("xdg-mime n'a pas pu définir Dawal PDF par défaut".into()));
+        }
+        let _ = Command::new("update-desktop-database").arg(&apps_dir).status();
+        Ok(())
+    }
+
+    pub fn unregister() -> Result<()> {
+        if let Ok(path) = user_desktop_path() {
+            let _ = std::fs::remove_file(&path);
+            if let Some(dir) = path.parent() {
+                let _ = Command::new("update-desktop-database").arg(dir).status();
+            }
+        }
+        Ok(())
+    }
+
+    pub fn status() -> PdfHandlerStatus {
+        let system_desktop = Path::new("/usr/share/applications").join(DESKTOP_FILE).is_file();
+        let user_desktop = user_desktop_path().is_ok_and(|p| p.is_file());
+        let registered = system_desktop || user_desktop;
+        let is_default = Command::new("xdg-mime")
+            .args(["query", "default", "application/pdf"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case(DESKTOP_FILE))
+            .unwrap_or(false);
+        PdfHandlerStatus { registered, is_default }
+    }
+
+    pub fn open_settings() -> Result<()> {
+        // Sur Ubuntu / Linux, `xdg-mime default` applique déjà le choix immédiatement.
+        Ok(())
     }
 }
 
-/// Retire toutes les clés créées par [`register_pdf_handler`].
+/// Enregistre Dawal PDF (exécutable `exe`) comme application capable d'ouvrir les PDF.
+/// Ne nécessite pas de droits administrateur (`HKCU` sous Windows, `~/.local/share/applications` sous Linux).
+pub fn register_pdf_handler(exe: impl AsRef<std::path::Path>) -> Result<()> {
+    #[cfg(any(windows, target_os = "linux"))]
+    return imp::register(exe.as_ref());
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = exe;
+        Err(DawalError::System("disponible uniquement sous Windows et Linux".into()))
+    }
+}
+
+/// Retire les entrées créées par [`register_pdf_handler`].
 pub fn unregister_pdf_handler() -> Result<()> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     return imp::unregister();
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     Ok(())
 }
 
 pub fn pdf_handler_status() -> PdfHandlerStatus {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     return imp::status();
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     PdfHandlerStatus { registered: false, is_default: false }
 }
 
-/// Ouvre *Paramètres > Applications par défaut > Dawal PDF* pour que l'utilisateur confirme.
+/// Ouvre *Paramètres > Applications par défaut > Dawal PDF* (Windows) ou valide le réglage (Linux).
 pub fn open_default_apps_settings() -> Result<()> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     return imp::open_settings();
-    #[cfg(not(windows))]
-    Err(DawalError::System("disponible uniquement sous Windows".into()))
+    #[cfg(not(any(windows, target_os = "linux")))]
+    Err(DawalError::System("disponible uniquement sous Windows et Linux".into()))
 }

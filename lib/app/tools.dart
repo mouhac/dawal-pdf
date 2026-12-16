@@ -57,7 +57,7 @@ const tools = <ToolInfo>[
   ToolInfo(
     kind: ToolKind.edit,
     title: 'Modifier un PDF',
-    description: 'Modifier ou ajouter du texte, des images, des liens.',
+    description: 'Texte, polices, gras, souligné, surlignage, coloriage, formes, tableaux, signatures et images.',
     icon: LucideIcons.squarePen,
     color: Color(0xFFE5483B),
     available: true,
@@ -68,13 +68,15 @@ const tools = <ToolInfo>[
     description: 'Supprimer, faire pivoter, extraire, insérer ou réorganiser des pages.',
     icon: LucideIcons.layoutGrid,
     color: Color(0xFF6CC24A),
+    available: true,
   ),
   ToolInfo(
     kind: ToolKind.fillSign,
     title: 'Remplir et signer',
-    description: 'Remplir des formulaires et ajouter votre signature ou vos initiales.',
+    description: 'Dessiner, saisir ou importer votre signature, remplir du texte et annoter.',
     icon: LucideIcons.signature,
     color: Color(0xFFB678F0),
+    available: true,
   ),
   ToolInfo(
     kind: ToolKind.compress,
@@ -82,13 +84,15 @@ const tools = <ToolInfo>[
     description: 'Réduire la taille du fichier pour l\'envoyer plus facilement.',
     icon: LucideIcons.fileArchive,
     color: Color(0xFFF2A33A),
+    available: true,
   ),
   ToolInfo(
     kind: ToolKind.create,
     title: 'Créer un PDF',
-    description: 'Créer un PDF à partir d\'images ou de documents.',
+    description: 'Atelier visuel complet : texte riche, tableaux, formes, coloriage, images et signatures.',
     icon: LucideIcons.filePlus,
     color: Color(0xFFE5483B),
+    available: true,
   ),
   ToolInfo(
     kind: ToolKind.export,
