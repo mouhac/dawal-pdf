@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data' show Uint32List;
+import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
@@ -34,19 +36,20 @@ const _zoomSteps = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 class ViewerPage extends StatefulWidget {
   const ViewerPage({
     super.key,
-    this.path,
-    this.tabId,
-    this.startInEditMode = false,
+    required this.tab,
+    required this.isActive,
     this.initialFormat = CreatePageFormatDto.a4,
     this.initialLandscape = false,
   });
 
-  /// `null` pour un nouveau document vierge créé dans l'éditeur visuel.
-  final String? path;
-  final int? tabId;
-  final bool startInEditMode;
+  final DocumentTab tab;
+  final bool isActive;
   final CreatePageFormatDto initialFormat;
   final bool initialLandscape;
+
+  String? get path => tab.path;
+  int get tabId => tab.id;
+  bool get startInEditMode => tab.startInEditMode;
 
   @override
   State<ViewerPage> createState() => _ViewerPageState();
@@ -97,6 +100,9 @@ class _ViewerPageState extends State<ViewerPage> {
   final StudioState _studio = StudioState();
   List<String> _fonts = const ['Arial', 'Calibri', 'Times New Roman', 'Cambria', 'Courier New'];
   bool _studioBusy = false;
+  TextBlockDto? _selectedTextBlock;
+  String _selectedTextDraft = '';
+  int? _imageSelectedOnPage;
 
   // Modifications / enregistrement
   SignatureInfoDto _signature = const SignatureInfoDto(signed: false, signatures: 0);
@@ -117,6 +123,8 @@ class _ViewerPageState extends State<ViewerPage> {
     super.initState();
     _scroll.addListener(_onScroll);
     _search.addListener(_onSearchChanged);
+    widget.tab.confirmClose = _confirmClose;
+    widget.tab.onDispatchTool = _dispatchTool;
     try {
       final f = availableFonts();
       if (f.isNotEmpty) _fonts = f;
@@ -132,7 +140,21 @@ class _ViewerPageState extends State<ViewerPage> {
   }
 
   @override
+  void didUpdateWidget(covariant ViewerPage old) {
+    super.didUpdateWidget(old);
+    if (!old.isActive && widget.isActive) {
+      // Correctif H5 : restaure inconditionnellement le focus sur l'onglet actif.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    if (widget.tab.confirmClose == _confirmClose) widget.tab.confirmClose = null;
+    if (widget.tab.onDispatchTool == _dispatchTool) widget.tab.onDispatchTool = null;
+    _doc?.dispose();
     _search.removeListener(_onSearchChanged);
     _search.dispose();
     _queryField.dispose();
@@ -190,6 +212,7 @@ class _ViewerPageState extends State<ViewerPage> {
         _pageField.text = '1';
         _fitWidth = true;
       });
+      AppScope.read(context).setTabModified(widget.tabId, loaded.isModified);
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _search.document = loaded;
       if (_searchOpen && _search.query.isNotEmpty) {
@@ -241,37 +264,126 @@ class _ViewerPageState extends State<ViewerPage> {
     }
   }
 
-  /// Outil choisi depuis l'accueil (« Modifier », « Protéger », « OCR ») sur ce fichier.
+  /// Outil choisi depuis l'accueil (« Modifier », « Protéger », « OCR », « Signer ») sur ce fichier.
   void _runPendingTool(String path) {
     final tool = AppScope.read(context).takePendingTool(path);
     if (tool == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      if (tool == ToolKind.protect) {
-        _protect();
-      } else if (tool == ToolKind.edit) {
-        if (!_editMode) _toggleEditMode();
-      } else if (tool == ToolKind.fillSign) {
-        if (!_editMode) _toggleEditMode();
-        setState(() => _studio.tool = StudioTool.signature);
-        if (_studio.activeSignature == null) {
-          _openSignatureStudio();
-        } else {
-          showInfo(context, 'Cliquez ou glissez sur la page pour poser votre signature.');
-        }
-      } else if (tool == ToolKind.ocr) {
-        final doc = _doc;
-        if (doc == null) return;
-        final pages = (await doc.pagesWithoutText()).toList();
-        if (!mounted) return;
-        if (pages.isEmpty) {
-          showInfo(context, 'Ce document contient déjà du texte : rien à reconnaître.');
-        } else {
-          setState(() => _scannedPages = pages);
-          _runOcr();
-        }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _dispatchTool(tool));
+  }
+
+  Future<void> _dispatchTool(ToolKind tool) async {
+    if (!mounted) return;
+    if (tool == ToolKind.protect) {
+      _protect();
+    } else if (tool == ToolKind.edit) {
+      if (!_editMode) _toggleEditMode();
+    } else if (tool == ToolKind.fillSign) {
+      if (!_editMode) _toggleEditMode();
+      setState(() => _studio.tool = StudioTool.signature);
+      if (_studio.activeSignature == null) {
+        _openSignatureStudio();
+      } else {
+        showInfo(context, 'Cliquez ou glissez sur la page pour poser votre signature.');
       }
-    });
+    } else if (tool == ToolKind.ocr) {
+      final doc = _doc;
+      if (doc == null) return;
+      final pages = (await doc.pagesWithoutText()).toList();
+      if (!mounted) return;
+      if (pages.isEmpty) {
+        showInfo(context, 'Ce document contient déjà du texte : rien à reconnaître.');
+      } else {
+        setState(() => _scannedPages = pages);
+        _runOcr();
+      }
+    }
+  }
+
+  /// Change de moteur de rendu (hayro / PDFium) sur les octets en mémoire sans perdre les modifications.
+  Future<void> _switchEngine(EngineChoice engine) async {
+    final doc = _doc;
+    if (doc == null) return;
+    try {
+      await doc.switchEngine(engine: engine);
+      if (!mounted) return;
+      setState(() {
+        _cache = PageImageCache(doc);
+      });
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  /// Demande confirmation avant de fermer un onglet ou l'application avec des modifications non enregistrées.
+  Future<bool> _confirmClose() async {
+    if (!_modified || !mounted) return true;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(LucideIcons.triangleAlert, size: 34, color: Color(0xFFE08A12)),
+        title: const Text('Modifications non enregistrées'),
+        content: Text(
+          '« ${widget.tab.title} » contient des modifications non enregistrées.\n\n'
+          'Voulez-vous les enregistrer avant de fermer ?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'cancel'),
+            child: const Text('Annuler'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(context, 'discard'),
+            child: const Text('Ne pas enregistrer'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(context, 'save'),
+            icon: const Icon(LucideIcons.save, size: 16),
+            label: const Text('Enregistrer'),
+          ),
+        ],
+      ),
+    );
+    if (choice == 'discard') return true;
+    if (choice == 'save') {
+      await _save();
+      return !_modified;
+    }
+    return false;
+  }
+
+  /// Lance un outil travaillant sur le fichier disque (Diviser, Organiser, Compresser) après
+  /// avoir proposé d'enregistrer si le document contient des modifications en mémoire.
+  Future<void> _openDiskTool(ToolKind kind) async {
+    if (_modified || _path == null) {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Enregistrer avant de continuer ?'),
+          content: const Text(
+            'Cet outil travaille sur le fichier enregistré sur le disque. '
+            'Enregistrez d\'abord vos modifications pour qu\'elles soient prises en compte.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, 'cancel'), child: const Text('Annuler')),
+            if (_path != null)
+              OutlinedButton(
+                onPressed: () => Navigator.pop(context, 'skip'),
+                child: const Text('Utiliser la version enregistrée'),
+              ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, 'save'),
+              child: const Text('Enregistrer'),
+            ),
+          ],
+        ),
+      );
+      if (choice == null || choice == 'cancel' || !mounted) return;
+      if (choice == 'save') {
+        await _save();
+        if (!mounted || _path == null) return;
+      }
+    }
+    if (mounted) AppScope.read(context).openTool(kind, initialFile: _path);
   }
 
   // ---------- Protection ----------
@@ -324,10 +436,12 @@ class _ViewerPageState extends State<ViewerPage> {
           if (await _unlockPermissions(doc)) _protect();
           return;
       }
+      if (!mounted) return;
       setState(() {
         _security = doc.security();
         _modified = doc.isModified;
       });
+      AppScope.read(context).setTabModified(widget.tabId, doc.isModified);
     } catch (e) {
       if (mounted) showError(context, e);
     }
@@ -486,20 +600,28 @@ class _ViewerPageState extends State<ViewerPage> {
     return ok;
   }
 
-  /// Après une modification : nouveau rendu des pages, dimensions à jour et nouvelle recherche.
+  /// Après une modification : nouveau rendu des pages, dimensions à jour et recherche (si ouverte).
   void _afterEdit(DawalDocument doc, {int? keepIndex}) {
+    final oldCount = _sizes.length;
     final newSizes = doc.pageSizes();
     final clampedPage = newSizes.isEmpty ? 0 : _currentPage.clamp(0, newSizes.length - 1);
     setState(() {
       _sizes = newSizes;
       _currentPage = clampedPage;
       _pageField.text = '${clampedPage + 1}';
-      _cache = PageImageCache(doc); // un nouveau cache force le re-rendu de toutes les pages
+      _cache = PageImageCache(doc);
       _modified = doc.isModified;
-      _editRevision++; // les lignes éditables sont relues
+      _editRevision++;
+      _selectedTextBlock = null;
+      _selectedTextDraft = '';
+      _imageSelectedOnPage = null;
     });
-    _search.run(keepIndex: keepIndex);
-    _loadLinks(doc); // le texte a pu changer (adresses écrites en clair)
+    AppScope.read(context).setTabModified(widget.tabId, doc.isModified);
+    // Correctif H6 : ne relance la recherche que si la barre de recherche est ouverte.
+    if (_searchOpen && _search.query.isNotEmpty) {
+      _search.run(keepIndex: keepIndex);
+    }
+    _loadLinks(doc, withOutline: newSizes.length != oldCount);
     if (_editMode) _loadImages(doc);
   }
 
@@ -522,7 +644,125 @@ class _ViewerPageState extends State<ViewerPage> {
     }
   }
 
-  Future<void> _addTextBox(RichTextBoxDto spec) => _runStudioOp((doc) => doc.addTextBox(spec: spec));
+  Future<void> _addTextBox(RichTextBoxDto spec) async {
+    final wasAddText = _studio.tool == StudioTool.addText;
+    await _runStudioOp((doc) => doc.addTextBox(spec: spec));
+    // Revient automatiquement en mode sélection après validation directe de « Ajouter un texte »,
+    // sans écraser un autre outil si l'utilisateur venait de changer d'outil.
+    if (mounted && wasAddText && _studio.tool == StudioTool.addText) {
+      setState(() => _studio.tool = StudioTool.selectEdit);
+    }
+  }
+
+  void _onTextBlockSelected(TextBlockDto? block, String currentText) {
+    final changedBlock = _selectedTextBlock?.page != block?.page || _selectedTextBlock?.index != block?.index;
+    _selectedTextBlock = block;
+    _selectedTextDraft = currentText;
+    if (block != null && changedBlock) {
+      // Synchronise le panneau gauche « Mettre en forme le texte » avec le bloc sélectionné.
+      var fam = block.fontName;
+      final dash = fam.indexOf('-');
+      if (dash > 0) fam = fam.substring(0, dash);
+      fam = fam.replaceAll(RegExp(r'(MT|PS|PSMT)$'), '');
+      if (fam.isNotEmpty) {
+        final match = _fonts.where((f) => f.toLowerCase() == fam.toLowerCase()).firstOrNull;
+        if (match != null) _studio.fontFamily = match;
+      }
+      final sizes = const [8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0, 48.0, 64.0];
+      _studio.fontSize = sizes.reduce((a, b) => (a - block.fontSize).abs() < (b - block.fontSize).abs() ? a : b);
+      _studio.bold = block.bold;
+      _studio.italic = block.italic;
+      _studio.textColor = block.color;
+    }
+    if (mounted && changedBlock) setState(() {});
+  }
+
+  String _applyListPrefixes(String raw) {
+    final lines = raw.replaceAll('\r\n', '\n').split('\n');
+    if (_studio.bulletList) {
+      return [
+        for (final l in lines)
+          if (l.trim().isEmpty) l else if (l.trimLeft().startsWith('•')) l else '• ${l.replaceFirst(RegExp(r'^\s*\d+\.\s+'), '')}',
+      ].join('\n');
+    }
+    if (_studio.numberedList) {
+      var n = 1;
+      return [
+        for (final l in lines)
+          if (l.trim().isEmpty)
+            l
+          else
+            '${n++}. ${l.replaceFirst(RegExp(r'^\s*(?:•\s+|\d+\.\s+)'), '')}',
+      ].join('\n');
+    }
+    return raw;
+  }
+
+  Future<void> _onFormatControlChanged() async {
+    final block = _selectedTextBlock;
+    if (block != null && _studio.tool == StudioTool.selectEdit) {
+      // Applique immédiatement la mise en forme (y compris puces/numéros) au paragraphe sélectionné !
+      final baseText = _selectedTextDraft.trim().isEmpty ? block.text : _selectedTextDraft;
+      final text = _applyListPrefixes(baseText);
+      final pageW = _sizes.isNotEmpty ? _sizes[block.page.clamp(0, _sizes.length - 1)].width : 595.0;
+      final grow = (_studio.fontSize / math.max(6.0, block.fontSize)).clamp(1.0, 3.0);
+      final targetW = block.lineCount == 1
+          ? math.min(pageW - block.rect.x - 16.0, math.max(block.rect.width * grow + 24.0, 120.0))
+          : math.max(block.rect.width, 80.0);
+      await _runStudioOp(
+        (doc) => doc.restyleBlock(
+          page: block.page,
+          index: block.index,
+          expected: block.text,
+          spec: RichTextBoxDto(
+            page: block.page,
+            rect: TextRectDto(
+              x: block.rect.x,
+              y: block.rect.y,
+              width: math.max(60.0, targetW),
+              height: block.rect.height,
+            ),
+            text: text,
+            fontFamily: _studio.fontFamily,
+            fontSize: _studio.fontSize,
+            bold: _studio.bold,
+            italic: _studio.italic,
+            underline: _studio.underline,
+            strikethrough: _studio.strikethrough,
+            color: _studio.textColor,
+            backgroundColor: _studio.textBgColor,
+            align: _studio.textAlign,
+            lineSpacing: _studio.lineSpacing,
+            charSpacing: _studio.charSpacing,
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      if (_studio.tool != StudioTool.addText) {
+        _studio.tool = StudioTool.addText;
+      }
+    });
+  }
+
+  Future<void> _moveTextBlock(TextBlockDto block, double dxPt, double dyPt) => _runStudioOp(
+        (doc) => doc.moveBlock(
+          page: block.page,
+          index: block.index,
+          expected: block.text,
+          dxPt: dxPt,
+          dyPt: dyPt,
+        ),
+      );
+
+  Future<void> _deleteTextBlock(TextBlockDto block) => _runStudioOp(
+        (doc) => doc.deleteBlock(
+          page: block.page,
+          index: block.index,
+          expected: block.text,
+        ),
+      );
 
   Future<void> _addShape(ShapeSpecDto spec) => _runStudioOp((doc) => doc.addShape(spec: spec));
 
@@ -633,17 +873,34 @@ class _ViewerPageState extends State<ViewerPage> {
       ],
     );
     if (file == null || !mounted) return;
+    // Correctif M5 : calcule les vraies proportions de l'image pour éviter tout étirement.
+    var ratio = 4 / 3;
+    try {
+      final bytes = await File(file.path).readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      if (frame.image.height > 0) {
+        ratio = (frame.image.width / frame.image.height).clamp(0.25, 4.0);
+      }
+      frame.image.dispose();
+      codec.dispose();
+    } catch (_) {}
+    if (!mounted) return;
     setState(() {
       _studio.pendingImagePath = file.path;
+      _studio.pendingImageAspectRatio = ratio;
       _studio.tool = StudioTool.addImage;
     });
     showInfo(context, 'Cliquez ou glissez sur la page pour placer l\'image.');
   }
 
-  Future<void> _placeImage(int page, TextRectDto rect, String imagePath) => _runStudioOp(
-        (doc) => doc.addImageFile(page: page, rect: rect, imagePath: imagePath),
-        successMessage: 'Image insérée sur la page ${page + 1}.',
-      );
+  Future<void> _placeImage(int page, TextRectDto rect, String imagePath) async {
+    await _runStudioOp(
+      (doc) => doc.addImageFile(page: page, rect: rect, imagePath: imagePath),
+      successMessage: 'Image insérée sur la page ${page + 1}.',
+    );
+    if (mounted) setState(() => _studio.tool = StudioTool.selectEdit);
+  }
 
   Future<void> _rotateCurrentPage(int delta) => _runStudioOp(
         (doc) => doc.rotatePage(page: _currentPage, deltaDegrees: delta),
@@ -687,6 +944,21 @@ class _ViewerPageState extends State<ViewerPage> {
   Future<void> _deleteCurrentPage() async {
     if (_sizes.length <= 1) return;
     final p = _currentPage;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Supprimer la page ${p + 1} ?'),
+        content: const Text('Cette page sera retirée du document (vous pourrez toujours annuler avec Ctrl+Z).'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     await _runStudioOp(
       (doc) => doc.deletePage(page: p),
       successMessage: 'Page ${p + 1} supprimée.',
@@ -1010,6 +1282,7 @@ class _ViewerPageState extends State<ViewerPage> {
       await doc.saveAs(path: target);
       if (!mounted) return;
       setState(() => _modified = doc.isModified);
+      AppScope.read(context).setTabModified(widget.tabId, doc.isModified);
       final name = target.split(RegExp(r'[\\/]')).last;
       showInfo(context, 'Document enregistré : $name');
       if (target != oldPath) {
@@ -1020,6 +1293,37 @@ class _ViewerPageState extends State<ViewerPage> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  /// Vrai lorsqu'un champ de texte (TextField) détient actuellement le focus clavier.
+  bool _isEditingTextField() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    if (ctx.widget is EditableText) return true;
+    return ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  void _handleEscape() {
+    if (_isEditingTextField()) return;
+    if (_editMode && _studio.tool != StudioTool.selectEdit) {
+      setState(() => _studio.tool = StudioTool.selectEdit);
+    } else if (_editMode) {
+      _toggleEditMode();
+    }
+  }
+
+  KeyEventResult _handleViewerKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final ctrlPressed = HardwareKeyboard.instance.isControlPressed;
+    final shiftPressed = HardwareKeyboard.instance.isShiftPressed;
+    if (ctrlPressed && (event.logicalKey == LogicalKeyboardKey.keyZ || event.logicalKey == LogicalKeyboardKey.keyY)) {
+      // Laisse le TextField gérer son propre Annuler/Rétablir natif lorsqu'il a le focus.
+      if (_isEditingTextField()) return KeyEventResult.ignored;
+      final isRedo = event.logicalKey == LogicalKeyboardKey.keyY || shiftPressed;
+      _undoRedo(redo: isRedo);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   // ---------- UI ----------
@@ -1043,10 +1347,7 @@ class _ViewerPageState extends State<ViewerPage> {
         ctrl(LogicalKeyboardKey.arrowLeft, alt: true): _goBack,
         ctrl(LogicalKeyboardKey.keyS, control: true, shift: true): () => _save(saveAs: true),
         ctrl(LogicalKeyboardKey.keyE, control: true): _toggleEditMode,
-        ctrl(LogicalKeyboardKey.keyZ, control: true): () => _undoRedo(redo: false),
-        ctrl(LogicalKeyboardKey.keyY, control: true): () => _undoRedo(redo: true),
-        ctrl(LogicalKeyboardKey.keyZ, control: true, shift: true): () => _undoRedo(redo: true),
-        if (_editMode && !_searchOpen) ctrl(LogicalKeyboardKey.escape): _toggleEditMode,
+        if (_editMode && !_searchOpen) ctrl(LogicalKeyboardKey.escape): _handleEscape,
         if (_searchOpen) ...{
           ctrl(LogicalKeyboardKey.escape): _closeSearch,
           ctrl(LogicalKeyboardKey.f3): _search.next,
@@ -1056,6 +1357,7 @@ class _ViewerPageState extends State<ViewerPage> {
       child: Focus(
         focusNode: _focus,
         autofocus: true,
+        onKeyEvent: _handleViewerKey,
         child: Column(
           children: [
             _toolbar(context),
@@ -1070,220 +1372,253 @@ class _ViewerPageState extends State<ViewerPage> {
     final palette = DawalPalette.of(context);
     final doc = _doc;
     Widget sep() =>
-        Container(width: 1, height: 24, margin: const EdgeInsets.symmetric(horizontal: 8), color: palette.border);
-    // Fenêtre étroite : boutons d'outils sans libellé (le libellé reste dans l'infobulle).
-    final compact = MediaQuery.sizeOf(context).width < 1650;
+        Container(width: 1, height: 24, margin: const EdgeInsets.symmetric(horizontal: 6), color: palette.border);
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 1820;
+
+    Widget modeBtn({
+      required String tooltip,
+      required IconData icon,
+      required String label,
+      required bool active,
+      required VoidCallback onTap,
+    }) {
+      if (compact) {
+        return IconButton(
+          tooltip: tooltip,
+          onPressed: onTap,
+          icon: Icon(icon, size: 19),
+          style: IconButton.styleFrom(
+            foregroundColor: active ? DawalColors.brand : Theme.of(context).colorScheme.onSurface,
+            backgroundColor: active ? DawalColors.brand.withValues(alpha: 0.14) : null,
+          ),
+        );
+      }
+      return Tooltip(
+        message: tooltip,
+        child: TextButton.icon(
+          onPressed: onTap,
+          icon: Icon(icon, size: 19),
+          label: Text(label),
+          style: TextButton.styleFrom(
+            foregroundColor: active ? DawalColors.brand : Theme.of(context).colorScheme.onSurface,
+            backgroundColor: active ? DawalColors.brand.withValues(alpha: 0.14) : null,
+          ),
+        ),
+      );
+    }
+
     return Container(
       height: 48,
       decoration: BoxDecoration(
         color: palette.surface,
         border: Border(bottom: BorderSide(color: palette.border)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: 'Miniatures des pages',
-            isSelected: _showThumbnails,
-            onPressed: doc == null ? null : () => setState(() => _showThumbnails = !_showThumbnails),
-            icon: const Icon(LucideIcons.panelLeft),
-            selectedIcon: const Icon(LucideIcons.panelLeft),
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: math.max(0.0, constraints.maxWidth - 16)),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (doc != null) ...[
+                      _ToolbarAction(
+                        tool: toolInfo(ToolKind.split),
+                        label: 'Diviser',
+                        compact: compact,
+                        onTap: () => _openDiskTool(ToolKind.split),
+                      ),
+                      _ToolbarAction(
+                        tool: toolInfo(ToolKind.merge),
+                        label: 'Fusionner',
+                        compact: compact,
+                        onTap: () => AppScope.read(context).openTool(ToolKind.merge),
+                      ),
+                      _ToolbarAction(
+                        tool: toolInfo(ToolKind.organize),
+                        label: 'Organiser',
+                        compact: compact,
+                        onTap: () => _openDiskTool(ToolKind.organize),
+                      ),
+                      _ToolbarAction(
+                        tool: toolInfo(ToolKind.compress),
+                        label: 'Compresser',
+                        compact: compact,
+                        onTap: () => _openDiskTool(ToolKind.compress),
+                      ),
+                      _ToolbarAction(tool: toolInfo(ToolKind.protect), label: 'Protéger', onTap: _protect, compact: compact),
+                      sep(),
+                      modeBtn(
+                        tooltip: 'Rechercher (Ctrl+F) · Remplacer (Ctrl+H)',
+                        icon: LucideIcons.search,
+                        label: 'Rechercher',
+                        active: _searchOpen,
+                        onTap: () => _searchOpen ? _closeSearch() : _openSearch(),
+                      ),
+                      const SizedBox(width: 2),
+                      modeBtn(
+                        tooltip: 'Outils Modifier (Ctrl+E) : texte riche, polices, gras, souligné, tableaux, formes, coloriage',
+                        icon: LucideIcons.pencilLine,
+                        label: 'Modifier',
+                        active: _editMode && _studio.tool != StudioTool.signature,
+                        onTap: _toggleEditMode,
+                      ),
+                      const SizedBox(width: 2),
+                      modeBtn(
+                        tooltip: 'Signer : dessiner, saisir ou importer votre signature',
+                        icon: LucideIcons.signature,
+                        label: 'Signer',
+                        active: _editMode && _studio.tool == StudioTool.signature,
+                        onTap: () {
+                          if (!_editMode) _toggleEditMode();
+                          if (_studio.activeSignature == null) {
+                            _openSignatureStudio();
+                          } else {
+                            setState(() => _studio.tool = StudioTool.signature);
+                            showInfo(context, 'Cliquez ou glissez sur la page pour poser votre signature.');
+                          }
+                        },
+                      ),
+                      IconButton(
+                        tooltip: doc.undoLabel == null ? 'Annuler (Ctrl+Z)' : 'Annuler : ${doc.undoLabel} (Ctrl+Z)',
+                        onPressed: doc.undoLabel == null || _historyBusy ? null : () => _undoRedo(redo: false),
+                        icon: const Icon(LucideIcons.undo2),
+                      ),
+                      IconButton(
+                        tooltip: doc.redoLabel == null ? 'Rétablir (Ctrl+Y)' : 'Rétablir : ${doc.redoLabel} (Ctrl+Y)',
+                        onPressed: doc.redoLabel == null || _historyBusy ? null : () => _undoRedo(redo: true),
+                        icon: const Icon(LucideIcons.redo2),
+                      ),
+                      if (_security?.encrypted ?? false) ...[
+                        const SizedBox(width: 6),
+                        _StatusPill(
+                          icon: LucideIcons.lockKeyhole,
+                          label: 'Protégé',
+                          color: DawalColors.brand,
+                          tooltip: 'Chiffré (${_security!.method})'
+                              '${_security!.openPassword ? ' · mot de passe d\'ouverture' : ''}'
+                              '${_security!.owner ? '' : ' · actions limitées par le propriétaire'}',
+                        ),
+                      ],
+                      if (_signature.signed) ...[
+                        const SizedBox(width: 6),
+                        _StatusPill(
+                          icon: LucideIcons.fileSignature,
+                          label: 'Signé',
+                          color: const Color(0xFF3B9C5A),
+                          tooltip: _signature.signatures > 1
+                              ? 'Document signé numériquement (${_signature.signatures} signatures)'
+                              : 'Document signé numériquement',
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+                if (doc != null)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(width: 12),
+                      if (_modified) ...[
+                        const _StatusPill(
+                          icon: LucideIcons.circle,
+                          label: 'Modifié',
+                          color: Color(0xFFE08A12),
+                          tooltip: 'Modifications non enregistrées',
+                          dot: true,
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          onPressed: _saving ? null : _save,
+                          icon: _saving
+                              ? const SizedBox.square(
+                                  dimension: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(LucideIcons.save, size: 17),
+                          label: const Text('Enregistrer'),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      ],
+                      IconButton(
+                        tooltip: 'Enregistrer sous… (Ctrl+Maj+S)',
+                        onPressed: _saving ? null : () => _save(saveAs: true),
+                        icon: const Icon(LucideIcons.fileDown),
+                      ),
+                      sep(),
+                      if (_backStack.isNotEmpty)
+                        IconButton(
+                          tooltip: 'Revenir où vous étiez (Alt+←)',
+                          onPressed: _goBack,
+                          icon: const Icon(LucideIcons.undo2),
+                        ),
+                      IconButton(
+                        tooltip: 'Page précédente',
+                        onPressed: _currentPage > 0 ? () => _goToPage(_currentPage - 1) : null,
+                        icon: const Icon(LucideIcons.chevronUp),
+                      ),
+                      SizedBox(
+                        width: 54,
+                        height: 34,
+                        child: TextField(
+                          controller: _pageField,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 14),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                          ),
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          onSubmitted: (v) => _goToPage((int.tryParse(v) ?? 1) - 1),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Text('sur ${_sizes.length}', style: TextStyle(color: palette.muted)),
+                      ),
+                      IconButton(
+                        tooltip: 'Page suivante',
+                        onPressed: _currentPage < _sizes.length - 1 ? () => _goToPage(_currentPage + 1) : null,
+                        icon: const Icon(LucideIcons.chevronDown),
+                      ),
+                      sep(),
+                      IconButton(tooltip: 'Zoom arrière (Ctrl -)', onPressed: _zoomOut, icon: const Icon(LucideIcons.zoomOut)),
+                      SizedBox(width: 58, child: Text('${(_effectiveZoom * 100).round()} %', textAlign: TextAlign.center)),
+                      IconButton(tooltip: 'Zoom avant (Ctrl +)', onPressed: _zoomIn, icon: const Icon(LucideIcons.zoomIn)),
+                      IconButton(
+                        tooltip: 'Ajuster à la largeur (Ctrl 0)',
+                        isSelected: _fitWidth,
+                        onPressed: _toggleFit,
+                        icon: const Icon(LucideIcons.moveHorizontal),
+                      ),
+                      sep(),
+                      _EngineMenu(
+                        label: doc.engineLabel,
+                        onSelected: _switchEngine,
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: 'Miniatures des pages (panneau de droite)',
+                        isSelected: _showThumbnails,
+                        onPressed: () => setState(() => _showThumbnails = !_showThumbnails),
+                        icon: const Icon(LucideIcons.panelRight),
+                        selectedIcon: const Icon(LucideIcons.panelRight),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
           ),
-          if (doc != null) ...[
-            sep(),
-            _ToolbarAction(
-              tool: toolInfo(ToolKind.split),
-              label: 'Diviser',
-              compact: compact,
-              onTap: () => AppScope.read(context).openTool(ToolKind.split, initialFile: _path),
-            ),
-            _ToolbarAction(
-              tool: toolInfo(ToolKind.merge),
-              label: 'Fusionner',
-              compact: compact,
-              onTap: () => AppScope.read(context).openTool(ToolKind.merge),
-            ),
-            _ToolbarAction(
-              tool: toolInfo(ToolKind.organize),
-              label: 'Organiser',
-              compact: compact,
-              onTap: () => AppScope.read(context).openTool(ToolKind.organize, initialFile: _path),
-            ),
-            _ToolbarAction(
-              tool: toolInfo(ToolKind.compress),
-              label: 'Compresser',
-              compact: compact,
-              onTap: () => AppScope.read(context).openTool(ToolKind.compress, initialFile: _path),
-            ),
-            _ToolbarAction(tool: toolInfo(ToolKind.protect), label: 'Protéger', onTap: _protect, compact: compact),
-            sep(),
-            Tooltip(
-              message: 'Rechercher (Ctrl+F) · Remplacer (Ctrl+H)',
-              child: TextButton.icon(
-                onPressed: () => _searchOpen ? _closeSearch() : _openSearch(),
-                icon: const Icon(LucideIcons.search, size: 19),
-                label: Text(compact ? '' : 'Rechercher'),
-                style: TextButton.styleFrom(
-                  foregroundColor: Theme.of(context).colorScheme.onSurface,
-                  backgroundColor: _searchOpen ? palette.surfaceHigh : null,
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
-            Tooltip(
-              message: 'Outils Modifier (Ctrl+E) : texte riche, polices, gras, souligné, tableaux, formes, coloriage',
-              child: TextButton.icon(
-                onPressed: _toggleEditMode,
-                icon: const Icon(LucideIcons.pencilLine, size: 19),
-                label: Text(compact ? '' : 'Modifier'),
-                style: TextButton.styleFrom(
-                  foregroundColor: _editMode ? DawalColors.brand : Theme.of(context).colorScheme.onSurface,
-                  backgroundColor: _editMode ? DawalColors.brand.withValues(alpha: 0.14) : null,
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
-            Tooltip(
-              message: 'Signer : dessiner, saisir ou importer votre signature',
-              child: TextButton.icon(
-                onPressed: () {
-                  if (!_editMode) _toggleEditMode();
-                  if (_studio.activeSignature == null) {
-                    _openSignatureStudio();
-                  } else {
-                    setState(() => _studio.tool = StudioTool.signature);
-                    showInfo(context, 'Cliquez ou glissez sur la page pour poser votre signature.');
-                  }
-                },
-                icon: const Icon(LucideIcons.signature, size: 19),
-                label: Text(compact ? '' : 'Signer'),
-                style: TextButton.styleFrom(
-                  foregroundColor: _editMode && _studio.tool == StudioTool.signature
-                      ? DawalColors.brand
-                      : Theme.of(context).colorScheme.onSurface,
-                  backgroundColor: _editMode && _studio.tool == StudioTool.signature
-                      ? DawalColors.brand.withValues(alpha: 0.14)
-                      : null,
-                ),
-              ),
-            ),
-            IconButton(
-              tooltip: doc.undoLabel == null ? 'Annuler (Ctrl+Z)' : 'Annuler : ${doc.undoLabel} (Ctrl+Z)',
-              onPressed: doc.undoLabel == null || _historyBusy ? null : () => _undoRedo(redo: false),
-              icon: const Icon(LucideIcons.undo2),
-            ),
-            IconButton(
-              tooltip: doc.redoLabel == null ? 'Rétablir (Ctrl+Y)' : 'Rétablir : ${doc.redoLabel} (Ctrl+Y)',
-              onPressed: doc.redoLabel == null || _historyBusy ? null : () => _undoRedo(redo: true),
-              icon: const Icon(LucideIcons.redo2),
-            ),
-            if (_security?.encrypted ?? false) ...[
-              const SizedBox(width: 6),
-              _StatusPill(
-                icon: LucideIcons.lockKeyhole,
-                label: 'Protégé',
-                color: DawalColors.brand,
-                tooltip: 'Chiffré (${_security!.method})'
-                    '${_security!.openPassword ? ' · mot de passe d\'ouverture' : ''}'
-                    '${_security!.owner ? '' : ' · actions limitées par le propriétaire'}',
-              ),
-            ],
-            if (_signature.signed) ...[
-              const SizedBox(width: 6),
-              _StatusPill(
-                icon: LucideIcons.fileSignature,
-                label: 'Signé',
-                color: const Color(0xFF3B9C5A),
-                tooltip: _signature.signatures > 1
-                    ? 'Document signé numériquement (${_signature.signatures} signatures)'
-                    : 'Document signé numériquement',
-              ),
-            ],
-            const Spacer(),
-            if (_modified) ...[
-              const _StatusPill(
-                icon: LucideIcons.circle,
-                label: 'Modifié',
-                color: Color(0xFFE08A12),
-                tooltip: 'Modifications non enregistrées',
-                dot: true,
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: _saving ? null : _save,
-                icon: _saving
-                    ? const SizedBox.square(
-                        dimension: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(LucideIcons.save, size: 17),
-                label: const Text('Enregistrer'),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
-            ],
-            IconButton(
-              tooltip: 'Enregistrer sous… (Ctrl+Maj+S)',
-              onPressed: _saving ? null : () => _save(saveAs: true),
-              icon: const Icon(LucideIcons.fileDown),
-            ),
-            sep(),
-            if (_backStack.isNotEmpty)
-              IconButton(
-                tooltip: 'Revenir où vous étiez (Alt+←)',
-                onPressed: _goBack,
-                icon: const Icon(LucideIcons.undo2),
-              ),
-            IconButton(
-              tooltip: 'Page précédente',
-              onPressed: _currentPage > 0 ? () => _goToPage(_currentPage - 1) : null,
-              icon: const Icon(LucideIcons.chevronUp),
-            ),
-            SizedBox(
-              width: 54,
-              height: 34,
-              child: TextField(
-                controller: _pageField,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 14),
-                decoration: InputDecoration(
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
-                ),
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                onSubmitted: (v) => _goToPage((int.tryParse(v) ?? 1) - 1),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Text('sur ${_sizes.length}', style: TextStyle(color: palette.muted)),
-            ),
-            IconButton(
-              tooltip: 'Page suivante',
-              onPressed: _currentPage < _sizes.length - 1 ? () => _goToPage(_currentPage + 1) : null,
-              icon: const Icon(LucideIcons.chevronDown),
-            ),
-            sep(),
-            IconButton(tooltip: 'Zoom arrière (Ctrl -)', onPressed: _zoomOut, icon: const Icon(LucideIcons.zoomOut)),
-            SizedBox(width: 58, child: Text('${(_effectiveZoom * 100).round()} %', textAlign: TextAlign.center)),
-            IconButton(tooltip: 'Zoom avant (Ctrl +)', onPressed: _zoomIn, icon: const Icon(LucideIcons.zoomIn)),
-            IconButton(
-              tooltip: 'Ajuster à la largeur (Ctrl 0)',
-              isSelected: _fitWidth,
-              onPressed: _toggleFit,
-              icon: const Icon(LucideIcons.moveHorizontal),
-            ),
-            sep(),
-            _EngineMenu(
-              label: doc.engineLabel,
-              onSelected: (e) => _open(_path, engine: e),
-            ),
-          ] else
-            const Spacer(),
-        ],
+        ),
       ),
     );
   }
@@ -1336,36 +1671,21 @@ class _ViewerPageState extends State<ViewerPage> {
     final doc = _doc;
     if (doc == null) return _ErrorState(error: _openError, onRetry: () => _open(widget.path));
     final showResults = _searchOpen && _resultsOpen && _search.query.isNotEmpty;
+    final showOcr = _scannedPages.isNotEmpty && (!_ocrDismissed || _ocrRunning);
+    // Disposition demandée façon Adobe Acrobat Pro :
+    // [Panneau Modifier à gauche] · [Barre d'outils rapides] · [Page PDF au milieu] · [Miniatures/Pages à droite]
     return Row(
       children: [
-        if (_showThumbnails) ...[
-          SizedBox(
-            width: _showOutline && _outline.isNotEmpty ? 260 : 176,
-            child: Column(
-              children: [
-                if (_outline.isNotEmpty) _sidebarTabs(context),
-                Expanded(
-                  child: _showOutline && _outline.isNotEmpty
-                      ? OutlinePanel(
-                          items: _outline,
-                          currentPage: _currentPage,
-                          onTap: (o) => _followTarget(uri: o.uri, destPage: o.destPage, destTop: o.destTop),
-                        )
-                      : _Thumbnails(cache: _cache!, sizes: _sizes, current: _currentPage, onTap: _goToPage),
-                ),
-              ],
-            ),
-          ),
-          const VerticalDivider(width: 1),
-        ],
-        if (_editMode)
+        if (_editMode) ...[
           StudioEditPanel(
             studio: _studio,
             fonts: _fonts,
             pageCount: _sizes.length,
             currentPage: _currentPage,
             busy: _studioBusy,
+            hasSelectedTextBlock: _selectedTextBlock != null && _studio.tool == StudioTool.selectEdit,
             onChanged: () => setState(() {}),
+            onFormatChanged: _onFormatControlChanged,
             onClose: _toggleEditMode,
             onOpenTableBuilder: _openTableBuilder,
             onOpenSignatureStudio: _openSignatureStudio,
@@ -1374,20 +1694,34 @@ class _ViewerPageState extends State<ViewerPage> {
             onAddBlankPage: _addBlankPage,
             onAddImagePage: _addImagePage,
             onDeleteCurrentPage: _deleteCurrentPage,
-            onOpenOrganize: _path == null
-                ? null
-                : () => AppScope.read(context).openTool(ToolKind.organize, initialFile: _path),
+            onOpenOrganize: () => _openDiskTool(ToolKind.organize),
           ),
+          StudioQuickRail(
+            activeTool: _studio.tool,
+            onSelectTool: (t) => setState(() => _studio.tool = t),
+            onOpenTable: _openTableBuilder,
+            onOpenSignature: _openSignatureStudio,
+            onPickImage: _pickImageToPlace,
+          ),
+        ],
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              if (constraints.maxWidth != _viewportWidth) {
-                _viewportWidth = constraints.maxWidth;
+              if ((constraints.maxWidth - _viewportWidth).abs() > 0.5) {
+                final newWidth = constraints.maxWidth;
+                _viewportWidth = newWidth;
+                // Correctif M2 : rafraîchit le % de zoom affiché dans la barre du haut.
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) setState(() {});
+                });
               }
               final dpr = MediaQuery.devicePixelRatioOf(context);
               final pxPerPt = _effectiveZoom * _ptToPx;
               final renderScale = pxPerPt * dpr;
               final viewer = Listener(
+                onPointerDown: (_) {
+                  if (!_isEditingTextField()) _focus.requestFocus();
+                },
                 // Ctrl + molette = zoom, comme dans Acrobat.
                 onPointerSignal: (event) {
                   if (event is PointerScrollEvent && HardwareKeyboard.instance.isControlPressed) {
@@ -1396,8 +1730,6 @@ class _ViewerPageState extends State<ViewerPage> {
                 },
                 child: ColoredBox(
                   color: DawalPalette.of(context).background,
-                  // Quand le zoom dépasse la largeur de la vue, on défile aussi horizontalement
-                  // (sinon la page serait écrasée et les surlignages décalés).
                   child: ScrollConfiguration(
                     behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
                     child: Scrollbar(
@@ -1432,53 +1764,65 @@ class _ViewerPageState extends State<ViewerPage> {
                                         ),
                                         child: _PageTile(cache: _cache!, index: i, scale: renderScale),
                                       );
+                                final imgLayer = Positioned.fill(
+                                  key: ValueKey('img_$i'),
+                                  child: ImageEditLayer(
+                                    images: _imagesByPage[i] ?? const [],
+                                    pxPerPt: pxPerPt,
+                                    onTransform: _transformImage,
+                                    onReplace: _replaceImageFile,
+                                    onSelectionActive: (active) => setState(() {
+                                      _imageSelectedOnPage = active ? i : (_imageSelectedOnPage == i ? null : _imageSelectedOnPage);
+                                    }),
+                                  ),
+                                );
+                                final txtLayer = Positioned.fill(
+                                  key: ValueKey('txt_$i'),
+                                  child: TextEditLayer(
+                                    document: doc,
+                                    page: i,
+                                    pxPerPt: pxPerPt,
+                                    revision: _editRevision,
+                                    onCommit: _commitLine,
+                                    onMove: _moveTextBlock,
+                                    onDelete: _deleteTextBlock,
+                                    onSelectionChanged: _onTextBlockSelected,
+                                  ),
+                                );
                                 return Center(
                                   child: SizedBox(
                                     width: size.width,
                                     height: size.height,
-                                    // En mode Modifier, les liens ne doivent pas capter les clics.
                                     child: !_editMode
                                         ? _withLinks(pageLinks, pxPerPt, tile)
                                         : Stack(
                                             clipBehavior: Clip.none,
                                             children: [
-                                              Positioned.fill(child: tile),
+                                              Positioned.fill(key: ValueKey('tile_$i'), child: tile),
                                               if (_studio.tool == StudioTool.selectEdit) ...[
-                                                Positioned.fill(
-                                                  child: ImageEditLayer(
-                                                    images: _imagesByPage[i] ?? const [],
-                                                    pxPerPt: pxPerPt,
-                                                    onTransform: _transformImage,
-                                                    onReplace: _replaceImageFile,
-                                                  ),
+                                                // Clés explicites pour préserver l'état de sélection lors de l'élévation !
+                                                if (_imageSelectedOnPage == i) ...[txtLayer, imgLayer] else ...[imgLayer, txtLayer],
+                                              ],
+                                              // Toujours monté pour que `didUpdateWidget` valide un texte en cours lors d'un changement d'outil.
+                                              Positioned.fill(
+                                                key: ValueKey('studio_$i'),
+                                                child: StudioCanvasLayer(
+                                                  page: i,
+                                                  pageWidthPt: _sizes[i].width,
+                                                  pageHeightPt: _sizes[i].height,
+                                                  pxPerPt: pxPerPt,
+                                                  activeTool: _studio.tool,
+                                                  studio: _studio,
+                                                  onAddTextBox: _addTextBox,
+                                                  onAddShape: _addShape,
+                                                  onAddTable: _addTable,
+                                                  onPlaceSignature: _placeSignature,
+                                                  onPlaceImage: _placeImage,
+                                                  onNeedTable: _openTableBuilder,
+                                                  onNeedSignature: _openSignatureStudio,
+                                                  onNeedImage: _pickImageToPlace,
                                                 ),
-                                                Positioned.fill(
-                                                  child: TextEditLayer(
-                                                    document: doc,
-                                                    page: i,
-                                                    pxPerPt: pxPerPt,
-                                                    revision: _editRevision,
-                                                    onCommit: _commitLine,
-                                                  ),
-                                                ),
-                                              ] else
-                                                Positioned.fill(
-                                                  child: StudioCanvasLayer(
-                                                    page: i,
-                                                    pageWidthPt: _sizes[i].width,
-                                                    pageHeightPt: _sizes[i].height,
-                                                    pxPerPt: pxPerPt,
-                                                    studio: _studio,
-                                                    onAddTextBox: _addTextBox,
-                                                    onAddShape: _addShape,
-                                                    onAddTable: _addTable,
-                                                    onPlaceSignature: _placeSignature,
-                                                    onPlaceImage: _placeImage,
-                                                    onNeedTable: _openTableBuilder,
-                                                    onNeedSignature: _openSignatureStudio,
-                                                    onNeedImage: _pickImageToPlace,
-                                                  ),
-                                                ),
+                                              ),
                                             ],
                                           ),
                                   ),
@@ -1495,7 +1839,7 @@ class _ViewerPageState extends State<ViewerPage> {
               return Stack(
                 children: [
                   Positioned.fill(child: viewer),
-                  if (_scannedPages.isNotEmpty && (!_ocrDismissed || _ocrRunning))
+                  if (showOcr)
                     Positioned(
                       left: 16,
                       right: 16,
@@ -1512,23 +1856,11 @@ class _ViewerPageState extends State<ViewerPage> {
                         ),
                       ),
                     ),
-                  if (_editMode)
-                    Positioned(
-                      left: 14,
-                      top: 18,
-                      child: StudioQuickRail(
-                        activeTool: _studio.tool,
-                        onSelectTool: (t) => setState(() => _studio.tool = t),
-                        onOpenTable: _openTableBuilder,
-                        onOpenSignature: _openSignatureStudio,
-                        onPickImage: _pickImageToPlace,
-                      ),
-                    ),
-                  if (_editMode && !_searchOpen)
+                  if (_editMode && !_searchOpen && !showOcr)
                     Positioned(
                       bottom: 16,
-                      left: 0,
-                      right: 0,
+                      left: 16,
+                      right: 16,
                       child: Center(
                         child: _EditHint(tool: _studio.tool, onClose: _toggleEditMode),
                       ),
@@ -1558,6 +1890,27 @@ class _ViewerPageState extends State<ViewerPage> {
             },
           ),
         ),
+        // Vue des pages (Miniatures / Signets) à DROITE de la page
+        if (_showThumbnails) ...[
+          const VerticalDivider(width: 1),
+          SizedBox(
+            width: _showOutline && _outline.isNotEmpty ? 250 : 172,
+            child: Column(
+              children: [
+                if (_outline.isNotEmpty) _sidebarTabs(context),
+                Expanded(
+                  child: _showOutline && _outline.isNotEmpty
+                      ? OutlinePanel(
+                          items: _outline,
+                          currentPage: _currentPage,
+                          onTap: (o) => _followTarget(uri: o.uri, destPage: o.destPage, destTop: o.destTop),
+                        )
+                      : _Thumbnails(cache: _cache!, sizes: _sizes, current: _currentPage, onTap: _goToPage),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (showResults) SearchResultsPanel(search: _search, onClose: () => setState(() => _resultsOpen = false)),
       ],
     );
@@ -1598,20 +1951,32 @@ class _PageTileState extends State<_PageTile> {
 
   void _load() {
     final index = widget.index;
+    final cache = widget.cache;
     final scale = PageImageCache.quantize(widget.scale);
-    final hit = widget.cache.peek(index, scale);
+    final hit = cache.peek(index, scale);
     if (hit != null) {
       _png = hit;
+      _error = null;
       return;
     }
-    widget.cache
+    cache
         .page(index, scale)
         .then(
           (png) {
-            if (mounted && widget.index == index) setState(() => _png = png);
+            if (mounted &&
+                widget.index == index &&
+                widget.cache == cache &&
+                PageImageCache.quantize(widget.scale) == scale) {
+              setState(() {
+                _png = png;
+                _error = null;
+              });
+            }
           },
           onError: (Object e) {
-            if (mounted) setState(() => _error = e);
+            if (mounted && widget.index == index && widget.cache == cache) {
+              setState(() => _error = e);
+            }
           },
         );
   }
@@ -1868,7 +2233,13 @@ class _EditHint extends StatelessWidget {
           children: [
             const Icon(LucideIcons.pencilLine, size: 16, color: DawalColors.brand),
             const SizedBox(width: 8),
-            Text(_hint, style: TextStyle(fontSize: 13, color: palette.muted)),
+            Flexible(
+              child: Text(
+                _hint,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: palette.muted),
+              ),
+            ),
             const SizedBox(width: 6),
             IconButton(
               tooltip: 'Quitter le mode Modifier (Échap)',

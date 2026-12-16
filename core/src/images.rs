@@ -173,8 +173,9 @@ pub fn replace_image(data: &[u8], object: (u32, u16), new_image: &[u8]) -> Resul
     let (w, h) = (decoded.width() as i64, decoded.height() as i64);
 
     let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
-    let new_stream = if format == image::ImageFormat::Jpeg && !decoded.color().has_alpha() {
-        let color = if decoded.color().channel_count() == 1 { "DeviceGray" } else { "DeviceRGB" };
+    let new_stream = if format == image::ImageFormat::Jpeg
+        && let Some(color) = crate::annotate::raw_jpeg_colorspace(new_image)
+    {
         Stream::new(
             dictionary! {
                 "Type" => "XObject", "Subtype" => "Image", "Width" => w, "Height" => h,
@@ -252,20 +253,42 @@ pub fn transform_image(data: &[u8], page: usize, placement: usize, name: &str, t
                 return Err(DawalError::Edit("taille d'image invalide".into()));
             }
             // Transformation voulue dans l'espace affiché, ramenée à l'espace utilisateur.
+            // On retire l'ancien `Do` (souvent enfermé dans un masque de découpe `W n` d'Excel/Word)
+            // et on ré-affiche l'image à la fin du flux, hors de tout masque de découpe, avec
+            // la matrice absolue `new_ctm` (rotation/symétrie d'origine conservées).
             let shown = Affine::translate((r.x as f64, r.y as f64))
                 * Affine::scale_non_uniform(r.width as f64 / old.width(), r.height as f64 / old.height())
                 * Affine::translate((-old.x0, -old.y0));
-            let user = to_display.inverse() * shown * to_display;
-            // `cm` multiplie à droite la matrice courante : C = ctm⁻¹ · U · ctm.
-            let c = (ctm.inverse() * user * ctm).as_coeffs();
+            let new_ctm = (to_display.inverse() * shown * to_display * ctm).as_coeffs();
             let do_op = content.operations.remove(placement);
-            let wrapped = [
-                Operation::new("q", vec![]),
-                Operation::new("cm", c.iter().map(|v| Object::Real(*v)).collect()),
-                do_op,
-                Operation::new("Q", vec![]),
-            ];
-            content.operations.splice(placement..placement, wrapped);
+            // Compte la profondeur `q`/`Q` non refermée du flux existant pour refermer
+            // proprement sans empiler de niveaux `q` inutiles à chaque déplacement.
+            let mut depth = 0i32;
+            for op in &content.operations {
+                match op.operator.as_str() {
+                    "q" => depth += 1,
+                    "Q" => depth = (depth - 1).max(0),
+                    _ => {}
+                }
+            }
+            let already_balanced = depth == 0
+                && content.operations.first().is_some_and(|o| o.operator == "q")
+                && content.operations.last().is_some_and(|o| o.operator == "Q");
+            let mut ops = Vec::with_capacity(content.operations.len() + depth as usize + 6);
+            if !already_balanced {
+                ops.push(Operation::new("q", vec![]));
+            }
+            ops.extend(content.operations);
+            if !already_balanced {
+                for _ in 0..(depth + 1) {
+                    ops.push(Operation::new("Q", vec![]));
+                }
+            }
+            ops.push(Operation::new("q", vec![]));
+            ops.push(Operation::new("cm", new_ctm.iter().map(|v| Object::Real(*v)).collect()));
+            ops.push(do_op);
+            ops.push(Operation::new("Q", vec![]));
+            content.operations = ops;
         }
     }
 

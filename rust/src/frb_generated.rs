@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -526979174;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1300636163;
 
 // Section: executor
 
@@ -444,6 +444,65 @@ fn wire__crate__api__document__DawalDocument_can_modify_impl(
         },
     )
 }
+fn wire__crate__api__document__DawalDocument_delete_block_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_delete_block",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            let api_page = <u32>::sse_decode(&mut deserializer);
+            let api_index = <u32>::sse_decode(&mut deserializer);
+            let api_expected = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, true,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let mut api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::document::DawalDocument::delete_block(
+                            &mut *api_that_guard,
+                            api_page,
+                            api_index,
+                            api_expected,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__document__DawalDocument_delete_page_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -752,6 +811,69 @@ fn wire__crate__api__document__DawalDocument_links_impl(
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok =
                             crate::api::document::DawalDocument::links(&*api_that_guard)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__document__DawalDocument_move_block_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_move_block",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            let api_page = <u32>::sse_decode(&mut deserializer);
+            let api_index = <u32>::sse_decode(&mut deserializer);
+            let api_expected = <String>::sse_decode(&mut deserializer);
+            let api_dx_pt = <f64>::sse_decode(&mut deserializer);
+            let api_dy_pt = <f64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, true,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let mut api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::document::DawalDocument::move_block(
+                            &mut *api_that_guard,
+                            api_page,
+                            api_index,
+                            api_expected,
+                            api_dx_pt,
+                            api_dy_pt,
+                        )?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -1690,6 +1812,67 @@ fn wire__crate__api__document__DawalDocument_replace_line_impl(
         },
     )
 }
+fn wire__crate__api__document__DawalDocument_restyle_block_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_restyle_block",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            let api_page = <u32>::sse_decode(&mut deserializer);
+            let api_index = <u32>::sse_decode(&mut deserializer);
+            let api_expected = <String>::sse_decode(&mut deserializer);
+            let api_spec = <crate::api::document::RichTextBoxDto>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, true,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let mut api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::document::DawalDocument::restyle_block(
+                            &mut *api_that_guard,
+                            api_page,
+                            api_index,
+                            api_expected,
+                            api_spec,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__document__DawalDocument_rotate_page_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2067,6 +2250,61 @@ fn wire__crate__api__document__DawalDocument_signature_info_impl(
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__document__DawalDocument_switch_engine_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_switch_engine",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            let api_engine = <crate::api::document::EngineChoice>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, true,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let mut api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::document::DawalDocument::switch_engine(
+                            &mut *api_that_guard,
+                            api_engine,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
         },
     )
 }
@@ -4521,179 +4759,203 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        8 => wire__crate__api__document__DawalDocument_delete_page_impl(
+        8 => wire__crate__api__document__DawalDocument_delete_block_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        10 => {
+        9 => wire__crate__api__document__DawalDocument_delete_page_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        11 => {
             wire__crate__api__document__DawalDocument_images_impl(port, ptr, rust_vec_len, data_len)
         }
-        11 => wire__crate__api__document__DawalDocument_insert_blank_page_impl(
+        12 => wire__crate__api__document__DawalDocument_insert_blank_page_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        13 => {
+        14 => {
             wire__crate__api__document__DawalDocument_links_impl(port, ptr, rust_vec_len, data_len)
         }
-        14 => wire__crate__api__document__DawalDocument_new_blank_impl(
+        15 => wire__crate__api__document__DawalDocument_move_block_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        15 => {
+        16 => wire__crate__api__document__DawalDocument_new_blank_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        17 => {
             wire__crate__api__document__DawalDocument_open_impl(port, ptr, rust_vec_len, data_len)
         }
-        16 => wire__crate__api__document__DawalDocument_open_with_password_impl(
+        18 => wire__crate__api__document__DawalDocument_open_with_password_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        17 => wire__crate__api__document__DawalDocument_outline_impl(
+        19 => wire__crate__api__document__DawalDocument_outline_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        20 => wire__crate__api__document__DawalDocument_pages_without_text_impl(
+        22 => wire__crate__api__document__DawalDocument_pages_without_text_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        23 => {
+        25 => {
             wire__crate__api__document__DawalDocument_redo_impl(port, ptr, rust_vec_len, data_len)
         }
-        26 => wire__crate__api__document__DawalDocument_render_page_impl(
+        28 => wire__crate__api__document__DawalDocument_render_page_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__api__document__DawalDocument_render_thumbnail_impl(
+        29 => wire__crate__api__document__DawalDocument_render_thumbnail_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        28 => wire__crate__api__document__DawalDocument_replace_impl(
+        30 => wire__crate__api__document__DawalDocument_replace_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => wire__crate__api__document__DawalDocument_replace_block_impl(
+        31 => wire__crate__api__document__DawalDocument_replace_block_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__document__DawalDocument_replace_image_impl(
+        32 => wire__crate__api__document__DawalDocument_replace_image_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        31 => wire__crate__api__document__DawalDocument_replace_line_impl(
+        33 => wire__crate__api__document__DawalDocument_replace_line_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__document__DawalDocument_rotate_page_impl(
+        34 => wire__crate__api__document__DawalDocument_restyle_block_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__document__DawalDocument_run_ocr_impl(
+        35 => wire__crate__api__document__DawalDocument_rotate_page_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__document__DawalDocument_run_ocr_mode_impl(
+        36 => wire__crate__api__document__DawalDocument_run_ocr_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        35 => wire__crate__api__document__DawalDocument_save_as_impl(
+        37 => wire__crate__api__document__DawalDocument_run_ocr_mode_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        36 => {
+        38 => wire__crate__api__document__DawalDocument_save_as_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        39 => {
             wire__crate__api__document__DawalDocument_search_impl(port, ptr, rust_vec_len, data_len)
         }
-        39 => wire__crate__api__document__DawalDocument_text_blocks_impl(
+        42 => wire__crate__api__document__DawalDocument_switch_engine_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        40 => wire__crate__api__document__DawalDocument_text_lines_impl(
+        43 => wire__crate__api__document__DawalDocument_text_blocks_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        41 => wire__crate__api__document__DawalDocument_transform_image_impl(
+        44 => wire__crate__api__document__DawalDocument_text_lines_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => {
+        45 => wire__crate__api__document__DawalDocument_transform_image_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        46 => {
             wire__crate__api__document__DawalDocument_undo_impl(port, ptr, rust_vec_len, data_len)
         }
-        44 => wire__crate__api__document__DawalDocument_unlock_permissions_impl(
+        48 => wire__crate__api__document__DawalDocument_unlock_permissions_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => wire__crate__api__tools__compress_pdf_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__tools__create_blank_pdf_impl(port, ptr, rust_vec_len, data_len),
-        49 => {
+        51 => wire__crate__api__tools__compress_pdf_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__tools__create_blank_pdf_impl(port, ptr, rust_vec_len, data_len),
+        53 => {
             wire__crate__api__tools__create_pdf_from_images_impl(port, ptr, rust_vec_len, data_len)
         }
-        50 => wire__crate__api__tools__create_pdf_from_text_impl(port, ptr, rust_vec_len, data_len),
-        51 => {
+        54 => wire__crate__api__tools__create_pdf_from_text_impl(port, ptr, rust_vec_len, data_len),
+        55 => {
             wire__crate__api__document__download_ocr_arabic_impl(port, ptr, rust_vec_len, data_len)
         }
-        52 => {
+        56 => {
             wire__crate__api__document__download_ocr_models_impl(port, ptr, rust_vec_len, data_len)
         }
-        53 => wire__crate__api__app__file_thumbnail_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__app__make_default_pdf_app_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__tools__merge_pdfs_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__document__open_link_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__tools__organize_pdf_impl(port, ptr, rust_vec_len, data_len),
-        62 => {
+        57 => wire__crate__api__app__file_thumbnail_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__app__make_default_pdf_app_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__tools__merge_pdfs_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__document__open_link_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__tools__organize_pdf_impl(port, ptr, rust_vec_len, data_len),
+        66 => {
             wire__crate__api__document__pdf_needs_password_impl(port, ptr, rust_vec_len, data_len)
         }
-        64 => wire__crate__api__app__recent_clear_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__app__recent_files_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__app__recent_remove_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__app__recent_set_favorite_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__app__recent_touch_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__app__remove_pdf_association_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__document__search_options_dto_default_impl(
+        68 => wire__crate__api__app__recent_clear_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__app__recent_files_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__app__recent_remove_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__app__recent_set_favorite_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__app__recent_touch_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__app__remove_pdf_association_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__document__search_options_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        71 => wire__crate__api__tools__split_pdf_by_ranges_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__tools__split_pdf_every_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__tools__split_pdf_by_ranges_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__tools__split_pdf_every_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4707,46 +4969,46 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         7 => wire__crate__api__document__DawalDocument_can_modify_impl(ptr, rust_vec_len, data_len),
-        9 => {
+        10 => {
             wire__crate__api__document__DawalDocument_engine_label_impl(ptr, rust_vec_len, data_len)
         }
-        12 => {
+        13 => {
             wire__crate__api__document__DawalDocument_is_modified_impl(ptr, rust_vec_len, data_len)
         }
-        18 => {
+        20 => {
             wire__crate__api__document__DawalDocument_page_count_impl(ptr, rust_vec_len, data_len)
         }
-        19 => {
+        21 => {
             wire__crate__api__document__DawalDocument_page_sizes_impl(ptr, rust_vec_len, data_len)
         }
-        21 => wire__crate__api__document__DawalDocument_path_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__document__DawalDocument_protect_impl(ptr, rust_vec_len, data_len),
-        24 => {
+        23 => wire__crate__api__document__DawalDocument_path_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__document__DawalDocument_protect_impl(ptr, rust_vec_len, data_len),
+        26 => {
             wire__crate__api__document__DawalDocument_redo_label_impl(ptr, rust_vec_len, data_len)
         }
-        25 => wire__crate__api__document__DawalDocument_remove_protection_impl(
+        27 => wire__crate__api__document__DawalDocument_remove_protection_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => wire__crate__api__document__DawalDocument_security_impl(ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__document__DawalDocument_signature_info_impl(
+        40 => wire__crate__api__document__DawalDocument_security_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__document__DawalDocument_signature_info_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        43 => {
+        47 => {
             wire__crate__api__document__DawalDocument_undo_label_impl(ptr, rust_vec_len, data_len)
         }
-        45 => {
+        49 => {
             wire__crate__api__document__DawalDocument_uses_pdfium_impl(ptr, rust_vec_len, data_len)
         }
-        46 => wire__crate__api__document__available_fonts_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__document__ocr_available_impl(ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__document__ocr_models_info_impl(ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__app__pdf_handler_state_impl(ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__document__pdfium_available_impl(ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__tools__validate_ranges_impl(ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__document__available_fonts_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__document__ocr_available_impl(ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__document__ocr_models_info_impl(ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__app__pdf_handler_state_impl(ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__document__pdfium_available_impl(ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__tools__validate_ranges_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

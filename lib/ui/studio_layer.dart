@@ -7,12 +7,11 @@ import 'package:material_ui/material_ui.dart';
 import '../app/theme.dart';
 import '../src/rust/api/document.dart';
 import 'studio_models.dart';
+import 'studio_panel.dart';
 
-/// Calque interactif posé sur chaque page PDF en mode atelier (Créer / Modifier / Signer).
-///
-/// Gère l'ajout de zones de texte riches WYSIWYG, le surlignage, le soulignement, le barré,
-/// le dessin / coloriage au pinceau, les formes géométriques, le placement de tableaux,
-/// de signatures et d'images — le tout en coordonnées PDF exactes, avec aperçu fluide en direct.
+/// Calque interactif posé sur chaque page PDF pour l'ajout de nouveaux éléments
+/// (texte riche WYSIWYG, surlignage, soulignement, barré, pinceau, formes, tableau,
+/// signature, image).
 class StudioCanvasLayer extends StatefulWidget {
   const StudioCanvasLayer({
     super.key,
@@ -20,6 +19,7 @@ class StudioCanvasLayer extends StatefulWidget {
     required this.pageWidthPt,
     required this.pageHeightPt,
     required this.pxPerPt,
+    required this.activeTool,
     required this.studio,
     required this.onAddTextBox,
     required this.onAddShape,
@@ -35,6 +35,7 @@ class StudioCanvasLayer extends StatefulWidget {
   final double pageWidthPt;
   final double pageHeightPt;
   final double pxPerPt;
+  final StudioTool activeTool;
   final StudioState studio;
 
   final Future<void> Function(RichTextBoxDto spec) onAddTextBox;
@@ -52,14 +53,11 @@ class StudioCanvasLayer extends StatefulWidget {
 }
 
 class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
-  // État d'un glisser-déposer (formes, surlignage, placement tableau/signature/image)
   Offset? _dragStart;
   Offset? _dragCurrent;
-
-  // Tracé en cours pour le pinceau / coloriage
   List<Offset>? _freehandPoints;
 
-  // Boîte de texte WYSIWYG en cours de saisie sur la page (en points PDF)
+  /// Boîte de texte WYSIWYG en cours de saisie (coordonnées exactes en points PDF).
   Rect? _textBoxPt;
   final _textCtrl = TextEditingController();
   final _textFocus = FocusNode();
@@ -68,8 +66,13 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
   @override
   void didUpdateWidget(covariant StudioCanvasLayer old) {
     super.didUpdateWidget(old);
-    if (old.studio.tool != widget.studio.tool && widget.studio.tool != StudioTool.addText && _textBoxPt != null) {
-      _cancelTextBox();
+    // Correctif C7 : compare la prop immuable `activeTool` et valide/ferme proprement.
+    if (old.activeTool != widget.activeTool && widget.activeTool != StudioTool.addText && _textBoxPt != null) {
+      if (_textCtrl.text.trim().isNotEmpty) {
+        _commitTextBox();
+      } else {
+        _cancelTextBox();
+      }
     }
   }
 
@@ -82,7 +85,12 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
 
   double get _f => widget.pxPerPt;
 
-  MouseCursor get _cursor => switch (widget.studio.tool) {
+  Offset _clampPx(Offset p) => Offset(
+        p.dx.clamp(0.0, math.max(1.0, widget.pageWidthPt * _f)).toDouble(),
+        p.dy.clamp(0.0, math.max(1.0, widget.pageHeightPt * _f)).toDouble(),
+      );
+
+  MouseCursor get _cursor => switch (widget.activeTool) {
         StudioTool.selectEdit => SystemMouseCursors.basic,
         StudioTool.addText => SystemMouseCursors.text,
         StudioTool.highlight ||
@@ -98,13 +106,14 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
       };
 
   void _openTextBoxAt(Offset localPx, {double? widthPx}) {
-    final xPt = (localPx.dx / _f).clamp(8.0, math.max(8.0, widget.pageWidthPt - 80.0)).toDouble();
-    final yPt = (localPx.dy / _f).clamp(8.0, math.max(8.0, widget.pageHeightPt - 30.0)).toDouble();
+    final p = _clampPx(localPx);
+    final xPt = (p.dx / _f).clamp(8.0, math.max(8.0, widget.pageWidthPt - 80.0)).toDouble();
+    final yPt = (p.dy / _f).clamp(8.0, math.max(8.0, widget.pageHeightPt - 30.0)).toDouble();
     final wPt = widthPx != null
         ? (widthPx / _f).clamp(80.0, math.max(80.0, widget.pageWidthPt - xPt - 8.0)).toDouble()
-        : math.min(280.0, widget.pageWidthPt - xPt - 12.0);
+        : math.min(280.0, math.max(80.0, widget.pageWidthPt - xPt - 12.0));
     setState(() {
-      _textBoxPt = Rect.fromLTWH(xPt, yPt, wPt, widget.studio.fontSize * 1.8);
+      _textBoxPt = Rect.fromLTWH(xPt, yPt, wPt, widget.studio.fontSize * 1.6);
       _textCtrl.text = widget.studio.bulletList
           ? '• '
           : widget.studio.numberedList
@@ -122,7 +131,6 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
     });
   }
 
-  /// Applique les puces ou numéros sur les lignes si le mode liste est actif.
   String _formatListText(String raw) {
     final lines = raw.replaceAll('\r\n', '\n').split('\n');
     if (widget.studio.bulletList) {
@@ -185,13 +193,13 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
 
   void _onTapUp(TapUpDetails d) {
     if (_submitting) return;
-    final tool = widget.studio.tool;
-    switch (tool) {
+    final p = _clampPx(d.localPosition);
+    switch (widget.activeTool) {
       case StudioTool.addText:
         if (_textBoxPt != null) {
           _commitTextBox();
         } else {
-          _openTextBoxAt(d.localPosition);
+          _openTextBoxAt(p);
         }
       case StudioTool.table:
         final draft = widget.studio.pendingTable;
@@ -199,9 +207,9 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
           widget.onNeedTable();
           return;
         }
-        final xPt = (d.localPosition.dx / _f).clamp(12.0, math.max(12.0, widget.pageWidthPt - 100.0)).toDouble();
-        final yPt = (d.localPosition.dy / _f).clamp(12.0, math.max(12.0, widget.pageHeightPt - 40.0)).toDouble();
-        final wPt = math.min(draft.widthPt, widget.pageWidthPt - xPt - 12.0);
+        final xPt = (p.dx / _f).clamp(12.0, math.max(12.0, widget.pageWidthPt - 100.0)).toDouble();
+        final yPt = (p.dy / _f).clamp(12.0, math.max(12.0, widget.pageHeightPt - 40.0)).toDouble();
+        final wPt = math.min(draft.widthPt, math.max(100.0, widget.pageWidthPt - xPt - 12.0));
         widget.onAddTable(draft.toSpec(page: widget.page, x: xPt, y: yPt, width: wPt));
       case StudioTool.signature:
         final sig = widget.studio.activeSignature;
@@ -210,11 +218,11 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
           return;
         }
         const defaultW = 150.0;
-        final defaultH = (defaultW / sig.aspectRatio).clamp(28.0, 90.0).toDouble();
-        final xPt = (d.localPosition.dx / _f - defaultW / 2)
+        final defaultH = (defaultW / sig.aspectRatio).clamp(24.0, 110.0).toDouble();
+        final xPt = (p.dx / _f - defaultW / 2)
             .clamp(8.0, math.max(8.0, widget.pageWidthPt - defaultW))
             .toDouble();
-        final yPt = (d.localPosition.dy / _f - defaultH / 2)
+        final yPt = (p.dy / _f - defaultH / 2)
             .clamp(8.0, math.max(8.0, widget.pageHeightPt - defaultH))
             .toDouble();
         widget.onPlaceSignature(
@@ -228,12 +236,13 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
           widget.onNeedImage();
           return;
         }
+        final ratio = widget.studio.pendingImageAspectRatio.clamp(0.25, 4.0).toDouble();
         const defaultW = 180.0;
-        const defaultH = 135.0;
-        final xPt = (d.localPosition.dx / _f - defaultW / 2)
+        final defaultH = (defaultW / ratio).clamp(40.0, 260.0).toDouble();
+        final xPt = (p.dx / _f - defaultW / 2)
             .clamp(8.0, math.max(8.0, widget.pageWidthPt - defaultW))
             .toDouble();
-        final yPt = (d.localPosition.dy / _f - defaultH / 2)
+        final yPt = (p.dy / _f - defaultH / 2)
             .clamp(8.0, math.max(8.0, widget.pageHeightPt - defaultH))
             .toDouble();
         widget.onPlaceImage(widget.page, TextRectDto(x: xPt, y: yPt, width: defaultW, height: defaultH), path);
@@ -244,32 +253,38 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
 
   void _onPanStart(DragStartDetails d) {
     if (_submitting) return;
-    final tool = widget.studio.tool;
-    if (tool == StudioTool.draw) {
-      setState(() => _freehandPoints = [d.localPosition]);
+    // Correctif M4 : ne jamais perdre une boîte texte en cours lors d'un glisser.
+    if (widget.activeTool == StudioTool.addText && _textBoxPt != null) {
+      _commitTextBox();
+      return;
+    }
+    final p = _clampPx(d.localPosition);
+    if (widget.activeTool == StudioTool.draw) {
+      setState(() => _freehandPoints = [p]);
       return;
     }
     setState(() {
-      _dragStart = d.localPosition;
-      _dragCurrent = d.localPosition;
+      _dragStart = p;
+      _dragCurrent = p;
     });
   }
 
   void _onPanUpdate(DragUpdateDetails d) {
-    if (widget.studio.tool == StudioTool.draw) {
+    final p = _clampPx(d.localPosition);
+    if (widget.activeTool == StudioTool.draw) {
       final pts = _freehandPoints;
-      if (pts != null && (pts.isEmpty || (pts.last - d.localPosition).distance >= 1.5)) {
-        setState(() => pts.add(d.localPosition));
+      if (pts != null && (pts.isEmpty || (pts.last - p).distance >= 1.5)) {
+        setState(() => pts.add(p));
       }
       return;
     }
     if (_dragStart != null) {
-      setState(() => _dragCurrent = d.localPosition);
+      setState(() => _dragCurrent = p);
     }
   }
 
   Future<void> _onPanEnd(DragEndDetails _) async {
-    final tool = widget.studio.tool;
+    final tool = widget.activeTool;
     if (tool == StudioTool.draw) {
       final pts = _freehandPoints;
       setState(() => _freehandPoints = null);
@@ -456,7 +471,7 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.studio.tool == StudioTool.selectEdit) {
+    if (widget.activeTool == StudioTool.selectEdit) {
       return const SizedBox.shrink();
     }
 
@@ -474,7 +489,7 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
               onPanEnd: _onPanEnd,
               child: CustomPaint(
                 painter: _DraftOverlayPainter(
-                  tool: widget.studio.tool,
+                  tool: widget.activeTool,
                   studio: widget.studio,
                   pxPerPt: _f,
                   dragStart: _dragStart,
@@ -485,12 +500,14 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
             ),
           ),
         ),
-        if (_textBoxPt != null) _buildTextEditor(context, _textBoxPt!),
+        if (_textBoxPt != null) ..._buildTextEditorWidgets(context, _textBoxPt!),
       ],
     );
   }
 
-  Widget _buildTextEditor(BuildContext context, Rect boxPt) {
+  /// Correctif H3 : le champ de texte est placé EXACTEMENT à `(left, top)` et la mini-barre
+  /// flotte au-dessus à `top - 38` (ou en dessous si proche du haut) → zéro saut vertical à la validation.
+  List<Widget> _buildTextEditorWidgets(BuildContext context, Rect boxPt) {
     final s = widget.studio;
     final left = boxPt.left * _f;
     final top = boxPt.top * _f;
@@ -504,67 +521,31 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
       if (s.underline) TextDecoration.underline,
       if (s.strikethrough) TextDecoration.lineThrough,
     ]);
+    final toolbarTop = top >= 42 ? top - 38 : top + math.max(36.0, boxPt.height * _f) + 8;
 
-    return Positioned(
-      left: left - 4,
-      top: top - 4,
-      width: width + 8,
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): _cancelTextBox,
-          const SingleActivator(LogicalKeyboardKey.enter, control: true): _commitTextBox,
-        },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Petite barre flottante au-dessus du bloc texte (Valider / Annuler)
-            Material(
-              elevation: 4,
-              borderRadius: BorderRadius.circular(8),
-              color: DawalPalette.of(context).surface,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '${s.fontFamily} · ${s.fontSize.toInt()} pt',
-                      style: TextStyle(fontSize: 11.5, color: DawalPalette.of(context).muted),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      tooltip: 'Valider (Ctrl+Entrée)',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 16,
-                      color: const Color(0xFF16A34A),
-                      onPressed: _submitting ? null : _commitTextBox,
-                      icon: const Icon(LucideIcons.check),
-                    ),
-                    IconButton(
-                      tooltip: 'Annuler (Échap)',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 16,
-                      color: DawalColors.brand,
-                      onPressed: _submitting ? null : _cancelTextBox,
-                      icon: const Icon(LucideIcons.x),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Material(
+    return [
+      Positioned(
+        left: left - 4,
+        top: top - 2,
+        width: width + 8,
+        child: TapRegion(
+          groupId: dawalTextEditTapGroup,
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): _cancelTextBox,
+              const SingleActivator(LogicalKeyboardKey.enter, control: true): _commitTextBox,
+            },
+            child: Material(
               color: s.textBgColor != null
                   ? Color(0xFF000000 | s.textBgColor!)
-                  : Colors.white.withValues(alpha: 0.92),
+                  : Colors.white.withValues(alpha: 0.94),
               elevation: 2,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(3),
                 side: const BorderSide(color: Color(0xFF1473E6), width: 1.8),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                 child: TextField(
                   controller: _textCtrl,
                   focusNode: _textFocus,
@@ -588,10 +569,51 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
-    );
+      Positioned(
+        left: left - 4,
+        top: toolbarTop,
+        child: TapRegion(
+          groupId: dawalTextEditTapGroup,
+          child: Material(
+            elevation: 4,
+            borderRadius: BorderRadius.circular(8),
+            color: DawalPalette.of(context).surface,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${s.fontFamily} · ${s.fontSize.toInt()} pt',
+                    style: TextStyle(fontSize: 11.5, color: DawalPalette.of(context).muted),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: 'Valider (Ctrl+Entrée)',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 16,
+                    color: const Color(0xFF16A34A),
+                    onPressed: _submitting ? null : _commitTextBox,
+                    icon: const Icon(LucideIcons.check),
+                  ),
+                  IconButton(
+                    tooltip: 'Annuler (Échap)',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 16,
+                    color: DawalColors.brand,
+                    onPressed: _submitting ? null : _cancelTextBox,
+                    icon: const Icon(LucideIcons.x),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ];
   }
 }
 
@@ -614,7 +636,6 @@ class _DraftOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Tracé à main levée en direct
     final pts = freehandPoints;
     if (pts != null && pts.isNotEmpty) {
       final p = Paint()

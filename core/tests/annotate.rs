@@ -179,3 +179,105 @@ fn rich_text_table_shapes_signature_and_pages_roundtrip() {
     assert!(doc.redo().unwrap());
     assert_eq!(doc.page_count(), 2);
 }
+
+#[test]
+fn move_delete_restyle_added_text_and_clip_free_image_move_and_q_depth() {
+    let mut doc = PdfDocument::new_blank(CreatePageFormat::A4, false, 1, EnginePreference::Auto).unwrap();
+
+    // 1. Ajouter un texte puis le modifier en place, le déplacer, le restyler, puis le supprimer
+    doc.add_text_box(&RichTextBox {
+        page: 0,
+        rect: TextRect { x: 60.0, y: 100.0, width: 220.0, height: 30.0 },
+        text: "Texte initial".into(),
+        font_family: "Arial".into(),
+        font_size: 14.0,
+        bold: false,
+        italic: false,
+        underline: false,
+        strikethrough: false,
+        color: 0x111827,
+        background_color: None,
+        align: TextAlign::Left,
+        line_spacing: 1.32,
+        char_spacing: 0.0,
+    })
+    .unwrap();
+
+    let blocks = doc.text_blocks(0).unwrap();
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].text, "Texte initial");
+
+    // Modifier en place sans changer de police
+    let rep = doc.replace_block(0, 0, "Texte initial", "Texte modifié").unwrap();
+    assert_eq!(rep.replaced, 1);
+    let blocks = doc.text_blocks(0).unwrap();
+    assert_eq!(blocks[0].text, "Texte modifié");
+
+    // Déplacer le texte de +120 pt à droite et +80 pt en bas
+    let old_x = blocks[0].rect.x;
+    let old_y = blocks[0].rect.y;
+    doc.move_block(0, 0, "Texte modifié", 120.0, 80.0).unwrap();
+    let moved = doc.text_blocks(0).unwrap();
+    assert!((moved[0].rect.x - (old_x + 120.0)).abs() < 3.0, "x déplacé attendu");
+    assert!((moved[0].rect.y - (old_y + 80.0)).abs() < 3.0, "y déplacé attendu");
+
+    // Restyler le texte existant (Times New Roman, gras, bleu)
+    doc.restyle_block(
+        0,
+        0,
+        "Texte modifié",
+        &RichTextBox {
+            page: 0,
+            rect: moved[0].rect,
+            text: "Texte restylé".into(),
+            font_family: "Times New Roman".into(),
+            font_size: 18.0,
+            bold: true,
+            italic: false,
+            underline: true,
+            strikethrough: false,
+            color: 0x1D4ED8,
+            background_color: None,
+            align: TextAlign::Left,
+            line_spacing: 1.32,
+            char_spacing: 0.5,
+        },
+    )
+    .unwrap();
+    let restyled = doc.text_blocks(0).unwrap();
+    assert_eq!(restyled[0].text, "Texte restylé");
+
+    // Supprimer le texte
+    doc.delete_block(0, 0, "Texte restylé").unwrap();
+    assert!(doc.text_blocks(0).unwrap().is_empty());
+
+    // Annuler jusqu'à l'état vierge : un document jamais enregistré doit rester `modified = true`
+    while doc.undo().unwrap() {}
+    assert!(doc.is_modified(), "un document vierge non enregistré doit rester marqué modifié");
+
+    // 2. 35 ajouts consécutifs sur la même page (ne doit jamais dépasser la limite q/Q = 28)
+    for i in 0..35 {
+        doc.add_shape(&ShapeSpec {
+            page: 0,
+            kind: ShapeKind::Line,
+            rect: TextRect { x: 40.0, y: 40.0 + i as f32 * 5.0, width: 100.0, height: 1.0 },
+            strokes: vec![vec![(40.0, 40.0 + i as f32 * 5.0), (140.0, 40.0 + i as f32 * 5.0)]],
+            stroke_color: Some(0xE5483B),
+            fill_color: None,
+            stroke_width: 1.5,
+            opacity: 1.0,
+        })
+        .unwrap();
+    }
+    let rendered = doc.render_page(0, 1.0).unwrap();
+    assert!(!rendered.png.is_empty());
+
+    // 3. Rotation incrémentale de page + Undo
+    let before = doc.page_size(0).unwrap();
+    doc.rotate_page(0, 90).unwrap();
+    let after = doc.page_size(0).unwrap();
+    assert!((after.width - before.height).abs() < 1.0);
+    doc.undo().unwrap();
+    let restored = doc.page_size(0).unwrap();
+    assert!((restored.width - before.width).abs() < 1.0);
+}

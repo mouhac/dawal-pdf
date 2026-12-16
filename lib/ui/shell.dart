@@ -1,3 +1,5 @@
+import 'dart:ui' show AppExitResponse;
+
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,6 +27,25 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   bool _dragging = false;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<AppExitResponse> _onExitRequested() async {
+    if (!mounted) return AppExitResponse.exit;
+    final ok = await AppScope.read(context).confirmExitApp();
+    return ok ? AppExitResponse.exit : AppExitResponse.cancel;
+  }
 
   Future<void> _openDialog() async {
     final path = await pickPdf();
@@ -51,7 +72,7 @@ class _ShellState extends State<Shell> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyO, control: true): _openDialog,
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): app.createNewDocument,
-        const SingleActivator(LogicalKeyboardKey.keyW, control: true): app.closeActiveTab,
+        const SingleActivator(LogicalKeyboardKey.keyW, control: true): () => app.requestCloseActiveTab(),
         const SingleActivator(LogicalKeyboardKey.tab, control: true): () => _nextTab(app),
         const SingleActivator(LogicalKeyboardKey.comma, control: true): () => showPreferences(context),
       },
@@ -80,7 +101,10 @@ class _ShellState extends State<Shell> {
                         children: [
                           const HomePage(),
                           for (final tab in app.tabs)
-                            KeyedSubtree(key: ValueKey(tab.id), child: _tabBody(tab)),
+                            KeyedSubtree(
+                              key: ValueKey(tab.id),
+                              child: _tabBody(tab, isActive: tab.id == app.activeTabId),
+                            ),
                         ],
                       ),
                     ),
@@ -95,11 +119,10 @@ class _ShellState extends State<Shell> {
     );
   }
 
-  Widget _tabBody(AppTab tab) => switch (tab) {
-    DocumentTab(:final id, :final path, :final startInEditMode) => ViewerPage(
-      tabId: id,
-      path: path,
-      startInEditMode: startInEditMode,
+  Widget _tabBody(AppTab tab, {required bool isActive}) => switch (tab) {
+    DocumentTab() => ViewerPage(
+      tab: tab,
+      isActive: isActive,
     ),
     ToolTab(kind: ToolKind.merge) => const MergePage(),
     ToolTab(kind: ToolKind.split, :final initialFile) => SplitPage(initialFile: initialFile),
@@ -214,7 +237,7 @@ class _MainMenu extends StatelessWidget {
         MenuItemButton(
           leadingIcon: const Icon(LucideIcons.x),
           shortcut: const SingleActivator(LogicalKeyboardKey.keyW, control: true),
-          onPressed: app.activeTab == null ? null : app.closeActiveTab,
+          onPressed: app.activeTab == null ? null : () => app.requestCloseActiveTab(),
           child: const Text('Fermer l\'onglet'),
         ),
         const Divider(),
@@ -295,6 +318,7 @@ class _TabChip extends StatelessWidget {
       DocumentTab() => const Icon(LucideIcons.fileText, size: 18, color: DawalColors.brand),
       ToolTab(:final kind) => Icon(toolInfo(kind).icon, size: 18, color: toolInfo(kind).color),
     };
+    final isModified = tab is DocumentTab && (tab as DocumentTab).modified;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
       child: Material(
@@ -303,8 +327,8 @@ class _TabChip extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: () => app.activate(tab),
-          // Clic molette = fermer, comme dans un navigateur.
-          onTertiaryTapUp: (_) => app.closeTab(tab),
+          // Clic molette = fermer (avec confirmation si modifié).
+          onTertiaryTapUp: (_) => app.requestCloseTab(tab),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 240),
             child: Padding(
@@ -314,6 +338,13 @@ class _TabChip extends StatelessWidget {
                 children: [
                   icon,
                   const SizedBox(width: 8),
+                  if (isModified)
+                    Container(
+                      width: 7,
+                      height: 7,
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: const BoxDecoration(color: Color(0xFFE08A12), shape: BoxShape.circle),
+                    ),
                   Flexible(
                     child: Text(
                       tab.title,
@@ -325,7 +356,7 @@ class _TabChip extends StatelessWidget {
                     tooltip: 'Fermer (Ctrl+W)',
                     visualDensity: VisualDensity.compact,
                     iconSize: 14,
-                    onPressed: () => app.closeTab(tab),
+                    onPressed: () => app.requestCloseTab(tab),
                     icon: const Icon(LucideIcons.x),
                   ),
                 ],

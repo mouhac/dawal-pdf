@@ -107,9 +107,11 @@ struct Rules {
 
 impl Rules {
     /// Un filet horizontal sépare-t-il les lignes de base `a` (au-dessus) et `b` ?
-    fn h_between(&self, a: Point, b: Point, x0: f64, x1: f64) -> bool {
+    /// On exclut la bande proche de chaque ligne de base (soulignement du texte, ~0,14 em).
+    fn h_between(&self, a: Point, b: Point, x0: f64, x1: f64, size: f64) -> bool {
         let (lo, hi) = (a.y.min(b.y), a.y.max(b.y));
-        self.h.iter().any(|r| r.y > lo + 0.5 && r.y < hi - 0.5 && r.x0 < x1 && r.x1 > x0)
+        let pad = (size * 0.25).max(0.5);
+        self.h.iter().any(|r| r.y > lo + pad && r.y < hi - pad && r.x0 < x1 && r.x1 > x0)
     }
 }
 
@@ -684,7 +686,7 @@ fn group_blocks(lines: &[RawLine], parents: &HashMap<i64, lopdf::ObjectId>, rule
             let size = prev.size.max(cur.size);
             let same_size = (prev.size - cur.size).abs() <= size * 0.12;
             let down = (prev.origin - cur.origin).dot(prev.up());
-            let step_ok = down >= size * 0.9 && down <= size * 1.75;
+            let step_ok = down >= size * 0.9 && down <= size * 2.15;
             // Interligne régulier dans le paragraphe.
             let regular = block.len() < 2 || {
                 let a = &lines[block[block.len() - 2]];
@@ -698,7 +700,7 @@ fn group_blocks(lines: &[RawLine], parents: &HashMap<i64, lopdf::ObjectId>, rule
             let elem = |l: &RawLine| l.mcid.and_then(|m| parents.get(&m));
             let same_tag = !(elem(prev).is_some() && elem(cur).is_some() && elem(prev) != elem(cur));
             // Lignes d'un tableau : séparées par un filet horizontal.
-            let ruled = rules.h_between(prev.origin, cur.origin, a0.min(b0), a1.max(b1));
+            let ruled = rules.h_between(prev.origin, cur.origin, a0.min(b0), a1.max(b1), size);
             same_dir && same_size && step_ok && regular && aligned && same_tag && !ruled
         };
         if let Some(k) = (0..blocks.len()).rev().find(|&k| fits(&blocks[k])) {
@@ -941,6 +943,142 @@ pub fn replace_block(
     let mut out = Vec::with_capacity(data.len() + 4096);
     inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
     Ok((out, report))
+}
+
+/// Supprime entièrement un paragraphe (`index`) de la page `page`.
+pub fn delete_block(data: &[u8], page: usize, index: usize, expected: &str) -> Result<Vec<u8>> {
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = page_id_at(&doc, page)?;
+    let Some(prep) = prepare_page(&doc, page_id)? else {
+        return Err(DawalError::Edit("contenu de la page illisible".into()));
+    };
+    let rules = page_rules(&prep.operations);
+    let parents = mcid_parents(&doc, page_id);
+    let lines = group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents);
+    let blocks = group_blocks(&lines, &parents, &rules);
+    let block = blocks
+        .get(index)
+        .filter(|b| block_text(&lines, b) == expected)
+        .ok_or_else(|| DawalError::Edit("le paragraphe a changé depuis la sélection : réessayez".into()))?
+        .clone();
+
+    let mut edits = Vec::new();
+    for &li in &block {
+        let line = &lines[li];
+        let first_m = line.map.iter().flatten().next().copied();
+        let last_m = line.map.iter().rev().flatten().next().copied();
+        if let (Some(from), Some(to)) = (first_m, last_m) {
+            edits.push(Edit { from, to, text: String::new() });
+        }
+    }
+    if edits.is_empty() {
+        return Ok(data.to_vec());
+    }
+    edits.sort_by_key(|e| e.from);
+    let scope: std::collections::HashSet<usize> =
+        block.iter().flat_map(|&i| lines[i].map.iter().flatten().map(|(s, _)| *s)).collect();
+    let change = apply_edits(prep, &edits, Some(&scope), &[])?;
+    let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
+    apply_page_change(&mut inc, page_id, change)?;
+    let mut out = Vec::with_capacity(data.len() + 4096);
+    inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok(out)
+}
+
+/// Déplace un paragraphe (`index`) de `(dx_pt, dy_pt)` en coordonnées affichées (points PDF,
+/// origine en haut à gauche), en conservant sa police, sa taille et sa couleur d'origine.
+pub fn move_block(
+    data: &[u8],
+    page: usize,
+    index: usize,
+    expected: &str,
+    dx_pt: f32,
+    dy_pt: f32,
+) -> Result<Vec<u8>> {
+    if dx_pt.abs() < 0.25 && dy_pt.abs() < 0.25 {
+        return Ok(data.to_vec());
+    }
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = page_id_at(&doc, page)?;
+    let pdf = Pdf::new(Arc::new(data.to_vec())).map_err(|_| DawalError::InvalidPdf)?;
+    let to_display: Affine = pdf.pages().get(page).map(|p| p.initial_transform(true).to_kurbo()).unwrap_or_default();
+    let to_user = to_display.inverse();
+    let delta_user = (to_user * Point::new(dx_pt as f64, dy_pt as f64)) - (to_user * Point::ORIGIN);
+
+    let Some(prep) = prepare_page(&doc, page_id)? else {
+        return Err(DawalError::Edit("contenu de la page illisible".into()));
+    };
+    let rules = page_rules(&prep.operations);
+    let parents = mcid_parents(&doc, page_id);
+    let lines = group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents);
+    let blocks = group_blocks(&lines, &parents, &rules);
+    let block = blocks
+        .get(index)
+        .filter(|b| block_text(&lines, b) == expected)
+        .ok_or_else(|| DawalError::Edit("le paragraphe a changé depuis la sélection : réessayez".into()))?
+        .clone();
+
+    let colors = fill_colors(&prep.operations);
+    let mut edits = Vec::new();
+    let mut extra = Vec::new();
+    for &li in &block {
+        let line = &lines[li];
+        let first_m = line.map.iter().flatten().next().copied();
+        let last_m = line.map.iter().rev().flatten().next().copied();
+        if let (Some(from), Some(to)) = (first_m, last_m) {
+            edits.push(Edit { from, to, text: String::new() });
+        }
+        let seg = &prep.segs[dominant_seg(line, &prep.segs)];
+        let color = colors.get(&seg.op_index).copied().unwrap_or(0);
+        let linear = {
+            let c = seg.matrix.as_coeffs();
+            Affine::new([c[0], c[1], c[2], c[3], 0.0, 0.0])
+        };
+        let p = line.origin + delta_user;
+        let text = line.text();
+        if !text.is_empty() {
+            extra.push(NewText {
+                font: seg.font.clone(),
+                matrix: Affine::translate(p.to_vec2()) * linear,
+                color,
+                text,
+            });
+        }
+    }
+    if edits.is_empty() {
+        return Ok(data.to_vec());
+    }
+    edits.sort_by_key(|e| e.from);
+    let scope: std::collections::HashSet<usize> =
+        block.iter().flat_map(|&i| lines[i].map.iter().flatten().map(|(s, _)| *s)).collect();
+    let change = apply_edits(prep, &edits, Some(&scope), &extra)?;
+    let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
+    apply_page_change(&mut inc, page_id, change)?;
+    let mut out = Vec::with_capacity(data.len() + 4096);
+    inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok(out)
+}
+
+/// Remplace le texte ET le style (police, taille, gras, italique, souligné, barré, couleur…)
+/// d'un paragraphe existant `index` à son emplacement exact.
+pub fn restyle_block(
+    data: &[u8],
+    page: usize,
+    index: usize,
+    expected: &str,
+    spec: &crate::annotate::RichTextBox,
+) -> Result<Vec<u8>> {
+    let erased = delete_block(data, page, index, expected)?;
+    if spec.text.trim().is_empty() {
+        return Ok(erased);
+    }
+    crate::annotate::add_text_box(&erased, spec)
 }
 
 #[cfg(test)]

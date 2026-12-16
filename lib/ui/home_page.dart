@@ -539,10 +539,11 @@ class _TipsCard extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             Expanded(
-              child: ClipRect(
+              child: SingleChildScrollView(
                 child: Column(
                   children: [
                     tip('Ctrl + O', 'Ouvrir un PDF'),
+                    tip('Ctrl + N', 'Créer un nouveau PDF'),
                     tip('Glisser', 'Déposez des PDF dans la fenêtre'),
                     tip('Ctrl + molette', 'Zoomer dans le document'),
                     tip('Ctrl + W', 'Fermer l\'onglet'),
@@ -829,7 +830,7 @@ class _ThumbState extends State<_Thumb> {
   }
 
   Future<void> _load() async {
-    final key = '${widget.r.path}|${widget.r.sizeBytes}';
+    final key = '${widget.r.path}|${widget.r.sizeBytes}|${widget.r.lastOpened}';
     _png = _Thumb._memory[key];
     if (_png != null || !widget.r.exists) return;
     try {

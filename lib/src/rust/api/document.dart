@@ -81,6 +81,13 @@ abstract class DawalDocument implements RustOpaqueInterface {
   /// Les droits permettent-ils de modifier le document ?
   bool get canModify;
 
+  /// Supprime un paragraphe de texte existant ou ajouté.
+  Future<void> deleteBlock({
+    required int page,
+    required int index,
+    required String expected,
+  });
+
   /// Supprime la page `page` (0-indexée).
   Future<void> deletePage({required int page});
 
@@ -102,6 +109,15 @@ abstract class DawalDocument implements RustOpaqueInterface {
 
   /// Liens cliquables de toutes les pages (annotations du PDF + adresses écrites en clair).
   Future<List<PageLinkDto>> links();
+
+  /// Déplace un paragraphe de texte en conservant sa police et sa couleur d'origine.
+  Future<void> moveBlock({
+    required int page,
+    required int index,
+    required String expected,
+    required double dxPt,
+    required double dyPt,
+  });
 
   /// Crée un nouveau PDF vierge en mémoire pour l'éditeur visuel (« Créer un PDF »).
   static Future<DawalDocument> newBlank({
@@ -208,6 +224,14 @@ abstract class DawalDocument implements RustOpaqueInterface {
     required String newText,
   });
 
+  /// Modifie le style (police, taille, gras, italique, souligné, barré, couleur…) d'un paragraphe existant.
+  Future<void> restyleBlock({
+    required int page,
+    required int index,
+    required String expected,
+    required RichTextBoxDto spec,
+  });
+
   /// Pivote la page `page` de `delta_degrees` (90, -90, 180…).
   Future<void> rotatePage({required int page, required int deltaDegrees});
 
@@ -234,6 +258,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
   SecurityInfoDto security();
 
   SignatureInfoDto signatureInfo();
+
+  /// Change le moteur de rendu (hayro / PDFium) sur le document en mémoire sans perdre les modifications.
+  Future<void> switchEngine({required EngineChoice engine});
 
   /// Paragraphes éditables d'une page (outil « Modifier le texte »).
   Future<List<TextBlockDto>> textBlocks({required int page});

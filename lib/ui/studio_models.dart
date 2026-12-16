@@ -266,6 +266,7 @@ class StudioState {
   SavedSignature? activeSignature;
   List<SavedSignature> savedSignatures = [];
   String? pendingImagePath;
+  double pendingImageAspectRatio = 4 / 3;
 
   static const _sigsKey = 'dawal_saved_signatures_v1';
 

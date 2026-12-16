@@ -493,6 +493,11 @@ impl DawalDocument {
         Ok(Self { inner: PdfDocument::new_blank(format.into(), landscape, page_count as usize, engine.into())? })
     }
 
+    /// Change le moteur de rendu (hayro / PDFium) sur le document en mémoire sans perdre les modifications.
+    pub fn switch_engine(&mut self, engine: EngineChoice) -> anyhow::Result<()> {
+        Ok(self.inner.switch_engine(engine.into())?)
+    }
+
     /// Sécurité du document : chiffrement, mot de passe d'ouverture, droits.
     #[frb(sync)]
     pub fn security(&self) -> SecurityInfoDto {
@@ -708,6 +713,48 @@ impl DawalDocument {
             substituted: r.substituted as u32,
             pages: r.pages.iter().map(|p| *p as u32).collect(),
         })
+    }
+
+    /// Supprime un paragraphe de texte existant ou ajouté.
+    pub fn delete_block(&mut self, page: u32, index: u32, expected: String) -> anyhow::Result<()> {
+        Ok(self.inner.delete_block(page as usize, index as usize, &expected)?)
+    }
+
+    /// Déplace un paragraphe de texte en conservant sa police et sa couleur d'origine.
+    pub fn move_block(&mut self, page: u32, index: u32, expected: String, dx_pt: f64, dy_pt: f64) -> anyhow::Result<()> {
+        Ok(self.inner.move_block(page as usize, index as usize, &expected, dx_pt as f32, dy_pt as f32)?)
+    }
+
+    /// Modifie le style (police, taille, gras, italique, souligné, barré, couleur…) d'un paragraphe existant.
+    pub fn restyle_block(
+        &mut self,
+        page: u32,
+        index: u32,
+        expected: String,
+        spec: RichTextBoxDto,
+    ) -> anyhow::Result<()> {
+        let core_spec = dawal_core::RichTextBox {
+            page: spec.page as usize,
+            rect: dawal_core::TextRect {
+                x: spec.rect.x as f32,
+                y: spec.rect.y as f32,
+                width: spec.rect.width as f32,
+                height: spec.rect.height as f32,
+            },
+            text: spec.text,
+            font_family: spec.font_family,
+            font_size: spec.font_size as f32,
+            bold: spec.bold,
+            italic: spec.italic,
+            underline: spec.underline,
+            strikethrough: spec.strikethrough,
+            color: spec.color,
+            background_color: spec.background_color,
+            align: spec.align.into(),
+            line_spacing: spec.line_spacing as f32,
+            char_spacing: spec.char_spacing as f32,
+        };
+        Ok(self.inner.restyle_block(page as usize, index as usize, &expected, &core_spec)?)
     }
 
     /// Déplace / redimensionne une image (`target` = nouveau rectangle, points PDF, origine

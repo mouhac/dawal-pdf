@@ -26,6 +26,15 @@ class DocumentTab extends AppTab {
   /// Ouvre immédiatement le panneau « Modifier » façon Acrobat Pro.
   final bool startInEditMode;
 
+  /// Vrai quand l'onglet contient des modifications non enregistrées.
+  bool modified = false;
+
+  /// Callback enregistré par `ViewerPage` : demande confirmation avant fermeture (`true` = fermer).
+  Future<bool> Function()? confirmClose;
+
+  /// Callback enregistré par `ViewerPage` : exécute un outil reçu alors que l'onglet est déjà ouvert.
+  void Function(ToolKind kind)? onDispatchTool;
+
   @override
   String get title {
     final p = path;
@@ -136,13 +145,53 @@ class AppState extends ChangeNotifier {
   Future<void> _openToolOnFile(ToolKind kind, String? file) async {
     final path = file ?? (await openFile(acceptedTypeGroups: const [XTypeGroup(label: 'Documents PDF', extensions: ['pdf'])]))?.path;
     if (path == null) return;
-    _pendingTools[path.toLowerCase()] = kind;
     final open = tabs.whereType<DocumentTab>().where((t) => t.path != null && _samePath(t.path!, path)).firstOrNull;
     if (open != null) {
-      // Déjà ouvert : on le rouvre pour que le lecteur lance l'outil.
-      tabs.remove(open);
+      // Déjà ouvert : on active l'onglet existant et on lance l'outil sans détruire les modifications !
+      activate(open);
+      open.onDispatchTool?.call(kind);
+      return;
     }
+    _pendingTools[path.toLowerCase()] = kind;
     openDocument(path);
+  }
+
+  /// Met à jour le statut « modifié » d'un onglet (pour la pastille dans la barre et l'alerte de fermeture).
+  void setTabModified(int? tabId, bool modified) {
+    if (tabId == null) return;
+    final tab = tabs.whereType<DocumentTab>().where((t) => t.id == tabId).firstOrNull;
+    if (tab != null && tab.modified != modified) {
+      tab.modified = modified;
+      notifyListeners();
+    }
+  }
+
+  /// Ferme un onglet en demandant d'abord confirmation s'il contient des modifications non enregistrées.
+  Future<bool> requestCloseTab(AppTab tab) async {
+    if (tab is DocumentTab && tab.modified && tab.confirmClose != null) {
+      activate(tab);
+      final ok = await tab.confirmClose!();
+      if (!ok) return false;
+    }
+    closeTab(tab);
+    return true;
+  }
+
+  Future<bool> requestCloseActiveTab() async {
+    final t = activeTab;
+    if (t == null) return true;
+    return requestCloseTab(t);
+  }
+
+  /// Vérifie tous les onglets modifiés avant la fermeture complète de la fenêtre.
+  Future<bool> confirmExitApp() async {
+    final dirty = tabs.whereType<DocumentTab>().where((t) => t.modified && t.confirmClose != null).toList();
+    for (final tab in dirty) {
+      activate(tab);
+      final ok = await tab.confirmClose!();
+      if (!ok) return false;
+    }
+    return true;
   }
 
   void closeTab(AppTab tab) {

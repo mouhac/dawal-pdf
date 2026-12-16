@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -326,7 +327,7 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                       isDense: true,
                       underline: const SizedBox.shrink(),
                       items: [
-                        for (final f in fontOptions.take(30))
+                        for (final f in fontOptions)
                           DropdownMenuItem(value: f, child: Text(f, style: const TextStyle(fontSize: 13))),
                       ],
                       onChanged: (v) {
@@ -408,6 +409,7 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                                         controller: _grid[r][c],
                                         maxLines: null,
                                         style: TextStyle(
+                                          fontFamily: _fontFamily,
                                           fontSize: (_fontSize + 1.5).clamp(11.0, 17.0),
                                           fontWeight: (_headerRow && r == 0) || _bold ? FontWeight.w700 : FontWeight.w400,
                                           fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
@@ -613,6 +615,7 @@ class _SignatureStudioDialogState extends State<_SignatureStudioDialog> {
 
   // Mode Image
   String? _imagePath;
+  double _imageAspect = 2.5;
 
   late List<SavedSignature> _saved;
 
@@ -642,9 +645,23 @@ class _SignatureStudioDialogState extends State<_SignatureStudioDialog> {
         XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp']),
       ],
     );
-    if (file != null && mounted) {
-      setState(() => _imagePath = file.path);
-    }
+    if (file == null || !mounted) return;
+    var ratio = 2.5;
+    try {
+      final bytes = await File(file.path).readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      if (frame.image.height > 0) {
+        ratio = (frame.image.width / frame.image.height).clamp(0.25, 8.0);
+      }
+      frame.image.dispose();
+      codec.dispose();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _imagePath = file.path;
+      _imageAspect = ratio;
+    });
   }
 
   SavedSignature _buildSignature() {
@@ -698,7 +715,7 @@ class _SignatureStudioDialogState extends State<_SignatureStudioDialog> {
           kind: SignatureKind.image,
           color: _color,
           imagePath: path,
-          aspectRatio: 2.5,
+          aspectRatio: _imageAspect,
         );
     }
   }
@@ -1124,6 +1141,12 @@ class _NormalizedSignaturePainter extends CustomPainter {
     final h = math.max(1.0, size.height - pad * 2);
     for (final s in sig.strokes) {
       if (s.isEmpty) continue;
+      if (s.length == 1) {
+        final pt = Offset(pad + s.first.dx * w, pad + s.first.dy * h);
+        canvas.drawCircle(pt, paint.strokeWidth / 2, paint..style = PaintingStyle.fill);
+        paint.style = PaintingStyle.stroke;
+        continue;
+      }
       final path = Path()..moveTo(pad + s.first.dx * w, pad + s.first.dy * h);
       for (var i = 1; i < s.length; i++) {
         path.lineTo(pad + s[i].dx * w, pad + s[i].dy * h);

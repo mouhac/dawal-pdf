@@ -117,7 +117,17 @@ impl PdfDocument {
         })?;
         let mut doc = Self::from_bytes_with(bytes, pref)?;
         doc.modified = true;
+        doc.history.saved = None;
         Ok(doc)
+    }
+
+    /// Change le moteur de rendu (hayro / PDFium) sur le document en mémoire sans perdre
+    /// aucune modification non enregistrée.
+    pub fn switch_engine(&mut self, pref: EnginePreference) -> Result<()> {
+        let engine = open_engine(self.data.clone(), pref)?;
+        self.engine = engine;
+        self.pref = pref;
+        Ok(())
     }
 
     pub fn from_bytes_with(bytes: Vec<u8>, pref: EnginePreference) -> Result<Self> {
@@ -261,6 +271,33 @@ impl PdfDocument {
         Ok(report)
     }
 
+    /// Supprime un paragraphe de texte existant ou ajouté.
+    pub fn delete_block(&mut self, page: usize, index: usize, expected: &str) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::edit::delete_block(&self.data, page, index, expected)?;
+        self.commit(bytes, "Supprimer le texte")
+    }
+
+    /// Déplace un paragraphe de texte (en conservant sa police et sa couleur d'origine).
+    pub fn move_block(&mut self, page: usize, index: usize, expected: &str, dx_pt: f32, dy_pt: f32) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::edit::move_block(&self.data, page, index, expected, dx_pt, dy_pt)?;
+        self.commit(bytes, "Déplacer le texte")
+    }
+
+    /// Modifie le style (police, taille, gras, italique, souligné, barré, couleur…) d'un paragraphe existant.
+    pub fn restyle_block(
+        &mut self,
+        page: usize,
+        index: usize,
+        expected: &str,
+        spec: &crate::annotate::RichTextBox,
+    ) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::edit::restyle_block(&self.data, page, index, expected, spec)?;
+        self.commit(bytes, "Mettre en forme le texte")
+    }
+
     /// Enregistre une modification dans l'historique puis l'applique.
     fn commit(&mut self, bytes: Vec<u8>, label: &'static str) -> Result<()> {
         let before = self.data.clone();
@@ -304,8 +341,9 @@ impl PdfDocument {
         self.engine = open_engine(data.clone(), self.pref)?;
         self.data = data;
         *self.text.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.modified =
-            self.history.settings_dirty || !self.history.saved.as_ref().is_some_and(|s| Arc::ptr_eq(s, &self.data));
+        self.modified = self.path.is_none()
+            || self.history.settings_dirty
+            || !self.history.saved.as_ref().is_some_and(|s| Arc::ptr_eq(s, &self.data));
         Ok(())
     }
 
@@ -575,7 +613,10 @@ impl PdfDocument {
         let tmp = path.with_extension("pdf.dawal-tmp");
         let bytes = self.output_bytes()?;
         std::fs::write(&tmp, &bytes).map_err(io_err(&tmp))?;
-        std::fs::rename(&tmp, path).map_err(io_err(path))?;
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(io_err(path)(e));
+        }
         self.path = Some(path.to_path_buf());
         self.modified = false;
         self.history.saved = Some(self.data.clone());

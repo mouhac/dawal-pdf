@@ -54,7 +54,7 @@ Future<Uint8List> fileThumbnail({
   maxWidth: maxWidth,
 );
 
-/// État de l'association .pdf sous Windows.
+/// État de l'association .pdf sur le système (Windows et Linux).
 class PdfHandlerStatusDto {
   final bool supported;
   final bool registered;

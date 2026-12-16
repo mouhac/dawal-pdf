@@ -298,10 +298,15 @@ fn sanitize(s: &str) -> String {
         .collect()
 }
 
-fn wrap_lines(text: &str, font: &mut RichFont, size: f64, max_w: f64) -> Vec<String> {
+fn wrap_lines(text: &str, font: &mut RichFont, size: f64, max_w: f64, char_spacing: f64) -> Vec<String> {
     let clean = sanitize(text);
     let max_w = max_w.max(size * 1.5);
-    let space_w = font.char_width_em(' ') * size;
+    let cs = char_spacing;
+    let measure = |s: &str, f: &mut RichFont| -> f64 {
+        let count = s.chars().count();
+        f.text_width(s, size) + cs * (count.saturating_sub(1) as f64)
+    };
+    let space_w = font.char_width_em(' ') * size + cs;
     let mut out = Vec::new();
     for para in clean.split('\n') {
         if para.is_empty() {
@@ -318,9 +323,9 @@ fn wrap_lines(text: &str, font: &mut RichFont, size: f64, max_w: f64) -> Vec<Str
                 }
                 continue;
             }
-            let word_w = font.text_width(word, size);
+            let word_w = measure(word, font);
             let need_space = !cur.is_empty() && !cur.ends_with(' ');
-            let add_w = word_w + if need_space { space_w } else { 0.0 };
+            let add_w = word_w + if need_space { space_w } else if !cur.is_empty() { cs } else { 0.0 };
             if cur_w + add_w <= max_w {
                 if need_space {
                     cur.push(' ');
@@ -341,7 +346,7 @@ fn wrap_lines(text: &str, font: &mut RichFont, size: f64, max_w: f64) -> Vec<Str
                 cur_w = word_w;
             } else {
                 for ch in word.chars() {
-                    let cw = font.char_width_em(ch) * size;
+                    let cw = font.char_width_em(ch) * size + if cur.is_empty() { 0.0 } else { cs };
                     if !cur.is_empty() && cur_w + cw > max_w {
                         out.push(std::mem::take(&mut cur));
                         cur_w = 0.0;
@@ -540,11 +545,25 @@ impl PageOverlayContext {
         let overlay_id = self.inc.new_document.add_object(overlay_stream);
 
         // Récupère les flux /Contents existants sans les modifier.
-        let existing_refs = existing_content_refs(&self.inc.get_prev_documents(), self.page_id);
+        // Pour éviter d'empiler indéfiniment des paires q/Q (limite ISO 32000 = 28 niveaux),
+        // on n'enveloppe le flux d'origine qu'une seule fois (marqué `%dawal-q`) puis on
+        // ajoute simplement chaque nouveau flux autonome `q … Q` à la suite.
+        let prev_doc = self.inc.get_prev_documents();
+        let existing_refs = existing_content_refs(prev_doc, self.page_id);
+        let already_wrapped = existing_refs.first().is_some_and(|id| {
+            prev_doc
+                .get_object(*id)
+                .and_then(Object::as_stream)
+                .is_ok_and(|s| s.content.starts_with(b"%dawal-q"))
+        });
         let new_contents = if existing_refs.is_empty() {
             Object::Reference(overlay_id)
+        } else if already_wrapped {
+            let mut arr: Vec<Object> = existing_refs.into_iter().map(Object::Reference).collect();
+            arr.push(Object::Reference(overlay_id));
+            Object::Array(arr)
         } else {
-            let q_id = self.inc.new_document.add_object(Stream::new(Dictionary::new(), b"q\n".to_vec()));
+            let q_id = self.inc.new_document.add_object(Stream::new(Dictionary::new(), b"%dawal-q\nq\n".to_vec()));
             let big_q_id = self.inc.new_document.add_object(Stream::new(Dictionary::new(), b"\nQ\n".to_vec()));
             let mut arr = Vec::with_capacity(existing_refs.len() + 3);
             arr.push(Object::Reference(q_id));
@@ -649,7 +668,7 @@ pub fn add_text_box(data: &[u8], spec: &RichTextBox) -> Result<Vec<u8>> {
     let pad = if spec.background_color.is_some() { 4.0 } else { 0.0 };
     let box_w = (spec.rect.width as f64).max(size * 3.0);
     let avail_w = (box_w - 2.0 * pad).max(size * 2.0);
-    let lines = wrap_lines(&spec.text, &mut font, size, avail_w);
+    let lines = wrap_lines(&spec.text, &mut font, size, avail_w, char_spacing);
     let content_h = lines.len() as f64 * leading + 2.0 * pad;
     let box_h = (spec.rect.height as f64).max(content_h);
 
@@ -905,9 +924,9 @@ pub fn add_table(data: &[u8], spec: &TableSpec) -> Result<Vec<u8>> {
             let lines = if raw.trim().is_empty() {
                 vec![String::new()]
             } else if is_header {
-                wrap_lines(raw, &mut head_font, size, avail)
+                wrap_lines(raw, &mut head_font, size, avail, 0.0)
             } else {
-                wrap_lines(raw, &mut body_font, size, avail)
+                wrap_lines(raw, &mut body_font, size, avail, 0.0)
             };
             max_lines = max_lines.max(lines.len());
             cells.push(lines);
@@ -1111,7 +1130,7 @@ fn embed_image_xobject(doc: &mut Document, raw: &[u8]) -> Result<ObjectId> {
     Ok(doc.add_object(Stream::new(dict, deflate_best(&rgb)?)))
 }
 
-fn raw_jpeg_colorspace(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn raw_jpeg_colorspace(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
         return None;
     }
@@ -1254,21 +1273,44 @@ pub fn append_image_page(
     crate::organize::organize_pages_bytes(&[data.to_vec(), img_pdf], &plan)
 }
 
-/// Fait pivoter la page `page` (0-indexée) de `delta_degrees` (multiple de 90 : 90, -90, 180…).
+/// Fait pivoter la page `page` (0-indexée) de `delta_degrees` (multiple de 90 : 90, -90, 180…)
+/// en **mise à jour incrémentale** : préserve les signets, métadonnées, formulaires et signatures.
 pub fn rotate_page_at(data: &[u8], page: usize, delta_degrees: i32) -> Result<Vec<u8>> {
     let doc = Document::load_mem(data)?;
     if doc.is_encrypted() {
         return Err(DawalError::Encrypted);
     }
-    let page_count = doc.get_pages().len();
-    if page >= page_count {
-        return Err(DawalError::PageOutOfRange { page: page + 1, count: page_count });
+    let page_id = doc
+        .get_pages()
+        .into_values()
+        .nth(page)
+        .ok_or_else(|| DawalError::PageOutOfRange { page: page + 1, count: doc.get_pages().len() })?;
+
+    // Lit l'angle /Rotate actuel (propre à la page ou hérité d'un parent /Pages).
+    let mut cur_rotate = 0i64;
+    let mut cur_id = Some(page_id);
+    let mut guard = 0;
+    while let Some(id) = cur_id {
+        guard += 1;
+        if guard > 64 {
+            break;
+        }
+        let Ok(d) = doc.get_dictionary(id) else { break };
+        if let Ok(r) = d.get(b"Rotate").and_then(Object::as_i64) {
+            cur_rotate = r;
+            break;
+        }
+        cur_id = d.get(b"Parent").and_then(Object::as_reference).ok();
     }
-    let plan: Vec<crate::organize::PageSpec> = (0..page_count)
-        .map(|i| crate::organize::PageSpec {
-            source: crate::organize::PageSource::Existing { source_index: 0, page_index: i },
-            rotate_delta: if i == page { delta_degrees } else { 0 },
-        })
-        .collect();
-    crate::organize::organize_pages_bytes(&[data.to_vec()], &plan)
+    let next_rotate = (cur_rotate + delta_degrees as i64).rem_euclid(360);
+
+    let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
+    inc.opt_clone_object_to_new_document(page_id)?;
+    inc.new_document
+        .get_object_mut(page_id)
+        .and_then(Object::as_dict_mut)?
+        .set("Rotate", Object::Integer(next_rotate));
+    let mut out = Vec::with_capacity(data.len() + 2048);
+    inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok(out)
 }

@@ -53,17 +53,22 @@ class _SplitPageState extends State<SplitPage> {
   }
 
   Future<void> _load(String path) async {
+    DawalDocument? doc;
     try {
-      final doc = await DawalDocument.open(path: path, engine: EngineChoice.auto);
+      doc = await DawalDocument.open(path: path, engine: EngineChoice.auto);
+      if (!mounted) return;
+      final count = doc.pageCount;
       setState(() {
         _input = path;
-        _pageCount = doc.pageCount;
+        _pageCount = count;
         _outputs = const [];
-        _ranges.text = '1-${doc.pageCount}';
+        _ranges.text = '1-$count';
         _validate();
       });
     } catch (e) {
       if (mounted) showError(context, e);
+    } finally {
+      doc?.dispose();
     }
   }
 

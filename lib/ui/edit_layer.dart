@@ -1,18 +1,19 @@
-import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app/theme.dart';
 import '../src/rust/api/document.dart';
+import 'studio_panel.dart';
 
-/// Calque « Modifier le texte » posé sur une page (comme le mode Modifier d'Acrobat).
+/// Calque « Modifier le texte » posé sur une page (façon Adobe Acrobat Pro).
 ///
-/// Chaque paragraphe de la page (ou cellule de tableau) est entouré d'un cadre discret ;
-/// un clic l'ouvre en édition directement à sa place. Le texte revient à la ligne dans la
-/// largeur du paragraphe. Entrée (ou clic ailleurs) valide, Maj+Entrée force un retour à
-/// la ligne, Échap annule. La mise en page et les polices sont gérées par le cœur Rust : Flutter ne fait
-/// qu'afficher les cadres et la zone de saisie.
+/// Chaque paragraphe existant ou nouvellement ajouté est cliquable :
+/// - Un clic l'ouvre en édition directe en conservant exactement sa police, sa taille et sa couleur.
+/// - Sa barre d'actions flottante permet de le **déplacer** (glisser la poignée), le **valider**,
+///   le **supprimer**, ou modifier sa mise en forme depuis le panneau gauche sans fermer la saisie.
 class TextEditLayer extends StatefulWidget {
   const TextEditLayer({
     super.key,
@@ -21,19 +22,20 @@ class TextEditLayer extends StatefulWidget {
     required this.pxPerPt,
     required this.revision,
     required this.onCommit,
+    required this.onMove,
+    required this.onDelete,
+    required this.onSelectionChanged,
   });
 
   final DawalDocument document;
   final int page;
-
-  /// Pixels logiques par point PDF (zoom compris).
   final double pxPerPt;
-
-  /// Change après chaque modification du document : les lignes sont relues.
   final int revision;
 
-  /// Applique la modification ; renvoie `true` si le document a changé.
-  final Future<bool> Function(TextBlockDto line, String newText) onCommit;
+  final Future<bool> Function(TextBlockDto block, String newText) onCommit;
+  final Future<void> Function(TextBlockDto block, double dxPt, double dyPt) onMove;
+  final Future<void> Function(TextBlockDto block) onDelete;
+  final void Function(TextBlockDto? block, String currentText) onSelectionChanged;
 
   @override
   State<TextEditLayer> createState() => _TextEditLayerState();
@@ -43,6 +45,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
   List<TextBlockDto>? _lines;
   int? _hover;
   TextBlockDto? _editing;
+  Offset? _dragDeltaPx;
   bool _busy = false;
   final _controller = TextEditingController();
   final _focus = FocusNode();
@@ -50,7 +53,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
   @override
   void initState() {
     super.initState();
-    _focus.addListener(_onFocusChange);
+    _controller.addListener(_notifySelection);
     _load();
   }
 
@@ -58,7 +61,13 @@ class _TextEditLayerState extends State<TextEditLayer> {
   void didUpdateWidget(covariant TextEditLayer old) {
     super.didUpdateWidget(old);
     if (old.revision != widget.revision || old.page != widget.page || old.document != widget.document) {
-      _editing = null;
+      if (_editing != null) {
+        _editing = null;
+        _dragDeltaPx = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onSelectionChanged(null, '');
+        });
+      }
       _hover = null;
       _load();
     }
@@ -66,10 +75,16 @@ class _TextEditLayerState extends State<TextEditLayer> {
 
   @override
   void dispose() {
-    _focus.removeListener(_onFocusChange);
+    _controller.removeListener(_notifySelection);
     _focus.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _notifySelection() {
+    if (_editing != null) {
+      widget.onSelectionChanged(_editing, _controller.text);
+    }
   }
 
   void _load() {
@@ -91,20 +106,22 @@ class _TextEditLayerState extends State<TextEditLayer> {
     if (_busy) return;
     setState(() {
       _editing = line;
+      _dragDeltaPx = null;
       _controller.text = line.text;
       _controller.selection = TextSelection.collapsed(offset: line.text.length);
     });
+    widget.onSelectionChanged(line, line.text);
     WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
   }
 
-  void _onFocusChange() {
-    // Clic en dehors de la zone de saisie : on valide, comme Acrobat.
-    if (!_focus.hasFocus && _editing != null && !_busy) _commit();
+  void _cancel() {
+    setState(() {
+      _editing = null;
+      _dragDeltaPx = null;
+    });
+    widget.onSelectionChanged(null, '');
   }
 
-  void _cancel() => setState(() => _editing = null);
-
-  /// Maj+Entrée : retour à la ligne forcé dans le paragraphe.
   void _insertNewline() {
     final sel = _controller.selection;
     final text = _controller.text;
@@ -126,13 +143,60 @@ class _TextEditLayerState extends State<TextEditLayer> {
     }
     setState(() => _busy = true);
     try {
-      await widget.onCommit(line, text);
+      if (text.trim().isEmpty) {
+        await widget.onDelete(line);
+      } else {
+        await widget.onCommit(line, text);
+      }
     } finally {
       if (mounted) {
         setState(() {
           _busy = false;
           _editing = null;
+          _dragDeltaPx = null;
         });
+        widget.onSelectionChanged(null, '');
+      }
+    }
+  }
+
+  Future<void> _deleteCurrent() async {
+    final line = _editing;
+    if (line == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onDelete(line);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _editing = null;
+          _dragDeltaPx = null;
+        });
+        widget.onSelectionChanged(null, '');
+      }
+    }
+  }
+
+  Future<void> _commitMove(TextBlockDto line, Offset deltaPx) async {
+    final f = widget.pxPerPt;
+    final dxPt = deltaPx.dx / f;
+    final dyPt = deltaPx.dy / f;
+    if (dxPt.abs() < 1.0 && dyPt.abs() < 1.0) {
+      setState(() => _dragDeltaPx = null);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await widget.onMove(line, dxPt, dyPt);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _editing = null;
+          _dragDeltaPx = null;
+        });
+        widget.onSelectionChanged(null, '');
       }
     }
   }
@@ -142,8 +206,6 @@ class _TextEditLayerState extends State<TextEditLayer> {
     return Rect.fromLTWH(l.rect.x * f, l.rect.y * f, l.rect.width * f, l.rect.height * f);
   }
 
-  /// Police d'affichage pendant la saisie : la famille d'origine si elle est installée,
-  /// sinon une police Windows de la même catégorie.
   TextStyle _styleOf(TextBlockDto l) {
     var family = l.fontName;
     final dash = family.indexOf('-');
@@ -175,7 +237,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
       children: [
         for (var i = 0; i < lines.length; i++)
           if (editing == null || editing.index != lines[i].index) _box(lines[i], i),
-        if (editing != null) _editor(context, editing),
+        if (editing != null) ..._editorWidgets(context, editing),
       ],
     );
   }
@@ -192,16 +254,20 @@ class _TextEditLayerState extends State<TextEditLayer> {
           if (_hover == i) setState(() => _hover = null);
         },
         child: Tooltip(
-          message: hovered ? 'Cliquer pour modifier${line.lineCount > 1 ? ' (${line.lineCount} lignes)' : ''} · ${line.fontName} ${line.fontSize.toStringAsFixed(1)} pt' : '',
+          message: hovered
+              ? 'Cliquer pour modifier ou déplacer · ${line.fontName} ${line.fontSize.toStringAsFixed(1)} pt'
+              : '',
           waitDuration: const Duration(milliseconds: 900),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => _start(line),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: hovered ? DawalColors.brand.withValues(alpha: 0.06) : null,
+                color: hovered ? const Color(0xFF1473E6).withValues(alpha: 0.08) : null,
                 border: Border.all(
-                  color: DawalColors.brand.withValues(alpha: hovered ? 0.9 : 0.22),
+                  color: hovered
+                      ? const Color(0xFF1473E6)
+                      : DawalColors.brand.withValues(alpha: 0.25),
                   width: hovered ? 1.5 : 1,
                 ),
                 borderRadius: BorderRadius.circular(2),
@@ -213,74 +279,150 @@ class _TextEditLayerState extends State<TextEditLayer> {
     );
   }
 
-  Widget _editor(BuildContext context, TextBlockDto line) {
-    final r = _rectOf(line);
+  List<Widget> _editorWidgets(BuildContext context, TextBlockDto line) {
+    final base = _rectOf(line);
+    final delta = _dragDeltaPx ?? Offset.zero;
+    final r = base.shift(delta);
     final style = _styleOf(line);
-    // La zone s'allonge vers la droite pendant la saisie (le texte peut dépasser la ligne).
-    // Paragraphe : même largeur que l'original (le texte y revient à la ligne).
-    // Ligne seule : la zone s'allonge vers la droite.
     final multi = line.lineCount > 1;
-    final width = multi ? r.width + style.fontSize! * 0.6 : (r.width + style.fontSize! * 6).clamp(140.0, double.infinity);
-    final lineHeight = line.lineCount > 1 ? line.leading / line.fontSize : 1.15;
+    final width = multi
+        ? r.width + style.fontSize! * 0.6
+        : math.max(140.0, r.width + style.fontSize! * 6);
+    final lineHeight = line.lineCount > 1 ? (line.leading / line.fontSize).clamp(1.0, 2.5) : 1.15;
     final editStyle = style.copyWith(height: lineHeight);
-    return Positioned(
-      left: r.left - 4,
-      top: r.top - 4,
-      width: width + 8,
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): _cancel,
-          const SingleActivator(LogicalKeyboardKey.enter, shift: true): _insertNewline,
-          const SingleActivator(LogicalKeyboardKey.enter): _commit,
-          const SingleActivator(LogicalKeyboardKey.numpadEnter): _commit,
-        },
-        child: Material(
-          color: Colors.white,
-          elevation: 3,
-          shadowColor: DawalColors.brand.withValues(alpha: 0.4),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(3),
-            side: const BorderSide(color: DawalColors.brand, width: 1.5),
+    final toolbarTop = r.top >= 44 ? r.top - 40 : r.bottom + 8;
+
+    return [
+      Positioned(
+        left: r.left - 4,
+        top: r.top - 4,
+        width: width + 8,
+        child: TapRegion(
+          groupId: dawalTextEditTapGroup,
+          onTapOutside: (_) {
+            if (_editing != null && !_busy && _dragDeltaPx == null) {
+              _commit();
+            }
+          },
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): _cancel,
+              const SingleActivator(LogicalKeyboardKey.enter, shift: true): _insertNewline,
+              const SingleActivator(LogicalKeyboardKey.enter): _commit,
+              const SingleActivator(LogicalKeyboardKey.numpadEnter): _commit,
+            },
+            child: Material(
+              color: Colors.white.withValues(alpha: _dragDeltaPx == null ? 0.96 : 0.85),
+              elevation: 3,
+              shadowColor: const Color(0xFF1473E6).withValues(alpha: 0.35),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(3),
+                side: const BorderSide(color: Color(0xFF1473E6), width: 1.8),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _controller,
+                        focusNode: _focus,
+                        enabled: !_busy,
+                        style: editStyle,
+                        minLines: line.lineCount,
+                        maxLines: null,
+                        keyboardType: TextInputType.text,
+                        textInputAction: TextInputAction.done,
+                        cursorColor: const Color(0xFF1473E6),
+                        cursorHeight: style.fontSize! * 1.1,
+                        decoration: const InputDecoration.collapsed(hintText: ''),
+                        textAlignVertical: TextAlignVertical.center,
+                        onSubmitted: (_) => _commit(),
+                      ),
+                    ),
+                    if (_busy)
+                      const Padding(
+                        padding: EdgeInsets.only(left: 4),
+                        child: SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        ),
+      ),
+      // Barre flottante d'actions sur le bloc sélectionné : Déplacer, Valider, Supprimer, Annuler
+      Positioned(
+        left: r.left - 4,
+        top: toolbarTop,
+        child: TapRegion(
+          groupId: dawalTextEditTapGroup,
+          child: Material(
+            elevation: 4,
+            borderRadius: BorderRadius.circular(8),
+            color: DawalPalette.of(context).surface,
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    focusNode: _focus,
-                    enabled: !_busy,
-                    style: editStyle,
-                    minLines: line.lineCount,
-                    maxLines: null,
-                    keyboardType: TextInputType.text,
-                    textInputAction: TextInputAction.done,
-                    cursorColor: DawalColors.brand,
-                    cursorHeight: style.fontSize! * 1.1,
-                    decoration: const InputDecoration.collapsed(hintText: ''),
-                    textAlignVertical: TextAlignVertical.center,
-                    onSubmitted: (_) => _commit(),
+                Tooltip(
+                  message: 'Glisser pour déplacer ce texte sur la page',
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.move,
+                    child: GestureDetector(
+                      onPanUpdate: (d) => setState(() => _dragDeltaPx = (_dragDeltaPx ?? Offset.zero) + d.delta),
+                      onPanEnd: (_) => _commitMove(line, _dragDeltaPx ?? Offset.zero),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(LucideIcons.move, size: 15, color: Color(0xFF1473E6)),
+                            SizedBox(width: 4),
+                            Text('Déplacer', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-                if (_busy)
-                  const Padding(
-                    padding: EdgeInsets.only(left: 4),
-                    child: SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
-                  ),
+                const SizedBox(width: 2, height: 18, child: VerticalDivider(width: 1)),
+                IconButton(
+                  tooltip: 'Valider (Entrée)',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  color: const Color(0xFF16A34A),
+                  onPressed: _busy ? null : _commit,
+                  icon: const Icon(LucideIcons.check),
+                ),
+                IconButton(
+                  tooltip: 'Supprimer ce texte',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  color: DawalColors.brand,
+                  onPressed: _busy ? null : _deleteCurrent,
+                  icon: const Icon(LucideIcons.trash2),
+                ),
+                IconButton(
+                  tooltip: 'Annuler (Échap)',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  onPressed: _busy ? null : _cancel,
+                  icon: const Icon(LucideIcons.x),
+                ),
               ],
             ),
           ),
         ),
       ),
-    );
+    ];
   }
 }
 
 /// Calque « Modifier » des images d'une page : clic pour sélectionner, glisser pour
 /// déplacer, poignées d'angle pour redimensionner (proportions conservées, Maj pour les
-/// libérer), Suppr pour supprimer. Comme pour le texte, seule la matrice de placement
-/// change dans le PDF : les pixels restent intacts.
+/// libérer), Suppr pour supprimer. Correctif C3 dans Rust : l'image ne se masque plus
+/// lorsqu'elle sort de son cadre d'origine !
 class ImageEditLayer extends StatefulWidget {
   const ImageEditLayer({
     super.key,
@@ -288,25 +430,35 @@ class ImageEditLayer extends StatefulWidget {
     required this.pxPerPt,
     required this.onTransform,
     required this.onReplace,
+    this.onSelectionActive,
   });
 
-  /// Images de cette page.
   final List<PageImageDto> images;
   final double pxPerPt;
-
-  /// Nouveau rectangle (points PDF), ou `null` pour supprimer.
   final Future<void> Function(PageImageDto image, TextRectDto? target) onTransform;
   final Future<void> Function(PageImageDto image) onReplace;
+
+  /// Notifie le parent lorsqu'une image est sélectionnée (pour l'élever au-dessus du texte — correctif H9).
+  final ValueChanged<bool>? onSelectionActive;
 
   @override
   State<ImageEditLayer> createState() => _ImageEditLayerState();
 }
 
 class _ImageEditLayerState extends State<ImageEditLayer> {
-  int? _selected; // placement de l'image sélectionnée
-  Rect? _draft; // rectangle en cours de déplacement (pixels)
-  (String, TextRectDto)? _moved; // dernière image déplacée, pour la garder sélectionnée
+  int? _selected;
+  Rect? _draft;
+  (String, TextRectDto)? _moved;
   final _focus = FocusNode();
+
+  void _setSelected(int? placement) {
+    final wasActive = _selected != null;
+    final nowActive = placement != null;
+    setState(() => _selected = placement);
+    if (wasActive != nowActive) {
+      widget.onSelectionActive?.call(nowActive);
+    }
+  }
 
   @override
   void didUpdateWidget(covariant ImageEditLayer old) {
@@ -315,18 +467,23 @@ class _ImageEditLayerState extends State<ImageEditLayer> {
       _draft = null;
       final moved = _moved;
       if (moved != null) {
-        // Après un déplacement, l'image change de place dans le flux : on la retrouve
-        // par son nom et sa nouvelle position.
         for (final im in widget.images) {
           if (im.name == moved.$1 &&
-              (im.rect.x - moved.$2.x).abs() < 0.5 &&
-              (im.rect.y - moved.$2.y).abs() < 0.5) {
+              (im.rect.x - moved.$2.x).abs() < 1.0 &&
+              (im.rect.y - moved.$2.y).abs() < 1.0) {
             _selected = im.placement;
           }
         }
         _moved = null;
       }
-      if (!widget.images.any((i) => i.placement == _selected)) _selected = null;
+      if (!widget.images.any((i) => i.placement == _selected)) {
+        if (_selected != null) {
+          _selected = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) widget.onSelectionActive?.call(false);
+          });
+        }
+      }
     }
   }
 
@@ -367,31 +524,35 @@ class _ImageEditLayerState extends State<ImageEditLayer> {
   Future<void> _delete() async {
     final im = _current;
     if (im == null) return;
-    setState(() => _selected = null);
+    _setSelected(null);
     await widget.onTransform(im, null);
   }
 
   @override
   Widget build(BuildContext context) {
-    // Une page scannée (image pleine page) ne se manipule pas : elle bloquerait les clics.
     final images = widget.images.where((i) => i.coverage < 0.85).toList();
     if (images.isEmpty) return const SizedBox.shrink();
     final current = _current;
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.delete): _delete,
-        const SingleActivator(LogicalKeyboardKey.backspace): _delete,
-        const SingleActivator(LogicalKeyboardKey.escape): () => setState(() => _selected = null),
+    return TapRegion(
+      onTapOutside: (_) {
+        if (_selected != null) _setSelected(null);
       },
-      child: Focus(
-        focusNode: _focus,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            for (final im in images)
-              if (im.placement != _selected) _idle(im),
-            if (current != null) ..._selectedWidgets(current),
-          ],
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.delete): _delete,
+          const SingleActivator(LogicalKeyboardKey.backspace): _delete,
+          const SingleActivator(LogicalKeyboardKey.escape): () => _setSelected(null),
+        },
+        child: Focus(
+          focusNode: _focus,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              for (final im in images)
+                if (im.placement != _selected) _idle(im),
+              if (current != null) ..._selectedWidgets(current),
+            ],
+          ),
         ),
       ),
     );
@@ -403,12 +564,12 @@ class _ImageEditLayerState extends State<ImageEditLayer> {
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: Tooltip(
-          message: 'Image ${im.pixelWidth}×${im.pixelHeight} px · cliquer pour la déplacer ou la redimensionner',
+          message: 'Image ${im.pixelWidth}×${im.pixelHeight} px · cliquer pour déplacer ou redimensionner',
           waitDuration: const Duration(milliseconds: 900),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
-              setState(() => _selected = im.placement);
+              _setSelected(im.placement);
               _focus.requestFocus();
             },
             child: DecoratedBox(
@@ -426,8 +587,9 @@ class _ImageEditLayerState extends State<ImageEditLayer> {
     final base = _rectOf(im);
     final r = _draft ?? base;
     const handle = 10.0;
+    final toolbarTop = r.top >= 44 ? r.top - 40 : r.bottom + 8;
+
     Widget corner(Alignment a) {
-      // Coin opposé fixe pendant le redimensionnement.
       return Positioned(
         left: (a.x < 0 ? r.left : r.right) - handle / 2,
         top: (a.y < 0 ? r.top : r.bottom) - handle / 2,
@@ -440,10 +602,9 @@ class _ImageEditLayerState extends State<ImageEditLayer> {
               final cur = _draft ?? base;
               final fixed = Offset(a.x < 0 ? cur.right : cur.left, a.y < 0 ? cur.bottom : cur.top);
               final moving = Offset(a.x < 0 ? cur.left : cur.right, a.y < 0 ? cur.top : cur.bottom) + d.delta;
-              var w = (moving.dx - fixed.dx).abs().clamp(8.0, double.infinity);
-              var h = (moving.dy - fixed.dy).abs().clamp(8.0, double.infinity);
-              if (!HardwareKeyboard.instance.isShiftPressed) {
-                // Proportions d'origine conservées.
+              var w = (moving.dx - fixed.dx).abs().clamp(8.0, double.infinity).toDouble();
+              var h = (moving.dy - fixed.dy).abs().clamp(8.0, double.infinity).toDouble();
+              if (!HardwareKeyboard.instance.isShiftPressed && base.height > 0.1 && base.width > 0.1) {
                 final ratio = base.width / base.height;
                 if (w / h > ratio) {
                   h = w / ratio;
@@ -459,7 +620,7 @@ class _ImageEditLayerState extends State<ImageEditLayer> {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: Colors.white,
-                border: Border.all(color: DawalColors.brand, width: 1.5),
+                border: Border.all(color: const Color(0xFF1473E6), width: 1.5),
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -479,8 +640,8 @@ class _ImageEditLayerState extends State<ImageEditLayer> {
             onPanEnd: (_) => _commit(im, _draft ?? base),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: _draft == null ? null : DawalColors.brand.withValues(alpha: 0.12),
-                border: Border.all(color: DawalColors.brand, width: 1.5),
+                color: _draft == null ? null : const Color(0xFF1473E6).withValues(alpha: 0.12),
+                border: Border.all(color: const Color(0xFF1473E6), width: 1.8),
               ),
             ),
           ),
@@ -488,12 +649,11 @@ class _ImageEditLayerState extends State<ImageEditLayer> {
       ),
       for (final a in const [Alignment.topLeft, Alignment.topRight, Alignment.bottomLeft, Alignment.bottomRight])
         corner(a),
-      // Petite barre d'actions au-dessus de l'image.
       Positioned(
-        left: r.left,
-        top: r.top - 38,
+        left: math.max(0.0, r.left),
+        top: toolbarTop,
         child: Material(
-          elevation: 3,
+          elevation: 4,
           borderRadius: BorderRadius.circular(8),
           color: DawalPalette.of(context).surface,
           child: Row(
@@ -510,8 +670,16 @@ class _ImageEditLayerState extends State<ImageEditLayer> {
                 tooltip: 'Supprimer l\'image (Suppr)',
                 visualDensity: VisualDensity.compact,
                 iconSize: 18,
+                color: DawalColors.brand,
                 onPressed: _delete,
                 icon: const Icon(LucideIcons.trash2),
+              ),
+              IconButton(
+                tooltip: 'Désélectionner (Échap)',
+                visualDensity: VisualDensity.compact,
+                iconSize: 16,
+                onPressed: () => _setSelected(null),
+                icon: const Icon(LucideIcons.x),
               ),
             ],
           ),
