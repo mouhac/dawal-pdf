@@ -39,6 +39,13 @@ class Win32Window {
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
 
+  // Brings the window to the foreground (restoring it if minimized, without
+  // losing maximized state).
+  void BringToFront();
+
+  // Persists the current window position, size, and maximized state.
+  void SaveWindowState();
+
   // Release OS resources associated with window.
   void Destroy();
 
@@ -97,6 +104,15 @@ class Win32Window {
 
   // window handle for hosted content.
   HWND child_content_ = nullptr;
+
+  // Saved window geometry restored from registry on startup.
+  bool has_saved_state_ = false;
+  bool saved_maximized_ = false;
+  RECT saved_normal_rect_ = {0, 0, 0, 0};
+
+  // True only after Show() has applied initial placement so startup WM_SIZE
+  // messages do not overwrite the previously saved state.
+  bool placement_initialized_ = false;
 };
 
 #endif  // RUNNER_WIN32_WINDOW_H_

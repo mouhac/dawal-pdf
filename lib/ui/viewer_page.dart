@@ -64,7 +64,7 @@ class _ViewerPageState extends State<ViewerPage> {
   SecurityInfoDto? _security;
 
   double _zoom = 1.0;
-  bool _fitWidth = true;
+  bool _fitWidth = false;
   double _viewportWidth = 800;
   int _currentPage = 0;
   bool _showThumbnails = true;
@@ -210,7 +210,8 @@ class _ViewerPageState extends State<ViewerPage> {
         _modified = loaded.isModified;
         _currentPage = 0;
         _pageField.text = '1';
-        _fitWidth = true;
+        _zoom = 1.0;
+        _fitWidth = false;
       });
       AppScope.read(context).setTabModified(widget.tabId, loaded.isModified);
       if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -454,7 +455,7 @@ class _ViewerPageState extends State<ViewerPage> {
   double get _effectiveZoom {
     if (!_fitWidth) return _zoom;
     final z = (_viewportWidth - 2 * _pageGap) / (_maxPageWidthPt * _ptToPx);
-    return z.clamp(0.1, 8.0);
+    return z.clamp(0.1, 4.0);
   }
 
   /// Largeur du contenu défilant : la vue, ou la page la plus large si le zoom la dépasse.
@@ -525,7 +526,13 @@ class _ViewerPageState extends State<ViewerPage> {
 
   void _zoomOut() => _setZoom(_zoomSteps.lastWhere((z) => z < _effectiveZoom - 0.01, orElse: () => _zoomSteps.first));
 
-  void _toggleFit() => setState(() => _fitWidth = true);
+  void _toggleFit() {
+    if (_fitWidth) {
+      _setZoom(1.0);
+    } else {
+      setState(() => _fitWidth = true);
+    }
+  }
 
   // ---------- Recherche ----------
 
@@ -1339,6 +1346,7 @@ class _ViewerPageState extends State<ViewerPage> {
         ctrl(LogicalKeyboardKey.minus, control: true): _zoomOut,
         ctrl(LogicalKeyboardKey.numpadSubtract, control: true): _zoomOut,
         ctrl(LogicalKeyboardKey.digit0, control: true): _toggleFit,
+        ctrl(LogicalKeyboardKey.digit1, control: true): () => _setZoom(1.0),
         ctrl(LogicalKeyboardKey.home, control: true): () => _goToPage(0),
         ctrl(LogicalKeyboardKey.end, control: true): () => _goToPage(_sizes.length - 1),
         ctrl(LogicalKeyboardKey.keyF, control: true): _openSearch,
@@ -1592,10 +1600,57 @@ class _ViewerPageState extends State<ViewerPage> {
                       ),
                       sep(),
                       IconButton(tooltip: 'Zoom arrière (Ctrl -)', onPressed: _zoomOut, icon: const Icon(LucideIcons.zoomOut)),
-                      SizedBox(width: 58, child: Text('${(_effectiveZoom * 100).round()} %', textAlign: TextAlign.center)),
+                      PopupMenuButton<double>(
+                        tooltip: 'Choisir le niveau de zoom (Ctrl+1 = 100 %)',
+                        onSelected: (z) => z < 0 ? setState(() => _fitWidth = true) : _setZoom(z),
+                        itemBuilder: (_) => [
+                          for (final z in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0])
+                            PopupMenuItem<double>(
+                              value: z,
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 18,
+                                    child: (!_fitWidth && (_zoom - z).abs() < 0.01)
+                                        ? const Icon(LucideIcons.check, size: 15)
+                                        : null,
+                                  ),
+                                  Text('${(z * 100).round()} %'),
+                                ],
+                              ),
+                            ),
+                          const PopupMenuDivider(),
+                          PopupMenuItem<double>(
+                            value: -1,
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 18,
+                                  child: _fitWidth ? const Icon(LucideIcons.check, size: 15) : null,
+                                ),
+                                const Text('Ajuster à la largeur'),
+                              ],
+                            ),
+                          ),
+                        ],
+                        child: Container(
+                          width: 64,
+                          height: 32,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: palette.border),
+                          ),
+                          child: Text(
+                            '${(_effectiveZoom * 100).round()} %',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                      ),
                       IconButton(tooltip: 'Zoom avant (Ctrl +)', onPressed: _zoomIn, icon: const Icon(LucideIcons.zoomIn)),
                       IconButton(
-                        tooltip: 'Ajuster à la largeur (Ctrl 0)',
+                        tooltip: _fitWidth ? 'Revenir à 100 % (Ctrl 0)' : 'Ajuster à la largeur (Ctrl 0)',
                         isSelected: _fitWidth,
                         onPressed: _toggleFit,
                         icon: const Icon(LucideIcons.moveHorizontal),
