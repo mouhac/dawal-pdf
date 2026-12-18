@@ -895,6 +895,22 @@ pub(crate) fn apply_edits(
         }
     };
     let extra_units: Vec<Unit> = extra.iter().map(|n| make_unit(&n.font.name, &n.text)).collect();
+    let is_whitespace_seg = |seg: &Segment| -> bool {
+        let mut has_code = false;
+        for u in &seg.units {
+            if let Unit::Code { text, .. } = u {
+                has_code = true;
+                if !text.chars().all(char::is_whitespace) {
+                    return false;
+                }
+            }
+        }
+        has_code
+    };
+    // Si un remplacement démarre sur un segment d'espace étiré (ex. 250 Tz dans un ancien OCR ou
+    // un PDF justifié) ou un segment entier à Tz aberrant, on rétablit un Tz normal pour ce
+    // segment afin que le nouveau texte ne soit jamais déformé horizontalement.
+    let mut tz_overrides: HashMap<usize, (f64, f64)> = HashMap::new();
     // On applique de la fin vers le début pour garder les indices valides.
     for edit in edits.iter().rev() {
         let (s0, u0) = edit.from;
@@ -903,7 +919,40 @@ pub(crate) fn apply_edits(
         let info = &fonts[&seg0.font.name];
         let size = seg0.font.size as f64;
         let new_unit = make_unit(&seg0.font.name, &edit.text);
-        let new_w = unit_advance(&new_unit, info, size, seg0.tc, seg0.tw, seg0.th) * seg0.scale;
+
+        let whole_seg = u0 == 0 && (s1 > s0 || u1 + 1 >= seg0.units.len());
+        let ws_seg = is_whitespace_seg(seg0);
+        let abnormal_th = seg0.th < 0.70 || seg0.th > 1.30;
+        if !edit.text.trim().is_empty() && (ws_seg || (whole_seg && abnormal_th)) {
+            let sane_th = (s0..=s1)
+                .filter_map(|si| {
+                    let s = &segs[si];
+                    (!is_whitespace_seg(s) && (0.70..=1.30).contains(&s.th)).then_some(s.th)
+                })
+                .next()
+                .or_else(|| {
+                    shift_scope.and_then(|scope| {
+                        scope
+                            .iter()
+                            .copied()
+                            .filter(|&si| {
+                                let s = &segs[si];
+                                s.font.name == seg0.font.name
+                                    && !is_whitespace_seg(s)
+                                    && (0.70..=1.30).contains(&s.th)
+                            })
+                            .min_by_key(|&si| si.abs_diff(s0))
+                            .map(|si| segs[si].th)
+                    })
+                })
+                .unwrap_or(1.0);
+            if (sane_th - seg0.th).abs() > 0.05 {
+                tz_overrides.insert(s0, (sane_th, seg0.th));
+            }
+        }
+
+        let eff_th = tz_overrides.get(&s0).map(|&(t, _)| t).unwrap_or(seg0.th);
+        let new_w = unit_advance(&new_unit, info, size, seg0.tc, seg0.tw, eff_th) * seg0.scale;
         let x_start = seg0.geo[u0].map(|g| g.0).unwrap_or(seg0.start);
         let x_end = segs[s1].geo[u1].map(|g| g.1).unwrap_or(segs[s1].end);
         let old_w = (x_end - x_start).dot(seg0.dir);
@@ -960,7 +1009,8 @@ pub(crate) fn apply_edits(
     }
     for (i, shift) in &kerns {
         let s = &segs[*i];
-        let k = -(shift / s.scale / (s.font.size as f64 * s.th).max(1e-9)) * 1000.0;
+        let eff_th = tz_overrides.get(i).map(|&(t, _)| t).unwrap_or(s.th);
+        let k = -(shift / s.scale / (s.font.size as f64 * eff_th).max(1e-9)) * 1000.0;
         new_units.get_mut(i).expect("segment").insert(0, Unit::Kern(k as f32));
     }
 
@@ -976,7 +1026,13 @@ pub(crate) fn apply_edits(
             let seg = &mut segs[si];
             let info = &fonts[&seg.font.name];
             let units = new_units.remove(&si).unwrap_or_default();
-            emit_text_op(&mut out_ops, &op, units, &seg.font, info);
+            if let Some(&(target_th, orig_th)) = tz_overrides.get(&si) {
+                out_ops.push(Operation::new("Tz", vec![Object::Real((target_th * 100.0).clamp(25.0, 400.0))]));
+                emit_text_op(&mut out_ops, &op, units, &seg.font, info);
+                out_ops.push(Operation::new("Tz", vec![Object::Real((orig_th * 100.0).clamp(25.0, 400.0))]));
+            } else {
+                emit_text_op(&mut out_ops, &op, units, &seg.font, info);
+            }
             continue;
         }
         out_ops.push(op);

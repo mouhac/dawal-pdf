@@ -702,10 +702,25 @@ impl DawalDocument {
     }
 
     /// Réécrit un paragraphe avec retour à la ligne automatique dans sa largeur d'origine
-    /// (`\n` = retour à la ligne forcé). Lignes en trop effacées, lignes en plus ajoutées
-    /// dessous avec le même interligne. Une seule étape d'annulation.
-    pub fn replace_block(&mut self, page: u32, index: u32, expected: String, new_text: String) -> anyhow::Result<ReplaceReportDto> {
-        let r = self.inner.replace_block(page as usize, index as usize, &expected, &new_text)?;
+    /// ou dans une largeur de cadre personnalisée (`max_width_pt` en points PDF, `dx_pt` si
+    /// la poignée gauche a été déplacée). `\n` = retour à la ligne forcé. Une seule étape d'annulation.
+    pub fn replace_block(
+        &mut self,
+        page: u32,
+        index: u32,
+        expected: String,
+        new_text: String,
+        max_width_pt: Option<f64>,
+        dx_pt: Option<f64>,
+    ) -> anyhow::Result<ReplaceReportDto> {
+        let r = self.inner.replace_block_in_box(
+            page as usize,
+            index as usize,
+            &expected,
+            &new_text,
+            max_width_pt.map(|v| v as f32),
+            dx_pt.unwrap_or(0.0) as f32,
+        )?;
         Ok(ReplaceReportDto {
             replaced: r.replaced as u32,
             system_font: r.system_font as u32,

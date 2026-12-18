@@ -370,11 +370,132 @@ fn diagnostic_proforma_ocr_and_edit() {
         println!("[OK] 3g. Bloc 'Dieuppeul' supprimé.");
     }
 
+    // 3h. Scénario exact utilisateur v0.6.5 :
+    //     1) « Impression: numérique\nFormat: Standard\nPapier: Autocollant » garde ses '\n' à l'ouverture
+    //     2) Élargir le délimiteur de texte à 240 pt et modifier la ligne 1 en « Impression: numérique une couleur »
+    //        (y compris après suppression/réécriture de l'espace) → ZERO étirement horizontal Tz, reste sur 3 lignes !
+    {
+        let b = doc
+            .text_blocks(0)
+            .unwrap()
+            .into_iter()
+            .find(|b| b.text.contains("Impression: numérique") && b.text.contains("Autocollant"))
+            .expect("bloc Impression/Format/Papier introuvable");
+        assert!(
+            b.text.contains('\n'),
+            "Le bloc multi-lignes structuré doit préserver ses sauts de ligne '\\n', eu: {:?}",
+            b.text
+        );
+        assert_eq!(b.line_count, 3, "Attendu 3 lignes dans le bloc Impression/Format/Papier");
+        let orig_w = b.rect.width;
+        let orig_size = b.font_size;
+        let updated = b.text.replacen("Impression: numérique", "Impression: numérique une couleur", 1);
+        doc.replace_block_in_box(0, b.index, &b.text, &updated, Some(240.0), 0.0)
+            .expect("replace Impression élargi");
+        let after = doc
+            .text_blocks(0)
+            .unwrap()
+            .into_iter()
+            .find(|x| x.text.contains("numérique une couleur"))
+            .expect("bloc modifié 'numérique une couleur' introuvable");
+        assert_eq!(after.line_count, 3, "Avec délimiteur élargi à 240 pt, le bloc doit rester sur 3 lignes !");
+        assert!(after.text.contains("Format: Standard") && after.text.contains("Autocollant"));
+        assert!((after.font_size - orig_size).abs() < 0.6, "Taille modifiée: {} vs {}", after.font_size, orig_size);
+        assert!(
+            after.rect.width > orig_w && after.rect.width <= 245.0,
+            "Largeur attendue entre {:.1} et 245 pt (sans étirement Tz !), eu {:.1} pt",
+            orig_w,
+            after.rect.width
+        );
+        // Vérifie aussi qu'aucun opérateur de texte VISIBLE (hors couche invisible 3 Tr du logo)
+        // n'utilise un Tz aberrant (> 135 ou < 70) dans le flux de la page.
+        let ldoc = lopdf::Document::load_mem(doc.bytes()).expect("lopdf load");
+        let pid = *ldoc.get_pages().values().next().unwrap();
+        let raw_content = lopdf::content::Content::decode(&ldoc.get_page_content(pid)).expect("decode ops");
+        let mut cur_tr = 0i64;
+        let mut cur_tz = 100.0f32;
+        for op in &raw_content.operations {
+            match op.operator.as_str() {
+                "Tr" => {
+                    if let Some(v) = op.operands.first().and_then(|o| o.as_i64().ok()) {
+                        cur_tr = v;
+                    }
+                }
+                "Tz" => {
+                    if let Some(v) = op
+                        .operands
+                        .first()
+                        .and_then(|o| o.as_float().ok().or_else(|| o.as_i64().ok().map(|i| i as f32)))
+                    {
+                        cur_tz = v;
+                    }
+                }
+                "Tj" | "TJ" if cur_tr != 3 && cur_tr != 7 => {
+                    assert!(
+                        (70.0..=135.0).contains(&cur_tz),
+                        "Opérateur de texte visible avec Tz aberrant détecté dans le flux PDF : {cur_tz} Tz"
+                    );
+                }
+                _ => {}
+            }
+        }
+        println!(
+            "[OK] 3h. 'Impression: numérique une couleur' sur 3 lignes dans 240 pt ({:.1} → {:.1} pt, 0 Tz aberrant).",
+            orig_w, after.rect.width
+        );
+    }
+
+    // 3i. Rétrécir le délimiteur du paragraphe fluide « Les montages videos... » sans changer le texte
+    {
+        let b = doc
+            .text_blocks(0)
+            .unwrap()
+            .into_iter()
+            .find(|b| b.text.contains("Les montages"))
+            .expect("bloc 'Les montages' introuvable");
+        assert_eq!(b.line_count, 2, "Attendu 2 lignes avant rétrécissement");
+        doc.replace_block_in_box(0, b.index, &b.text, &b.text, Some(250.0), 0.0)
+            .expect("rétrécir délimiteur");
+        let narrow = doc
+            .text_blocks(0)
+            .unwrap()
+            .into_iter()
+            .find(|b| b.text.contains("Les montages"))
+            .expect("bloc rétréci introuvable");
+        assert!(narrow.line_count >= 3, "Attendu >= 3 lignes après rétrécissement à 250 pt, eu {}", narrow.line_count);
+        assert!(narrow.rect.width <= 265.0, "Largeur attendue <= 265 pt, eu {:.1}", narrow.rect.width);
+        // Annulation en 1 étape pour garder le tableau lisible dans l'aperçu final.
+        assert!(doc.undo().expect("undo rétrécissement"));
+        println!("[OK] 3i. Rétrécissement délimiteur 'Les montages' ({} → {} lignes) + undo 1 étape.", b.line_count, narrow.line_count);
+    }
+
+    // 3j. Retour à la ligne (touche Entrée) dans un titre gras 1 ligne
+    {
+        let b = doc
+            .text_blocks(0)
+            .unwrap()
+            .into_iter()
+            .find(|b| b.text.contains("BROCHURES"))
+            .expect("bloc BROCHURES introuvable");
+        let new_txt = format!("{}\nFormat spécial", b.text);
+        doc.replace_block(0, b.index, &b.text, &new_txt).expect("ajout ligne Entrée");
+        let after = doc
+            .text_blocks(0)
+            .unwrap()
+            .into_iter()
+            .find(|b| b.text.contains("BROCHURES"))
+            .expect("bloc BROCHURES modifié introuvable");
+        assert_eq!(after.line_count, 2, "Attendu 2 lignes après ajout '\\n'");
+        assert!(after.text.contains('\n'), "Le saut de ligne '\\n' doit être préservé");
+        assert!(after.bold, "Le style gras doit être conservé");
+        println!("[OK] 3j. Retour à la ligne '\\n' sur titre gras validé.");
+    }
+
     if std::env::var_os("DAWAL_TEST_OUT_DIR").is_some() {
         let png_after = doc.render_page(0, 2.0).expect("rendu après éditions").png;
-        std::fs::write(tmp_dir.join("proforma_after_edits_v5.png"), &png_after).expect("save edits png");
-        doc.save_as(tmp_dir.join("proforma_edited_v5.pdf")).expect("save edited pdf");
-        println!("PNG après éditions v5 écrit : {}", tmp_dir.join("proforma_after_edits_v5.png").display());
+        std::fs::write(tmp_dir.join("proforma_after_edits_v6.png"), &png_after).expect("save edits png");
+        doc.save_as(tmp_dir.join("proforma_edited_v6.pdf")).expect("save edited pdf");
+        println!("PNG après éditions v6 écrit : {}", tmp_dir.join("proforma_after_edits_v6.png").display());
     }
 }
 

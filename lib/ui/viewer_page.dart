@@ -1130,8 +1130,13 @@ class _ViewerPageState extends State<ViewerPage> {
     _replaceFocus.requestFocus();
   }
 
-  /// Valide la modification d'une ligne (outil « Modifier le texte »).
-  Future<bool> _commitLine(TextBlockDto line, String text) async {
+  /// Valide la modification d'une ligne ou d'un bloc (outil « Modifier le texte »).
+  Future<bool> _commitLine(
+    TextBlockDto line,
+    String text, {
+    double? maxWidthPt,
+    double? dxPt,
+  }) async {
     final doc = _doc;
     if (doc == null) return false;
     if (!await _ensureEditAllowed()) return false;
@@ -1141,6 +1146,8 @@ class _ViewerPageState extends State<ViewerPage> {
         index: line.index,
         expected: line.text,
         newText: text,
+        maxWidthPt: maxWidthPt,
+        dxPt: dxPt,
       );
       if (!mounted) return false;
       if (report.replaced == 0) return false;
@@ -2339,7 +2346,7 @@ class _EditHint extends StatelessWidget {
 
   String get _hint => switch (tool) {
         StudioTool.selectEdit =>
-          'Modifier : cliquez sur un paragraphe ou une image · Entrée valide · Échap annule',
+          'Modifier : cliquez pour éditer · Poignées latérales = largeur · Entrée = à la ligne · Clic hors cadre ou Ctrl+Entrée = valider · Échap = annuler',
         StudioTool.addText =>
           'Texte riche : cliquez ou tracez un cadre sur la page · Ctrl+Entrée valide · Échap annule',
         StudioTool.highlight => 'Surligneur : glissez sur la zone à surligner',

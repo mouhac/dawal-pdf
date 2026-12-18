@@ -1059,7 +1059,7 @@ pub(crate) fn editable_layer(
 
         for (wi, (_idx, s, enc)) in encoded_words.iter().enumerate() {
             let natural: f32 = enc.widths.iter().sum::<f32>() / 1000.0 * size;
-            let tz = (100.0 * s.ink.width / natural).clamp(65.0, 145.0);
+            let tz = (100.0 * s.ink.width / natural).clamp(78.0, 118.0);
             let baseline = phrase_baseline;
             let display = Affine::new([1.0, 0.0, 0.0, -1.0, s.ink.x as f64, baseline as f64]);
             let m = (to_user * display).as_coeffs();
@@ -1079,16 +1079,13 @@ pub(crate) fn editable_layer(
                 hex(&enc.codes)
             ));
 
-            // Espace réelle uniquement vers le mot suivant DANS LA MÊME PHRASE.
-            if let Some((_, ns, _)) = encoded_words.get(wi + 1) {
+            // Espace réelle (avec le même Tz normal que le mot) vers le mot suivant DANS LA MÊME PHRASE.
+            // Le mot suivant a déjà son propre Tm exact : ne jamais étirer Tz sur l'espace, sinon une
+            // édition ultérieure ancrée sur cet espace hériterait d'un étirement horizontal aberrant.
+            if wi + 1 < encoded_words.len() {
                 let plan = if phrase_bold { &mut plans.bold } else { &mut plans.regular };
                 if let Some(space) = plan.encode(" ") {
-                    let gap = (ns.ink.x - (s.ink.x + s.ink.width)).max(0.05 * size);
-                    let sp_natural = space.widths[0] / 1000.0 * size;
-                    if sp_natural > 0.0 {
-                        let sp_tz = (100.0 * gap / sp_natural).clamp(15.0, 350.0);
-                        texts.push_str(&format!("{} Tz\n{} Tj\n", fmt(sp_tz as f64), hex(&space.codes)));
-                    }
+                    texts.push_str(&format!("{} Tj\n", hex(&space.codes)));
                 }
             }
         }

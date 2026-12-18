@@ -238,6 +238,8 @@ abstract class RustLibApi extends BaseApi {
     required int index,
     required String expected,
     required String newText,
+    double? maxWidthPt,
+    double? dxPt,
   });
 
   Future<void> crateApiDocumentDawalDocumentReplaceImage({
@@ -1567,6 +1569,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required int index,
     required String expected,
     required String newText,
+    double? maxWidthPt,
+    double? dxPt,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1580,6 +1584,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(index, serializer);
           sse_encode_String(expected, serializer);
           sse_encode_String(newText, serializer);
+          sse_encode_opt_box_autoadd_f_64(maxWidthPt, serializer);
+          sse_encode_opt_box_autoadd_f_64(dxPt, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1592,7 +1598,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiDocumentDawalDocumentReplaceBlockConstMeta,
-        argValues: [that, page, index, expected, newText],
+        argValues: [that, page, index, expected, newText, maxWidthPt, dxPt],
         apiImpl: this,
       ),
     );
@@ -1601,7 +1607,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiDocumentDawalDocumentReplaceBlockConstMeta =>
       const TaskConstMeta(
         debugName: "DawalDocument_replace_block",
-        argNames: ["that", "page", "index", "expected", "newText"],
+        argNames: [
+          "that",
+          "page",
+          "index",
+          "expected",
+          "newText",
+          "maxWidthPt",
+          "dxPt",
+        ],
       );
 
   @override
@@ -6015,19 +6029,23 @@ class DawalDocumentImpl extends RustOpaque implements DawalDocument {
   );
 
   /// Réécrit un paragraphe avec retour à la ligne automatique dans sa largeur d'origine
-  /// (`\n` = retour à la ligne forcé). Lignes en trop effacées, lignes en plus ajoutées
-  /// dessous avec le même interligne. Une seule étape d'annulation.
+  /// ou dans une largeur de cadre personnalisée (`max_width_pt` en points PDF, `dx_pt` si
+  /// la poignée gauche a été déplacée). `\n` = retour à la ligne forcé. Une seule étape d'annulation.
   Future<ReplaceReportDto> replaceBlock({
     required int page,
     required int index,
     required String expected,
     required String newText,
+    double? maxWidthPt,
+    double? dxPt,
   }) => RustLib.instance.api.crateApiDocumentDawalDocumentReplaceBlock(
     that: this,
     page: page,
     index: index,
     expected: expected,
     newText: newText,
+    maxWidthPt: maxWidthPt,
+    dxPt: dxPt,
   );
 
   /// Remplace une image par un fichier JPEG, PNG, WebP ou BMP (même place, même taille).

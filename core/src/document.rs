@@ -263,8 +263,23 @@ impl PdfDocument {
     /// Réécrit un paragraphe avec retour à la ligne automatique (outil « Modifier le
     /// texte »). `expected` est le texte du paragraphe tel qu'il était affiché.
     pub fn replace_block(&mut self, page: usize, index: usize, expected: &str, new_text: &str) -> Result<ReplaceReport> {
+        self.replace_block_in_box(page, index, expected, new_text, None, 0.0)
+    }
+
+    /// Réécrit un paragraphe en utilisant une largeur de cadre personnalisée (`max_width_pt`)
+    /// et/ou un décalage horizontal du bord gauche (`dx_pt`), en une seule étape d'annulation.
+    pub fn replace_block_in_box(
+        &mut self,
+        page: usize,
+        index: usize,
+        expected: &str,
+        new_text: &str,
+        max_width_pt: Option<f32>,
+        dx_pt: f32,
+    ) -> Result<ReplaceReport> {
         self.check_modify()?;
-        let (bytes, report) = crate::edit::replace_block(&self.data, page, index, expected, new_text)?;
+        let (bytes, report) =
+            crate::edit::replace_block_in_box(&self.data, page, index, expected, new_text, max_width_pt, dx_pt)?;
         if report.replaced > 0 {
             self.commit(bytes, "Modifier le texte")?;
         }

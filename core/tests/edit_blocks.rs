@@ -103,7 +103,42 @@ fn retour_a_la_ligne_explicite() {
         let blocks = doc.text_blocks(0).unwrap();
         let q = block(&blocks, "Contrat");
         assert_eq!(q.line_count, 2, "{f}");
-        assert_eq!(q.text, "Contrat de prestation EVA Services", "{f}");
+        assert_eq!(q.text, "Contrat de prestation\nEVA Services", "{f}");
         assert!(q.bold);
+    }
+}
+
+#[test]
+fn redimensionner_delimiteur_de_texte() {
+    for f in FILES {
+        let mut doc = PdfDocument::open(fixture(f)).unwrap();
+        let p = block(&doc.text_blocks(0).unwrap(), "Entre la").clone();
+        let orig_w = p.rect.width;
+        assert_eq!(p.line_count, 2, "{f}");
+
+        // Rétrécir le délimiteur sans changer le texte doit recalculer les retours à la ligne.
+        let r = doc
+            .replace_block_in_box(0, p.index, &p.text, &p.text, Some(orig_w * 0.52), 0.0)
+            .unwrap();
+        assert_eq!(r.replaced, 1, "{f}");
+        let narrow = block(&doc.text_blocks(0).unwrap(), "Entre la").clone();
+        assert!(narrow.line_count >= 3, "{f}: attendu >= 3 lignes après rétrécissement, eu {}", narrow.line_count);
+        assert!(narrow.rect.width <= orig_w * 0.62, "{f}: largeur attendue réduite, eu {}", narrow.rect.width);
+
+        // Annuler revient en 1 seule étape à l'état d'origine.
+        assert!(doc.undo().unwrap());
+        let restored = block(&doc.text_blocks(0).unwrap(), "Entre la").clone();
+        assert_eq!(restored.line_count, 2, "{f}");
+
+        // Déplacer la poignée gauche (dx_pt = -20) tout en élargissant d'un bloc d'une ligne.
+        let title = block(&doc.text_blocks(0).unwrap(), "Contrat").clone();
+        let orig_x = title.rect.x;
+        let r2 = doc
+            .replace_block_in_box(0, title.index, &title.text, "Contrat élargi à gauche", Some(320.0), -20.0)
+            .unwrap();
+        assert_eq!(r2.replaced, 1, "{f}");
+        let shifted = block(&doc.text_blocks(0).unwrap(), "Contrat élargi").clone();
+        assert!((shifted.rect.x - (orig_x - 20.0)).abs() < 2.0, "{f}: x={} attendu {}", shifted.rect.x, orig_x - 20.0);
+        assert_eq!(shifted.line_count, 1, "{f}");
     }
 }

@@ -198,13 +198,15 @@ abstract class DawalDocument implements RustOpaqueInterface {
   });
 
   /// Réécrit un paragraphe avec retour à la ligne automatique dans sa largeur d'origine
-  /// (`\n` = retour à la ligne forcé). Lignes en trop effacées, lignes en plus ajoutées
-  /// dessous avec le même interligne. Une seule étape d'annulation.
+  /// ou dans une largeur de cadre personnalisée (`max_width_pt` en points PDF, `dx_pt` si
+  /// la poignée gauche a été déplacée). `\n` = retour à la ligne forcé. Une seule étape d'annulation.
   Future<ReplaceReportDto> replaceBlock({
     required int page,
     required int index,
     required String expected,
     required String newText,
+    double? maxWidthPt,
+    double? dxPt,
   });
 
   /// Remplace une image par un fichier JPEG, PNG, WebP ou BMP (même place, même taille).

@@ -749,14 +749,67 @@ fn group_blocks(
     blocks
 }
 
-/// Texte d'un paragraphe : lignes jointes par une espace, sauf après un trait d'union de
-/// coupure (« exem- » + « ple » → « exemple »). Les URL coupées sur un tiret gardent le tiret.
+/// Détermine si le passage de `prev` à `cur` dans un paragraphe est un retour automatique
+/// de texte courant (à joindre par une espace) plutôt qu'un saut de ligne volontaire
+/// (champ « Clé: valeur », titre, fin de phrase, ligne courte).
+fn is_soft_wrap(prev: &RawLine, prev_text: &str, cur_text: &str, max_right: f64) -> bool {
+    let pt = prev_text.trim_end();
+    let ct = cur_text.trim_start();
+    if pt.is_empty() || ct.is_empty() {
+        return false;
+    }
+    if pt.ends_with(':') || pt.ends_with(';') {
+        return false;
+    }
+    // Lignes structurées « Clé: valeur » (ex. Impression: numérique / Format: Standard / Papier: Autocollant)
+    // gardent toujours leur saut de ligne pour éviter tout saut visuel à l'ouverture.
+    let cur_looks_like_label = ct.split_once(':').is_some_and(|(lhs, _)| lhs.chars().count() <= 24);
+    if cur_looks_like_label {
+        return false;
+    }
+    let prev_right = prev.end.to_vec2().dot(prev.dir);
+    let prev_left = prev.origin.to_vec2().dot(prev.dir);
+    let block_w = (max_right - prev_left).max(1.0);
+    let prev_w = (prev_right - prev_left).max(0.0);
+    if prev_w < block_w * 0.80 {
+        return false;
+    }
+    if ct.chars().next().is_some_and(char::is_lowercase) {
+        return true;
+    }
+    let all_caps = |s: &str| {
+        let mut letters = 0usize;
+        let mut upper = 0usize;
+        for c in s.chars().filter(|c| c.is_alphabetic()) {
+            letters += 1;
+            if c.is_uppercase() {
+                upper += 1;
+            }
+        }
+        letters >= 3 && upper == letters
+    };
+    if all_caps(pt) && all_caps(ct) {
+        return false;
+    }
+    let ends_sentence = pt.ends_with('.') || pt.ends_with('!') || pt.ends_with('?');
+    !ends_sentence && block_w >= prev.size * 18.0
+}
+
+/// Texte d'un paragraphe : joint par une espace uniquement les retours automatiques de
+/// texte courant (et recolle les traits d'union de coupure), tout en préservant les sauts
+/// de ligne volontaires (`\n`) des listes, fiches « Clé: valeur » et titres.
 fn block_text(lines: &[RawLine], block: &[usize]) -> String {
+    let max_right = block
+        .iter()
+        .map(|&i| lines[i].end.to_vec2().dot(lines[i].dir))
+        .fold(f64::MIN, f64::max);
     let mut out = String::new();
+    let mut prev_idx: Option<usize> = None;
+    let mut prev_text = String::new();
     for &i in block {
         let t = lines[i].text();
         if out.is_empty() {
-            out = t;
+            out = t.clone();
         } else if out.ends_with('-') && t.starts_with(char::is_lowercase) && out.len() > 1 {
             let last_tok = out.rsplit(char::is_whitespace).next().unwrap_or("");
             if last_tok.contains("://") || last_tok.contains("www.") || last_tok.contains('/') {
@@ -765,10 +818,15 @@ fn block_text(lines: &[RawLine], block: &[usize]) -> String {
                 out.pop();
                 out.push_str(&t);
             }
-        } else {
+        } else if prev_idx.is_some_and(|p| is_soft_wrap(&lines[p], &prev_text, &t, max_right)) {
             out.push(' ');
             out.push_str(&t);
+        } else {
+            out.push('\n');
+            out.push_str(&t);
         }
+        prev_idx = Some(i);
+        prev_text = t;
     }
     out
 }
@@ -826,9 +884,9 @@ pub fn text_blocks(data: &[u8], page: usize) -> Result<Vec<TextBlock>> {
     Ok(out)
 }
 
-/// Largeur (en em) de chaque caractère dans chaque police, mesurée sur les glyphes de la
-/// page (plus petite valeur vue : l'espacement des mots des lignes justifiées est exclu).
-fn measured_widths(segs: &[Segment]) -> HashMap<(Vec<u8>, char), f64> {
+/// Largeur (en em) de chaque caractère dans chaque police, mesurée sur les glyphes
+/// fournis (plus petite valeur vue : l'espacement des mots des lignes justifiées est exclu).
+fn measured_widths<'a>(segs: impl IntoIterator<Item = &'a Segment>) -> HashMap<(Vec<u8>, char), f64> {
     let mut out: HashMap<(Vec<u8>, char), f64> = HashMap::new();
     for s in segs {
         for (u, g) in s.units.iter().zip(&s.geo) {
@@ -867,11 +925,7 @@ fn wrap(text: &str, width_of: impl Fn(&str) -> f64, avail: impl Fn(usize) -> f64
 
 /// Remplace le texte du paragraphe `index` de la page `page` par `new_text`, avec retour à
 /// la ligne automatique dans la largeur du paragraphe d'origine (un paragraphe d'une seule
-/// ligne ne revient à la ligne que sur un `\n` explicite). Les lignes en trop sont
-/// effacées ; les lignes supplémentaires sont ajoutées en dessous avec le même interligne,
-/// la même police, la même taille et la même couleur. Seules les parties changées des
-/// lignes existantes sont réécrites. Une seule mise à jour incrémentale (donc une seule
-/// étape d'annulation).
+/// ligne ne revient à la ligne que sur un `\n` explicite).
 pub fn replace_block(
     data: &[u8],
     page: usize,
@@ -879,11 +933,30 @@ pub fn replace_block(
     expected: &str,
     new_text: &str,
 ) -> Result<(Vec<u8>, ReplaceReport)> {
+    replace_block_in_box(data, page, index, expected, new_text, None, 0.0)
+}
+
+/// Variante de [`replace_block`] acceptant une largeur de cadre personnalisée (`max_width_pt`,
+/// en points PDF affichés) et/ou un décalage horizontal du bord gauche (`dx_pt`, lorsque
+/// l'utilisateur étire la poignée gauche du délimiteur de texte).
+pub fn replace_block_in_box(
+    data: &[u8],
+    page: usize,
+    index: usize,
+    expected: &str,
+    new_text: &str,
+    max_width_pt: Option<f32>,
+    dx_pt: f32,
+) -> Result<(Vec<u8>, ReplaceReport)> {
     let doc = Document::load_mem(data)?;
     if doc.is_encrypted() {
         return Err(DawalError::Encrypted);
     }
     let page_id = page_id_at(&doc, page)?;
+    let pdf = Pdf::new(Arc::new(data.to_vec())).map_err(|_| DawalError::InvalidPdf)?;
+    let to_display: Affine = pdf.pages().get(page).map(|p| p.initial_transform(true).to_kurbo()).unwrap_or_default();
+    let display_scale = (to_display * Point::new(0.0, 1.0) - to_display * Point::ORIGIN).hypot().max(1e-6);
+
     let Some(prep) = prepare_page(&doc, page_id)? else {
         return Err(DawalError::Edit("contenu de la page illisible".into()));
     };
@@ -898,7 +971,8 @@ pub fn replace_block(
         .ok_or_else(|| DawalError::Edit("le paragraphe a changé depuis la sélection : réessayez".into()))?
         .clone();
     let new_text = new_text.replace("\r\n", "\n").replace(['\r', '\t'], " ");
-    if new_text == expected {
+    let shifted_left = dx_pt.abs() >= 0.5;
+    if new_text == expected && max_width_pt.is_none() && !shifted_left {
         return Ok((data.to_vec(), ReplaceReport::default()));
     }
 
@@ -906,18 +980,42 @@ pub fn replace_block(
     let last = &lines[*block.last().expect("bloc")];
     let seg = &prep.segs[dominant_seg(first, &prep.segs)];
     let info = &prep.fonts[&seg.font.name];
-    let widths = measured_widths(&prep.segs);
+    let block_seg_indices: std::collections::HashSet<usize> =
+        block.iter().flat_map(|&li| lines[li].map.iter().flatten().map(|(s, _)| *s)).collect();
+    let block_widths = measured_widths(block_seg_indices.iter().map(|&si| &prep.segs[si]));
+    let page_widths = measured_widths(prep.segs.iter());
     let size = first.size;
-    let width_of = |t: &str| -> f64 {
+    let th_est = if (0.70..=1.30).contains(&seg.th) { seg.th } else { 1.0 };
+    let raw_width_of = |t: &str| -> f64 {
         t.chars()
-            .map(|c| widths.get(&(seg.font.name.clone(), c)).copied().unwrap_or(info.fallback.width(c) as f64 / 1000.0) * size)
+            .map(|c| {
+                let key = (seg.font.name.clone(), c);
+                block_widths
+                    .get(&key)
+                    .copied()
+                    .or_else(|| page_widths.get(&key).copied().map(|w| w.max(info.fallback.width(c) as f64 / 1000.0 * th_est)))
+                    .unwrap_or(info.fallback.width(c) as f64 / 1000.0 * th_est)
+                    * size
+            })
             .sum()
     };
-    // Largeur disponible : jusqu'au bord droit du paragraphe d'origine.
+    // Calibre sur la largeur réelle mesurée de la première ligne (inclut l'espacement entre mots).
+    let first_real_w = (first.end - first.origin).dot(first.dir);
+    let first_raw_w = raw_width_of(&first.text());
+    let width_scale = if first_raw_w > 1.0 && first_real_w > 1.0 {
+        (first_real_w / first_raw_w).clamp(0.95, 1.35)
+    } else {
+        1.0
+    };
+    let width_of = |t: &str| -> f64 { raw_width_of(t) * width_scale };
+    // Largeur disponible : cadre personnalisé si redimensionné, sinon bord droit d'origine.
     let right = block.iter().map(|&i| lines[i].end.to_vec2().dot(first.dir)).fold(f64::MIN, f64::max);
     let start_of = |k: usize| lines[block[k]].origin.to_vec2().dot(first.dir);
     let body_start = lines[block[1.min(block.len() - 1)]].origin.to_vec2().dot(first.dir);
-    let wrapped: Vec<String> = if block.len() == 1 {
+    let wrapped: Vec<String> = if let Some(custom_w_pt) = max_width_pt {
+        let custom_w = ((custom_w_pt as f64) / display_scale).max(size * 2.0);
+        wrap(&new_text, &width_of, |_| custom_w + size * 0.05)
+    } else if block.len() == 1 {
         new_text.split('\n').map(str::to_string).collect()
     } else {
         // Petite tolérance : la ligne la plus large d'origine doit tenir.
@@ -927,44 +1025,84 @@ pub fn replace_block(
         })
     };
 
-    // Lignes existantes : réécrites (partie changée seulement) ou effacées.
-    let mut edits = Vec::new();
-    for (k, &li) in block.iter().enumerate() {
-        let line = &lines[li];
-        let shown = line.text().chars().count();
-        let mut new: Vec<char> = wrapped.get(k).map(|t| t.chars().collect()).unwrap_or_default();
-        if k < wrapped.len() {
-            new.extend_from_slice(&line.chars[shown..]);
-        }
-        if let Some((a, b, text)) = changed_span(&line.chars, &line.map, &new)
-            && let (Some(from), Some(to)) = (line.map[a], line.map[b - 1])
-        {
-            edits.push(Edit { from, to, text });
-        }
-    }
-    edits.sort_by_key(|e| e.from);
-
-    // Lignes supplémentaires, sous la dernière, alignées sur le corps du paragraphe.
     let leading = if block.len() > 1 { (first.origin - lines[block[1]].origin).dot(first.up()) } else { size * 1.2 };
     let last_seg = &prep.segs[dominant_seg(last, &prep.segs)];
     let color = colors.get(&last_seg.op_index).copied().unwrap_or(0);
-    let linear = {
-        let c = last_seg.matrix.as_coeffs();
-        Affine::new([c[0], c[1], c[2], c[3], 0.0, 0.0])
-    };
+    let safe_th = |th: f64| if (0.70..=1.30).contains(&th) { th } else { 1.0 };
+
+    let mut edits = Vec::new();
     let mut extra = Vec::new();
-    for (n, text) in wrapped.iter().enumerate().skip(block.len()) {
-        let down = leading * (n + 1 - block.len()) as f64;
-        let along = body_start - last.origin.to_vec2().dot(first.dir);
-        let p = last.origin - last.up() * down + last.dir * along;
-        extra.push(NewText {
-            font: last_seg.font.clone(),
-            matrix: Affine::translate(p.to_vec2()) * linear,
-            th: last_seg.th,
-            color,
-            text: text.clone(),
-        });
+
+    if shifted_left {
+        // Poignée gauche déplacée : on efface les anciennes lignes et on réécrit le bloc
+        // aligné sur la nouvelle marge gauche en une seule étape atomique.
+        let to_user = to_display.inverse();
+        let delta_user = (to_user * Point::new(dx_pt as f64, 0.0)) - (to_user * Point::ORIGIN);
+        for &li in &block {
+            let line = &lines[li];
+            let first_m = line.map.iter().flatten().next().copied();
+            let last_m = line.map.iter().rev().flatten().next().copied();
+            if let (Some(from), Some(to)) = (first_m, last_m) {
+                edits.push(Edit { from, to, text: String::new() });
+            }
+        }
+        let linear = {
+            let c = seg.matrix.as_coeffs();
+            Affine::new([c[0], c[1], c[2], c[3], 0.0, 0.0])
+        };
+        let th = safe_th(seg.th);
+        for (k, text) in wrapped.iter().enumerate() {
+            if text.is_empty() {
+                continue;
+            }
+            let p = first.origin + delta_user - first.up() * (leading * k as f64);
+            extra.push(NewText {
+                font: seg.font.clone(),
+                matrix: Affine::translate(p.to_vec2()) * linear,
+                th,
+                color,
+                text: text.clone(),
+            });
+        }
+    } else {
+        // Lignes existantes : réécrites (partie changée seulement) ou effacées.
+        for (k, &li) in block.iter().enumerate() {
+            let line = &lines[li];
+            let shown = line.text().chars().count();
+            let mut new: Vec<char> = wrapped.get(k).map(|t| t.chars().collect()).unwrap_or_default();
+            if k < wrapped.len() {
+                new.extend_from_slice(&line.chars[shown..]);
+            }
+            if let Some((a, b, text)) = changed_span(&line.chars, &line.map, &new)
+                && let (Some(from), Some(to)) = (line.map[a], line.map[b - 1])
+            {
+                edits.push(Edit { from, to, text });
+            }
+        }
+        // Lignes supplémentaires, sous la dernière, alignées sur le corps du paragraphe.
+        let linear = {
+            let c = last_seg.matrix.as_coeffs();
+            Affine::new([c[0], c[1], c[2], c[3], 0.0, 0.0])
+        };
+        let th = safe_th(last_seg.th);
+        for (n, text) in wrapped.iter().enumerate().skip(block.len()) {
+            let down = leading * (n + 1 - block.len()) as f64;
+            let along = body_start - last.origin.to_vec2().dot(first.dir);
+            let p = last.origin - last.up() * down + last.dir * along;
+            extra.push(NewText {
+                font: last_seg.font.clone(),
+                matrix: Affine::translate(p.to_vec2()) * linear,
+                th,
+                color,
+                text: text.clone(),
+            });
+        }
     }
+
+    if edits.is_empty() && extra.is_empty() {
+        return Ok((data.to_vec(), ReplaceReport::default()));
+    }
+    edits.sort_by_key(|e| e.from);
 
     let scope: std::collections::HashSet<usize> =
         block.iter().flat_map(|&i| lines[i].map.iter().flatten().map(|(s, _)| *s)).collect();

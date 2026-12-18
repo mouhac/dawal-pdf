@@ -33,7 +33,12 @@ class TextEditLayer extends StatefulWidget {
   final double pxPerPt;
   final int revision;
 
-  final Future<bool> Function(TextBlockDto block, String newText) onCommit;
+  final Future<bool> Function(
+    TextBlockDto block,
+    String newText, {
+    double? maxWidthPt,
+    double? dxPt,
+  }) onCommit;
   final Future<void> Function(TextBlockDto block, double dxPt, double dyPt) onMove;
   final Future<void> Function(TextBlockDto block) onDelete;
   final void Function(TextBlockDto? block, String currentText) onSelectionChanged;
@@ -48,6 +53,11 @@ class _TextEditLayerState extends State<TextEditLayer> {
   int? _hover;
   TextBlockDto? _editing;
   Offset? _dragDeltaPx;
+  double? _customLeftPx;
+  double? _customWidthPx;
+  bool _resizing = false;
+  double _lastPageW = 800.0;
+  String _lastText = '';
   bool _busy = false;
   final _controller = TextEditingController();
   final _focus = FocusNode();
@@ -66,12 +76,19 @@ class _TextEditLayerState extends State<TextEditLayer> {
       if (_editing != null) {
         _editing = null;
         _dragDeltaPx = null;
+        _customLeftPx = null;
+        _customWidthPx = null;
+        _resizing = false;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) widget.onSelectionChanged(null, '');
         });
       }
       _hover = null;
       _load();
+    } else if (old.pxPerPt != widget.pxPerPt && old.pxPerPt > 0) {
+      final ratio = widget.pxPerPt / old.pxPerPt;
+      if (_customLeftPx != null) _customLeftPx = _customLeftPx! * ratio;
+      if (_customWidthPx != null) _customWidthPx = _customWidthPx! * ratio;
     }
   }
 
@@ -84,8 +101,13 @@ class _TextEditLayerState extends State<TextEditLayer> {
   }
 
   void _notifySelection() {
-    if (_editing != null) {
-      widget.onSelectionChanged(_editing, _controller.text);
+    final editing = _editing;
+    if (editing != null) {
+      widget.onSelectionChanged(editing, _controller.text);
+      if (editing.lineCount == 1 && _customWidthPx == null && _controller.text != _lastText) {
+        _lastText = _controller.text;
+        if (mounted) setState(() {});
+      }
     }
   }
 
@@ -113,6 +135,10 @@ class _TextEditLayerState extends State<TextEditLayer> {
     setState(() {
       _editing = line;
       _dragDeltaPx = null;
+      _customLeftPx = null;
+      _customWidthPx = null;
+      _resizing = false;
+      _lastText = line.text;
       _controller.text = line.text;
       _controller.selection = TextSelection.collapsed(offset: line.text.length);
     });
@@ -124,26 +150,23 @@ class _TextEditLayerState extends State<TextEditLayer> {
     setState(() {
       _editing = null;
       _dragDeltaPx = null;
+      _customLeftPx = null;
+      _customWidthPx = null;
+      _resizing = false;
     });
     widget.onSelectionChanged(null, '');
-  }
-
-  void _insertNewline() {
-    final sel = _controller.selection;
-    final text = _controller.text;
-    final start = sel.isValid ? sel.start : text.length;
-    final end = sel.isValid ? sel.end : text.length;
-    _controller.value = TextEditingValue(
-      text: text.replaceRange(start, end, '\n'),
-      selection: TextSelection.collapsed(offset: start + 1),
-    );
   }
 
   Future<void> _commit() async {
     final line = _editing;
     if (line == null || _busy) return;
     final text = _controller.text;
-    if (text == line.text) {
+    final resized = _customWidthPx != null;
+    final baseLeft = (_rectOf(line).left - 2.0).clamp(0.0, math.max(0.0, _lastPageW - 36.0)).toDouble();
+    final dxPt = _customLeftPx != null ? ((_customLeftPx! - baseLeft) / widget.pxPerPt) : 0.0;
+    final double? maxWidthPt =
+        resized ? ((_customWidthPx! - 4.0).clamp(24.0, _lastPageW) / widget.pxPerPt) : null;
+    if (text == line.text && !resized && dxPt.abs() < 0.5) {
       _cancel();
       return;
     }
@@ -152,7 +175,12 @@ class _TextEditLayerState extends State<TextEditLayer> {
       if (text.trim().isEmpty) {
         await widget.onDelete(line);
       } else {
-        await widget.onCommit(line, text);
+        await widget.onCommit(
+          line,
+          text,
+          maxWidthPt: maxWidthPt,
+          dxPt: dxPt.abs() >= 0.5 ? dxPt : null,
+        );
       }
     } finally {
       if (mounted) {
@@ -160,6 +188,9 @@ class _TextEditLayerState extends State<TextEditLayer> {
           _busy = false;
           _editing = null;
           _dragDeltaPx = null;
+          _customLeftPx = null;
+          _customWidthPx = null;
+          _resizing = false;
         });
         widget.onSelectionChanged(null, '');
       }
@@ -178,6 +209,9 @@ class _TextEditLayerState extends State<TextEditLayer> {
           _busy = false;
           _editing = null;
           _dragDeltaPx = null;
+          _customLeftPx = null;
+          _customWidthPx = null;
+          _resizing = false;
         });
         widget.onSelectionChanged(null, '');
       }
@@ -201,10 +235,26 @@ class _TextEditLayerState extends State<TextEditLayer> {
           _busy = false;
           _editing = null;
           _dragDeltaPx = null;
+          _customLeftPx = null;
+          _customWidthPx = null;
+          _resizing = false;
         });
         widget.onSelectionChanged(null, '');
       }
     }
+  }
+
+  double _measureMaxLineWidthPx(String text, TextStyle style) {
+    var maxW = 0.0;
+    for (final part in text.split('\n')) {
+      final tp = TextPainter(
+        text: TextSpan(text: part.isEmpty ? ' ' : part, style: style),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      if (tp.width > maxW) maxW = tp.width;
+    }
+    return maxW;
   }
 
   Rect _rectOf(TextBlockDto l) {
@@ -288,20 +338,35 @@ class _TextEditLayerState extends State<TextEditLayer> {
   }
 
   List<Widget> _editorWidgets(BuildContext context, TextBlockDto line, double pageW, double pageH) {
+    _lastPageW = pageW;
+    const padH = 2.0;
+    const padV = 1.0;
+    const handleHit = 14.0;
+    const handleHalf = handleHit / 2;
+    const minBoxW = 36.0;
+
     final base = _rectOf(line);
     final delta = _dragDeltaPx ?? Offset.zero;
     final r = base.shift(delta);
     final style = _styleOf(line);
     final multi = line.lineCount > 1;
-    final desiredWidth = multi
-        ? r.width + style.fontSize! * 0.8
-        : math.max(120.0, r.width + style.fontSize! * 4.5);
-    final editorLeft = (r.left - 4).clamp(0.0, math.max(0.0, pageW - 120.0)).toDouble();
-    final editorWidth = desiredWidth.clamp(80.0, math.max(80.0, pageW - editorLeft + 16.0)).toDouble();
-    final lineHeight = line.lineCount > 1 ? (line.leading / line.fontSize).clamp(1.0, 2.5) : 1.15;
+    final lineHeight = multi ? (line.leading / line.fontSize).clamp(1.0, 2.2) : 1.18;
     final editStyle = style.copyWith(height: lineHeight);
-    final toolbarLeft = (r.left - 4).clamp(4.0, math.max(4.0, pageW - 216.0)).toDouble();
-    final toolbarTop = r.top >= 44 ? r.top - 42 : math.min(r.bottom + 8, math.max(4.0, pageH - 40.0));
+    final strut = StrutStyle(fontSize: style.fontSize, height: lineHeight, forceStrutHeight: true);
+
+    final baseLeft = (r.left - padH).clamp(0.0, math.max(0.0, pageW - minBoxW)).toDouble();
+    final double defaultWidth = multi
+        ? r.width + padH * 2 + style.fontSize! * 0.40
+        : math.max(
+            r.width + padH * 2 + style.fontSize! * 0.65,
+            _measureMaxLineWidthPx(_controller.text, editStyle) + padH * 2 + style.fontSize! * 0.9,
+          );
+    final editorLeft = (_customLeftPx ?? baseLeft).clamp(0.0, math.max(0.0, pageW - minBoxW)).toDouble();
+    final maxAllowedW = math.max(minBoxW, pageW - editorLeft + 8.0);
+    final editorWidth = (_customWidthPx ?? defaultWidth).clamp(minBoxW, maxAllowedW).toDouble();
+
+    final toolbarLeft = editorLeft.clamp(4.0, math.max(4.0, pageW - 216.0)).toDouble();
+    final toolbarTop = r.top >= 44 ? r.top - 40 : math.min(r.bottom + 8, math.max(4.0, pageH - 40.0));
 
     // Contraste automatique : si le texte est clair (ex. blanc sur bandeau noir TOTAL TTC),
     // on affiche un fond sombre pour qu'il reste parfaitement lisible pendant la saisie.
@@ -311,66 +376,150 @@ class _TextEditLayerState extends State<TextEditLayer> {
     final textLum = 0.299 * cr + 0.587 * cg + 0.114 * cb;
     final isLightText = textLum > 175;
     final editorBg = isLightText
-        ? const Color(0xFF14141A).withValues(alpha: _dragDeltaPx == null ? 0.96 : 0.85)
-        : Colors.white.withValues(alpha: _dragDeltaPx == null ? 0.96 : 0.85);
+        ? const Color(0xFF14141A).withValues(alpha: _dragDeltaPx == null ? 0.98 : 0.85)
+        : Colors.white.withValues(alpha: _dragDeltaPx == null ? 0.98 : 0.85);
 
-    return [
-      Positioned(
-        left: editorLeft,
-        top: r.top - 4,
-        width: editorWidth,
-        child: TapRegion(
-          groupId: dawalTextEditTapGroup,
-          onTapOutside: (_) {
-            if (_editing != null && !_busy && _dragDeltaPx == null) {
-              _commit();
-            }
-          },
-          child: CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.escape): _cancel,
-              const SingleActivator(LogicalKeyboardKey.enter, shift: true): _insertNewline,
-              const SingleActivator(LogicalKeyboardKey.enter): _commit,
-              const SingleActivator(LogicalKeyboardKey.numpadEnter): _commit,
+    Widget sideHandle({required bool isLeft}) {
+      return Tooltip(
+        message: 'Glisser pour allonger ou rétrécir le cadre de texte',
+        waitDuration: const Duration(milliseconds: 700),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.resizeLeftRight,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanStart: (_) {
+              setState(() {
+                _resizing = true;
+                _customLeftPx ??= editorLeft;
+                _customWidthPx ??= editorWidth;
+              });
             },
-            child: Material(
-              color: editorBg,
-              elevation: 3,
-              shadowColor: const Color(0xFF1473E6).withValues(alpha: 0.35),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(3),
-                side: const BorderSide(color: Color(0xFF1473E6), width: 1.8),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _controller,
-                        focusNode: _focus,
-                        enabled: !_busy,
-                        style: editStyle,
-                        minLines: line.lineCount,
-                        maxLines: null,
-                        keyboardType: TextInputType.text,
-                        textInputAction: TextInputAction.done,
-                        cursorColor: isLightText ? Colors.white : const Color(0xFF1473E6),
-                        cursorHeight: style.fontSize! * 1.1,
-                        decoration: const InputDecoration.collapsed(hintText: ''),
-                        textAlignVertical: TextAlignVertical.center,
-                        onSubmitted: (_) => _commit(),
-                      ),
+            onPanUpdate: (d) {
+              setState(() {
+                final curLeft = _customLeftPx ?? editorLeft;
+                final curW = _customWidthPx ?? editorWidth;
+                if (isLeft) {
+                  final rightEdge = curLeft + curW;
+                  final newLeft = (curLeft + d.delta.dx).clamp(0.0, rightEdge - minBoxW).toDouble();
+                  _customLeftPx = newLeft;
+                  _customWidthPx = rightEdge - newLeft;
+                } else {
+                  final newW = (curW + d.delta.dx).clamp(minBoxW, math.max(minBoxW, pageW - curLeft + 8.0)).toDouble();
+                  _customWidthPx = newW;
+                }
+              });
+            },
+            onPanEnd: (_) {
+              setState(() => _resizing = false);
+              _focus.requestFocus();
+            },
+            onPanCancel: () {
+              setState(() => _resizing = false);
+            },
+            child: Center(
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFF1473E6), width: 1.6),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.22),
+                      blurRadius: 2,
+                      offset: const Offset(0, 1),
                     ),
-                    if (_busy)
-                      const Padding(
-                        padding: EdgeInsets.only(left: 4),
-                        child: SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
-                      ),
                   ],
                 ),
               ),
             ),
+          ),
+        ),
+      );
+    }
+
+    return [
+      Positioned(
+        left: editorLeft - handleHalf,
+        top: r.top - padV - 1,
+        width: editorWidth + handleHit,
+        child: TapRegion(
+          groupId: dawalTextEditTapGroup,
+          onTapOutside: (_) {
+            if (_editing != null && !_busy && _dragDeltaPx == null && !_resizing) {
+              _commit();
+            }
+          },
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: handleHalf),
+                child: CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.escape): _cancel,
+                    const SingleActivator(LogicalKeyboardKey.enter, control: true): _commit,
+                    const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true): _commit,
+                  },
+                  child: Material(
+                    color: editorBg,
+                    elevation: 0,
+                    shape: const RoundedRectangleBorder(
+                      side: BorderSide(color: Color(0xFF1473E6), width: 1.35),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: padH, vertical: padV),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _controller,
+                              focusNode: _focus,
+                              enabled: !_busy,
+                              style: editStyle,
+                              strutStyle: strut,
+                              minLines: line.lineCount,
+                              maxLines: null,
+                              keyboardType: TextInputType.multiline,
+                              textInputAction: TextInputAction.newline,
+                              cursorColor: isLightText ? Colors.white : const Color(0xFF1473E6),
+                              cursorHeight: style.fontSize! * 1.05,
+                              decoration: const InputDecoration.collapsed(hintText: ''),
+                            ),
+                          ),
+                          if (_busy)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 4, top: 2),
+                              child: SizedBox.square(
+                                dimension: 12,
+                                child: CircularProgressIndicator(strokeWidth: 1.5),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              // Poignée gauche du délimiteur de texte (style Adobe Acrobat Pro)
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: handleHit,
+                child: sideHandle(isLeft: true),
+              ),
+              // Poignée droite du délimiteur de texte (style Adobe Acrobat Pro)
+              Positioned(
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: handleHit,
+                child: sideHandle(isLeft: false),
+              ),
+            ],
           ),
         ),
       ),
@@ -410,7 +559,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
                 ),
                 const SizedBox(width: 2, height: 18, child: VerticalDivider(width: 1)),
                 IconButton(
-                  tooltip: 'Valider (Entrée)',
+                  tooltip: 'Valider (Ctrl+Entrée ou clic hors cadre)',
                   visualDensity: VisualDensity.compact,
                   iconSize: 16,
                   color: const Color(0xFF16A34A),

@@ -1660,6 +1660,8 @@ fn wire__crate__api__document__DawalDocument_replace_block_impl(
             let api_index = <u32>::sse_decode(&mut deserializer);
             let api_expected = <String>::sse_decode(&mut deserializer);
             let api_new_text = <String>::sse_decode(&mut deserializer);
+            let api_max_width_pt = <Option<f64>>::sse_decode(&mut deserializer);
+            let api_dx_pt = <Option<f64>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -1684,6 +1686,8 @@ fn wire__crate__api__document__DawalDocument_replace_block_impl(
                             api_index,
                             api_expected,
                             api_new_text,
+                            api_max_width_pt,
+                            api_dx_pt,
                         )?;
                         std::result::Result::Ok(output_ok)
                     })(),
