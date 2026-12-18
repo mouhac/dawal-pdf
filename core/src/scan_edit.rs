@@ -68,6 +68,244 @@ fn color_dist_u8(a: [u8; 3], b: [u8; 3]) -> i64 {
         .max((a[2] as i64 - b[2] as i64).abs())
 }
 
+/// Classe un pixel saturé dans l'un des 6 secteurs de teinte (rouge, jaune, vert, cyan, bleu, magenta).
+fn hue_bucket(p: [u8; 3]) -> Option<usize> {
+    let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    if d < 55.0 {
+        return None;
+    }
+    let mut h = if (max - r).abs() < 1e-3 {
+        60.0 * (((g - b) / d) % 6.0)
+    } else if (max - g).abs() < 1e-3 {
+        60.0 * (((b - r) / d) + 2.0)
+    } else {
+        60.0 * (((r - g) / d) + 4.0)
+    };
+    if h < 0.0 {
+        h += 360.0;
+    }
+    // Décalage de +30° pour centrer les 6 couleurs primaires/secondaires (0°, 60°, …, 300°)
+    // au milieu de leur secteur et éviter qu'un texte monochrome rouge/bleu bruité en JPEG
+    // ne chevauche deux secteurs voisins.
+    Some((((h + 30.0) / 60.0).floor() as usize) % 6)
+}
+
+/// Vrai si les pixels d'encre contiennent au moins 2 teintes saturées distinctes
+/// (signature typique d'un logo multicolore, ex. « COM » jaune/magenta/bleu ou roue chromatique).
+fn is_multicolor_ink(ink: &[[u8; 3]]) -> bool {
+    if ink.len() < 20 {
+        return false;
+    }
+    let mut buckets = [0usize; 6];
+    for &p in ink {
+        if let Some(b) = hue_bucket(p) {
+            buckets[b] += 1;
+        }
+    }
+    // Un logo multicolore a au moins 2 teintes bien présentes (>= 2% de l'encre et >= 12 px),
+    // ou au moins 3 teintes présentes même en petite proportion (ex. icône CMJN dans une lettre).
+    let strong_min = (ink.len() / 50).max(12);
+    let strong = buckets.iter().filter(|&&c| c >= strong_min).count();
+    let minor = buckets.iter().filter(|&&c| c >= 6).count();
+    strong >= 2 || minor >= 3
+}
+
+/// Vrai si le fond autour/dans le cadre est trop hétérogène (photo, dégradé, tampon complexe)
+/// pour être recouvert proprement par un rectangle de couleur unie.
+fn has_non_uniform_background(
+    px: &PagePixels,
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
+    bg_pixels: &[[u8; 3]],
+    inverted: bool,
+    thresh: i64,
+) -> bool {
+    if bg_pixels.len() < 12 {
+        return false;
+    }
+    let spread = |ch: usize| -> i64 {
+        let mut vals: Vec<u8> = bg_pixels.iter().map(|p| p[ch]).collect();
+        vals.sort_unstable();
+        let lo = vals[vals.len() * 15 / 100] as i64;
+        let hi = vals[(vals.len() * 85 / 100).min(vals.len() - 1)] as i64;
+        hi - lo
+    };
+    if spread(0).max(spread(1)).max(spread(2)) > 42 {
+        return true;
+    }
+    // Détection de dégradé doux (gauche vs droite ou haut vs bas) sur fond coloré :
+    // un bandeau uni (blanc, noir, gris, bleu plat) a une différence ~0 ; un dégradé dépasse ~18.
+    let (w, h) = (px.width as i64, px.height as i64);
+    let is_bg = |p: [u8; 3]| -> bool {
+        let l = lum_u8(p);
+        if inverted { l < thresh } else { l >= thresh }
+    };
+    let med_region = |rx0: i64, ry0: i64, rx1: i64, ry1: i64| -> Option<[u8; 3]> {
+        let mut samples: Vec<[u8; 3]> = Vec::new();
+        for y in ry0.clamp(0, h)..ry1.clamp(0, h) {
+            for x in rx0.clamp(0, w)..rx1.clamp(0, w) {
+                let i = ((y * w + x) * 4) as usize;
+                let p = [px.rgba[i], px.rgba[i + 1], px.rgba[i + 2]];
+                if is_bg(p) {
+                    samples.push(p);
+                }
+            }
+        }
+        if samples.len() < 6 {
+            return None;
+        }
+        let mut med = [0u8; 3];
+        for ch in 0..3 {
+            let mut v: Vec<u8> = samples.iter().map(|p| p[ch]).collect();
+            v.sort_unstable();
+            med[ch] = v[v.len() / 2];
+        }
+        Some(med)
+    };
+    let mid_x = (x0 + x1) / 2;
+    let mid_y = (y0 + y1) / 2;
+    if let (Some(left), Some(right)) = (med_region(x0, y0, mid_x, y1), med_region(mid_x, y0, x1, y1)) {
+        if (chroma_u8(left) > 25 || chroma_u8(right) > 25) && color_dist_u8(left, right) > 16 {
+            return true;
+        }
+    }
+    if let (Some(top), Some(bot)) = (med_region(x0, y0, x1, mid_y), med_region(x0, mid_y, x1, y1)) {
+        if (chroma_u8(top) > 25 || chroma_u8(bot) > 25) && color_dist_u8(top, bot) > 16 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Vrai si un mot d'affichage (grande taille) est collé à un emblème graphique coloré
+/// d'une couleur différente de son encre et de son fond (ex. pétales colorés d'un logo).
+fn touches_colored_logo_emblem(
+    px: &PagePixels,
+    ix0: i64,
+    iy0: i64,
+    ix1: i64,
+    iy1: i64,
+    fg: [u8; 3],
+    bg: [u8; 3],
+) -> bool {
+    let (w, h) = (px.width as i64, px.height as i64);
+    let ink_h = (iy1 - iy0).max(1);
+    let pad = (ink_h as f32 * 0.55).round() as i64;
+    let sx0 = (ix0 - pad).clamp(0, w.saturating_sub(1));
+    let sy0 = (iy0 - pad).clamp(0, h.saturating_sub(1));
+    let sx1 = (ix1 + pad).clamp(sx0, w);
+    let sy1 = (iy1 + pad).clamp(sy0, h);
+    let mut colored = 0usize;
+    let mut buckets = [0usize; 6];
+    let step = (ink_h / 24).max(1);
+    let mut y = sy0;
+    while y < sy1 {
+        let mut x = sx0;
+        while x < sx1 {
+            // Uniquement dans la couronne autour du mot (pas à l'intérieur du mot lui-même).
+            if !(x >= ix0 && x < ix1 && y >= iy0 && y < iy1) {
+                let i = ((y * w + x) * 4) as usize;
+                let p = [px.rgba[i], px.rgba[i + 1], px.rgba[i + 2]];
+                if chroma_u8(p) > 65 && color_dist_u8(p, bg) > 60 && color_dist_u8(p, fg) > 60 {
+                    colored += 1;
+                    if let Some(b) = hue_bucket(p) {
+                        buckets[b] += 1;
+                    }
+                }
+            }
+            x += step;
+        }
+        y += step;
+    }
+    let distinct_hues = buckets.iter().filter(|&&c| c >= 6).count();
+    colored >= 35 || distinct_hues >= 2
+}
+
+/// Vrai si de l'encre non reconnue par l'OCR continue immédiatement le mot à gauche ou à droite
+/// (fragment partiel de mot, ex. « NICATION » alors que « COMMU » touche juste à gauche).
+fn has_adjacent_unclaimed_word_ink(
+    px: &PagePixels,
+    words: &[OcrWord],
+    word_idx: usize,
+    ix0: i64,
+    iy0: i64,
+    ix1: i64,
+    iy1: i64,
+    bg: [u8; 3],
+    inverted: bool,
+    thresh: i64,
+) -> bool {
+    let (w, _h) = (px.width as i64, px.height as i64);
+    let ink_h = (iy1 - iy0).max(4);
+    let strip_w = ((ink_h as f32 * 0.90).round() as i64).clamp(6, 36);
+    let check_side = |sx0: i64, sx1: i64, is_left: bool| -> bool {
+        let sx0 = sx0.clamp(0, w);
+        let sx1 = sx1.clamp(sx0, w);
+        if sx1 - sx0 < 3 {
+            return false;
+        }
+        // Si un autre mot OCR couvre déjà ce côté sur la même ligne, ce n'est pas un fragment orphelin.
+        let fx0 = sx0 as f32;
+        let fx1 = sx1 as f32;
+        let fy0 = iy0 as f32;
+        let fy1 = iy1 as f32;
+        let covered_by_other = words.iter().enumerate().any(|(j, o)| {
+            if j == word_idx {
+                return false;
+            }
+            let ox1 = o.rect.x + o.rect.width;
+            let oy1 = o.rect.y + o.rect.height;
+            o.rect.x < fx1 && ox1 > fx0 && o.rect.y < fy1 && oy1 > fy0
+        });
+        if covered_by_other {
+            return false;
+        }
+        // Compte les colonnes et pixels contenant de l'encre dans la bande verticale du mot,
+        // en excluant les filets verticaux pleins (bordures de tableau) et les taches isolées.
+        let mut ink_cols = 0usize;
+        let mut ink_pixels = 0usize;
+        let mut touching_edge = false;
+        let y_mid_0 = iy0 + ink_h / 6;
+        let y_mid_1 = (iy1 - ink_h / 6).max(y_mid_0 + 1);
+        let edge_tol = ((ink_h as f32 * 0.45).round() as i64).clamp(4, 14);
+        for x in sx0..sx1 {
+            let mut hits = 0usize;
+            for y in y_mid_0..y_mid_1 {
+                let i = ((y * w + x) * 4) as usize;
+                let p = [px.rgba[i], px.rgba[i + 1], px.rgba[i + 2]];
+                let l = lum_u8(p);
+                let is_ink = if inverted {
+                    l > thresh
+                } else {
+                    l < thresh || color_dist_u8(p, bg) > 95
+                };
+                if is_ink {
+                    hits += 1;
+                }
+            }
+            // Une vraie lettre occupe 1 à 90% de la hauteur (pas un filet vertical plein de bordure).
+            let span = (y_mid_1 - y_mid_0) as usize;
+            if hits > 0 && hits * 100 < span * 95 {
+                ink_cols += 1;
+                ink_pixels += hits;
+                let near_word = if is_left { (sx1 - x) <= edge_tol } else { (x - sx0) <= edge_tol };
+                if near_word {
+                    touching_edge = true;
+                }
+            }
+        }
+        // Lettre(s) non reconnue(s) (même à traits fins comme « U » dans « COMMU ») collée(s) au mot.
+        touching_edge && ink_cols >= 3 && ink_pixels >= (ink_h as usize / 2).max(6)
+    };
+
+    check_side(ix0 - strip_w - 1, ix0 - 1, true) || check_side(ix1 + 1, ix1 + strip_w + 1, false)
+}
+
 #[inline]
 fn rgb_close(a: [f32; 3], b: [f32; 3], tol: f32) -> bool {
     (a[0] - b[0]).abs() <= tol && (a[1] - b[1]).abs() <= tol && (a[2] - b[2]).abs() <= tol
@@ -90,7 +328,7 @@ pub(crate) fn word_styles(px: &PagePixels, words: &[OcrWord]) -> Vec<WordAnalysi
         *line_counts.entry(wd.line).or_default() += 1;
     }
 
-    words
+    let mut results: Vec<WordAnalysis> = words
         .iter()
         .enumerate()
         .map(|(idx, word)| {
@@ -205,14 +443,15 @@ pub(crate) fn word_styles(px: &PagePixels, words: &[OcrWord]) -> Vec<WordAnalysi
             let inverted = (dark_edges >= 2 && dark_in > light_in)
                 || (outer_l < thresh && dark_in * 100 >= inside.len() * 52);
 
-            // Couleur du fond.
-            let bg = if inverted {
+            // Couleur du fond et vérification d'uniformité (ne pas repeindre sur photo/dégradé).
+            let (bg, bg_pixels) = if inverted {
                 let mut darks: Vec<[u8; 3]> = inside.iter().copied().filter(|p| lum_u8(*p) < thresh).collect();
                 if darks.is_empty() {
                     return WordAnalysis::FallbackInvisible;
                 }
                 darks.sort_by_key(|p| lum_u8(*p));
-                darks[darks.len() / 2]
+                let med = darks[darks.len() / 2];
+                (med, darks)
             } else {
                 let mut lights: Vec<[u8; 3]> = outer_border.iter().copied().filter(|p| lum_u8(*p) >= thresh).collect();
                 if lights.is_empty() {
@@ -222,8 +461,12 @@ pub(crate) fn word_styles(px: &PagePixels, words: &[OcrWord]) -> Vec<WordAnalysi
                     return WordAnalysis::FallbackInvisible;
                 }
                 lights.sort_by_key(|p| lum_u8(*p));
-                lights[lights.len() / 2]
+                let med = lights[lights.len() / 2];
+                (med, lights)
             };
+            if has_non_uniform_background(px, x0, y0, x1, y1, &bg_pixels, inverted, thresh) {
+                return if isolated_single { WordAnalysis::GraphicNoise } else { WordAnalysis::FallbackInvisible };
+            }
 
             let is_ink_px = |p: [u8; 3]| -> bool {
                 let l = lum_u8(p);
@@ -370,6 +613,22 @@ pub(crate) fn word_styles(px: &PagePixels, words: &[OcrWord]) -> Vec<WordAnalysi
                 }
             }
 
+            // Protection des logos / wordmarks et fragments partiels :
+            // 1. Mot multicolore (ex. « COM » jaune/magenta/bleu ou roue CMJN dans « LIANE ») → garder intact dans l'image.
+            if !inverted && is_multicolor_ink(&ink) {
+                return WordAnalysis::FallbackInvisible;
+            }
+            // 2. Mot d'affichage (>= 20 pt) collé à un emblème graphique coloré (ex. pétales d'un logo) → garder intact.
+            let est_pt = estimate_size(&word.text, ink_h_px / px.scale);
+            if !inverted && est_pt >= 20.0 && touches_colored_logo_emblem(px, ix0, iy0, ix1, iy1, fg, bg) {
+                return WordAnalysis::FallbackInvisible;
+            }
+            // 3. Fragment partiel d'un mot dont l'autre moitié non détectée touche directement
+            //    (ex. « NICATION » collé à « COMMU » sous un logo) → ne pas écraser la moitié du mot.
+            if has_adjacent_unclaimed_word_ink(px, words, idx, ix0, iy0, ix1, iy1, bg, inverted, thresh) {
+                return WordAnalysis::FallbackInvisible;
+            }
+
             // Estimation de la graisse (gras vs normal) via l'épaisseur médiane des traits
             // verticaux rapportée à la hauteur de capitale estimée.
             let mut runs: Vec<f32> = Vec::new();
@@ -419,7 +678,56 @@ pub(crate) fn word_styles(px: &PagePixels, words: &[OcrWord]) -> Vec<WordAnalysi
                 inverted,
             })
         })
-        .collect()
+        .collect();
+
+    // Propagation sur les lignes de logo :
+    // 1. Si un grand mot (>= 18 pt) sur une ligne a été reconnu comme logo/wordmark, protéger
+    //    tous les grands mots voisins de la même ligne (ex. « LIANE » + « COM »).
+    // 2. Si deux grands mots voisins (>= 18 pt) sur la même ligne ont des couleurs d'encre
+    //    nettement différentes dont au moins une couleur vive (ex. « NOVA » noir + « LAB » bleu),
+    //    c'est un logo bicolore → protéger toute cette ligne de logo.
+    let mut logo_lines: std::collections::HashSet<usize> = Default::default();
+    for (w, a) in words.iter().zip(&results) {
+        if matches!(a, WordAnalysis::FallbackInvisible) && (w.rect.height / px.scale) >= 18.0 {
+            logo_lines.insert(w.line);
+        }
+    }
+    for i in 0..words.len() {
+        let WordAnalysis::Editable(sa) = results[i] else { continue };
+        let est_a = estimate_size(&words[i].text, sa.ink.height);
+        if sa.inverted || est_a < 18.0 {
+            continue;
+        }
+        let fg_a = sa.fg.map(|v| (v * 255.0).round() as u8);
+        for j in (i + 1)..words.len() {
+            if words[j].line != words[i].line {
+                continue;
+            }
+            let WordAnalysis::Editable(sb) = results[j] else { continue };
+            let est_b = estimate_size(&words[j].text, sb.ink.height);
+            if sb.inverted || est_b < 18.0 {
+                continue;
+            }
+            let gap = (sb.ink.x - (sa.ink.x + sa.ink.width)).max(sa.ink.x - (sb.ink.x + sb.ink.width));
+            if gap > est_a.max(est_b) * 2.2 {
+                continue;
+            }
+            let fg_b = sb.fg.map(|v| (v * 255.0).round() as u8);
+            if (chroma_u8(fg_a) > 65 || chroma_u8(fg_b) > 65) && color_dist_u8(fg_a, fg_b) > 70 {
+                logo_lines.insert(words[i].line);
+            }
+        }
+    }
+    if !logo_lines.is_empty() {
+        for (w, a) in words.iter().zip(&mut results) {
+            if logo_lines.contains(&w.line)
+                && matches!(a, WordAnalysis::Editable(s) if estimate_size(&w.text, s.ink.height) >= 18.0)
+            {
+                *a = WordAnalysis::FallbackInvisible;
+            }
+        }
+    }
+    results
 }
 
 /// Détecte un filet vertical (bordure de tableau, séparateur de pied de page) entre deux mots

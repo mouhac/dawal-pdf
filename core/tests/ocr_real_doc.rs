@@ -12,7 +12,11 @@
 
 use std::path::PathBuf;
 
-use dawal_core::{OcrMode, PdfDocument, RichTextBox, SearchOptions, TextAlign};
+use dawal_core::{
+    CreateBlankOptions, CreateFromImagesOptions, CreateOrientation, CreatePageFormat, OcrMode, PdfDocument, RichTextBox,
+    SearchOptions, ShapeKind, ShapeSpec, TableSpec, TextAlign, TextRect, create_blank_pdf_bytes,
+    create_pdf_from_images_bytes,
+};
 
 fn env_path(key: &str) -> Option<PathBuf> {
     std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from).filter(|p| p.is_file())
@@ -67,12 +71,44 @@ fn assert_q_balanced(pdf_bytes: &[u8]) {
     assert_eq!(depth, 0, "Pile graphique q/Q non équilibrée en fin de page (depth={depth}) !");
 }
 
+fn save_side_by_side_crop(
+    orig_png: &[u8],
+    after_png: &[u8],
+    scale: f32,
+    r: dawal_core::TextRect,
+    out_path: &std::path::Path,
+) {
+    let a = image::load_from_memory(orig_png).expect("orig png").to_rgba8();
+    let b = image::load_from_memory(after_png).expect("after png").to_rgba8();
+    let (w, h) = a.dimensions();
+    let x0 = ((r.x * scale).floor() as i64).clamp(0, w as i64 - 1) as u32;
+    let y0 = ((r.y * scale).floor() as i64).clamp(0, h as i64 - 1) as u32;
+    let x1 = (((r.x + r.width) * scale).ceil() as i64).clamp(x0 as i64 + 1, w as i64) as u32;
+    let y1 = (((r.y + r.height) * scale).ceil() as i64).clamp(y0 as i64 + 1, h as i64) as u32;
+    let cw = x1 - x0;
+    let ch = y1 - y0;
+    let gap = 8u32;
+    let mut canvas = image::RgbaImage::from_pixel(cw * 2 + gap, ch, image::Rgba([220, 40, 40, 255]));
+    for y in 0..ch {
+        for x in 0..cw {
+            canvas.put_pixel(x, y, *a.get_pixel(x0 + x, y0 + y));
+            canvas.put_pixel(cw + gap + x, y, *b.get_pixel(x0 + x, y0 + y));
+        }
+    }
+    canvas.save(out_path).expect("save comparison crop");
+}
+
 #[test]
 fn diagnostic_proforma_ocr_and_edit() {
     let Some(pdf_path) = env_path("DAWAL_TEST_PDF") else {
         eprintln!("DAWAL_TEST_PDF non défini : test ignoré.");
         return;
     };
+
+    // Rendu de l'original intact (AVANT OCR) pour comparaison visuelle & pixel.
+    let orig_doc = PdfDocument::open(&pdf_path).expect("ouverture original");
+    let png_original = orig_doc.render_page(0, 2.0).expect("rendu original").png;
+    drop(orig_doc);
 
     // --- ÉTAPE 1 : OCR Consultable (Searchable) ---
     let mut doc = PdfDocument::open(&pdf_path).expect("ouverture PDF");
@@ -169,8 +205,62 @@ fn diagnostic_proforma_ocr_and_edit() {
     println!("[OK] Étape 2 (Upgrade Consultable → Modifiable) : 0 doublon, pile q/Q équilibrée.");
 
     let png_before = doc.render_page(0, 2.0).expect("rendu avant éditions").png;
+    // Vérification stricte de préservation du logo LIANE COM + slogan + hexagones (AVANT vs APRÈS OCR) !
+    let logo_diff = diff_ratio_in_rect(
+        &png_original,
+        &png_before,
+        2.0,
+        TextRect { x: 25.0, y: 12.0, width: 255.0, height: 82.0 },
+    );
+    let top_hex_diff = diff_ratio_in_rect(
+        &png_original,
+        &png_before,
+        2.0,
+        TextRect { x: 400.0, y: 0.0, width: 195.0, height: 130.0 },
+    );
+    let bot_hex_diff = diff_ratio_in_rect(
+        &png_original,
+        &png_before,
+        2.0,
+        TextRect { x: 0.0, y: 730.0, width: 155.0, height: 111.0 },
+    );
+    println!(
+        "=== DIFF AVANT/APRÈS OCR : logo={:.2}% | top_hex={:.2}% | bot_hex={:.2}% ===",
+        logo_diff * 100.0,
+        top_hex_diff * 100.0,
+        bot_hex_diff * 100.0
+    );
+    assert!(
+        logo_diff < 0.002,
+        "Le logo LIANE COM a été altéré par l'OCR (diff={:.2}%) !",
+        logo_diff * 100.0
+    );
+    assert!(
+        top_hex_diff < 0.002,
+        "Les hexagones en haut à droite ont été altérés (diff={:.2}%) !",
+        top_hex_diff * 100.0
+    );
+    // Le logo reste quand même recherchable via Ctrl+F (couche invisible conservée).
+    let logo_search = doc.search("LIANE", &SearchOptions::default(), 5).expect("search LIANE");
+    assert!(!logo_search.is_empty(), "Le texte du logo 'LIANE' doit rester recherchable !");
+
     if std::env::var_os("DAWAL_TEST_OUT_DIR").is_some() {
-        std::fs::write(tmp_dir.join("proforma_after_ocr_v4.png"), &png_before).expect("save v4 png");
+        std::fs::write(tmp_dir.join("proforma_original.png"), &png_original).expect("save original png");
+        std::fs::write(tmp_dir.join("proforma_after_ocr_v5.png"), &png_before).expect("save v5 png");
+        save_side_by_side_crop(
+            &png_original,
+            &png_before,
+            2.0,
+            TextRect { x: 0.0, y: 0.0, width: 310.0, height: 118.0 },
+            &tmp_dir.join("compare_logo.png"),
+        );
+        save_side_by_side_crop(
+            &png_original,
+            &png_before,
+            2.0,
+            TextRect { x: 0.0, y: 720.0, width: 595.0, height: 121.0 },
+            &tmp_dir.join("compare_footer.png"),
+        );
     }
 
     // --- ÉTAPE 3 : Éditions réelles complètes ---
@@ -282,8 +372,308 @@ fn diagnostic_proforma_ocr_and_edit() {
 
     if std::env::var_os("DAWAL_TEST_OUT_DIR").is_some() {
         let png_after = doc.render_page(0, 2.0).expect("rendu après éditions").png;
-        std::fs::write(tmp_dir.join("proforma_after_edits_v4.png"), &png_after).expect("save edits png");
-        doc.save_as(tmp_dir.join("proforma_edited_v4.pdf")).expect("save edited pdf");
-        println!("PNG après éditions v4 écrit : {}", tmp_dir.join("proforma_after_edits_v4.png").display());
+        std::fs::write(tmp_dir.join("proforma_after_edits_v5.png"), &png_after).expect("save edits png");
+        doc.save_as(tmp_dir.join("proforma_edited_v5.pdf")).expect("save edited pdf");
+        println!("PNG après éditions v5 écrit : {}", tmp_dir.join("proforma_after_edits_v5.png").display());
     }
+}
+
+/// Construit un document PDF « scanné » complet contenant :
+/// - un logo graphique multicolore (emblème + nom d'entreprise multicolore)
+/// - un bandeau image dégradé avec texte par-dessus
+/// - un tableau structuré à 3 colonnes avec bordures et en-tête foncé
+/// - du texte courant normal et gras
+/// Puis teste : OCR modifiable (logo & dégradé intacts, tableau éditable),
+/// édition de cellule de tableau, insertion d'un nouveau tableau, insertion et déplacement
+/// d'un nouveau logo image, et équilibre q/Q.
+#[test]
+fn synthetic_logo_gradient_table_and_image_ops() {
+    if !dawal_core::ocr_models_available() {
+        eprintln!("Modèles OCR absents : test synthétique ignoré.");
+        return;
+    }
+
+    // 1. Générer un PDF vectoriel propre avec logo multicolore, bandeau dégradé, tableau et texte.
+    let blank = create_blank_pdf_bytes(&CreateBlankOptions {
+        format: CreatePageFormat::A4,
+        landscape: false,
+        page_count: 1,
+    })
+    .expect("blank pdf");
+    let mut builder = PdfDocument::from_bytes(blank).expect("open blank");
+
+    // Logo multicolore (emblème 3 couleurs + wordmark multicolore « NOVA » + « LAB »).
+    let mut logo_img = image::RgbaImage::from_pixel(240, 120, image::Rgba([255, 255, 255, 255]));
+    for y in 15..105 {
+        for x in 15..95 {
+            let dx = x as i32 - 55;
+            let dy = y as i32 - 60;
+            if dx * dx + dy * dy <= 34 * 34 {
+                let col = if dx < 0 && dy < 0 {
+                    image::Rgba([0, 160, 230, 255])
+                } else if dx >= 0 && dy < 0 {
+                    image::Rgba([245, 190, 20, 255])
+                } else {
+                    image::Rgba([180, 50, 150, 255])
+                };
+                logo_img.put_pixel(x, y, col);
+            }
+        }
+    }
+    let mut logo_png = Vec::new();
+    image::DynamicImage::ImageRgba8(logo_img)
+        .write_to(&mut std::io::Cursor::new(&mut logo_png), image::ImageFormat::Png)
+        .expect("encode logo");
+    builder
+        .add_image(0, TextRect { x: 40.0, y: 36.0, width: 66.0, height: 36.0 }, &logo_png)
+        .expect("add logo emblem");
+    builder
+        .add_text_box(&RichTextBox {
+            page: 0,
+            rect: TextRect { x: 108.0, y: 40.0, width: 110.0, height: 36.0 },
+            text: "NOVA".into(),
+            font_family: "Arial".into(),
+            font_size: 26.0,
+            bold: true,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+            color: 0x111111,
+            background_color: None,
+            align: TextAlign::Left,
+            line_spacing: 1.1,
+            char_spacing: 0.0,
+        })
+        .expect("add NOVA");
+    builder
+        .add_text_box(&RichTextBox {
+            page: 0,
+            rect: TextRect { x: 192.0, y: 40.0, width: 90.0, height: 36.0 },
+            text: "LAB".into(),
+            font_family: "Arial".into(),
+            font_size: 26.0,
+            bold: true,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+            color: 0x0088DD,
+            background_color: None,
+            align: TextAlign::Left,
+            line_spacing: 1.1,
+            char_spacing: 0.0,
+        })
+        .expect("add LAB");
+
+    // Image dégradée colorée (photo/bannière) avec texte imprimé par-dessus.
+    let mut grad_img = image::RgbaImage::new(360, 72);
+    for y in 0..72 {
+        for x in 0..360 {
+            let r = (30 + x * 200 / 360) as u8;
+            let g = (120 + y * 110 / 72) as u8;
+            let b = (220 - x * 160 / 360) as u8;
+            grad_img.put_pixel(x, y, image::Rgba([r, g, b, 255]));
+        }
+    }
+    let mut grad_png = Vec::new();
+    image::DynamicImage::ImageRgba8(grad_img)
+        .write_to(&mut std::io::Cursor::new(&mut grad_png), image::ImageFormat::Png)
+        .expect("encode grad");
+    builder
+        .add_image(0, TextRect { x: 330.0, y: 36.0, width: 220.0, height: 48.0 }, &grad_png)
+        .expect("add gradient banner");
+    builder
+        .add_text_box(&RichTextBox {
+            page: 0,
+            rect: TextRect { x: 350.0, y: 50.0, width: 180.0, height: 24.0 },
+            text: "PROMO ETE".into(),
+            font_family: "Arial".into(),
+            font_size: 15.0,
+            bold: true,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+            color: 0xFFFFFF,
+            background_color: None,
+            align: TextAlign::Center,
+            line_spacing: 1.1,
+            char_spacing: 0.0,
+        })
+        .expect("add text on gradient");
+
+    // Tableau structuré (en-tête noir + 3 lignes de facture).
+    builder
+        .add_table(&TableSpec {
+            page: 0,
+            x: 42.0,
+            y: 130.0,
+            width: 500.0,
+            rows: vec![
+                vec!["Article".into(), "Quantite".into(), "Montant".into()],
+                vec!["Impression flyers A5".into(), "500".into(), "45.000 Frs".into()],
+                vec!["Cartes de visite mat".into(), "200".into(), "18.000 Frs".into()],
+            ],
+            col_weights: vec![2.6, 0.9, 1.5],
+            header_row: true,
+            header_bg: 0x111111,
+            header_text_color: 0xFFFFFF,
+            cell_bg: Some(0xFFFFFF),
+            zebra_bg: None,
+            border_color: 0x222222,
+            border_width: 1.0,
+            font_family: "Arial".into(),
+            font_size: 12.0,
+            text_color: 0x111111,
+            bold: false,
+            italic: false,
+            underline: false,
+            cell_padding: 6.0,
+        })
+        .expect("add table");
+
+    // Bandeau foncé TOTAL + paragraphe normal.
+    builder
+        .add_shape(&ShapeSpec {
+            page: 0,
+            kind: ShapeKind::Rectangle,
+            rect: TextRect { x: 340.0, y: 235.0, width: 202.0, height: 28.0 },
+            strokes: vec![],
+            stroke_color: Some(0x111111),
+            fill_color: Some(0x111111),
+            stroke_width: 0.0,
+            opacity: 1.0,
+        })
+        .expect("add total bar");
+    builder
+        .add_text_box(&RichTextBox {
+            page: 0,
+            rect: TextRect { x: 350.0, y: 241.0, width: 185.0, height: 20.0 },
+            text: "TOTAL 63.000 FCFA".into(),
+            font_family: "Arial".into(),
+            font_size: 14.0,
+            bold: true,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+            color: 0xFFFFFF,
+            background_color: None,
+            align: TextAlign::Center,
+            line_spacing: 1.1,
+            char_spacing: 0.0,
+        })
+        .expect("add total text");
+    builder
+        .add_text_box(&RichTextBox {
+            page: 0,
+            rect: TextRect { x: 42.0, y: 295.0, width: 400.0, height: 24.0 },
+            text: "Merci pour votre confiance et bonne reception.".into(),
+            font_family: "Arial".into(),
+            font_size: 12.5,
+            bold: false,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+            color: 0x111111,
+            background_color: None,
+            align: TextAlign::Left,
+            line_spacing: 1.2,
+            char_spacing: 0.0,
+        })
+        .expect("add footer note");
+
+    // 2. Rasteriser en PDF scanné (image pure, 0 texte) puis lancer l'OCR Modifiable !
+    let scan_png = builder.render_page(0, 3.0).expect("render scan").png;
+    let scan_pdf = create_pdf_from_images_bytes(
+        &[scan_png],
+        &CreateFromImagesOptions {
+            format: CreatePageFormat::A4,
+            orientation: CreateOrientation::Portrait,
+            margin_pt: 0.0,
+        },
+    )
+    .expect("create scanned pdf");
+    let mut doc = PdfDocument::from_bytes(scan_pdf).expect("open scanned pdf");
+    let orig_png = doc.render_page(0, 2.0).expect("render scan orig").png;
+
+    let report = doc.ocr_pages_with(Some(&[0]), OcrMode::Editable, None).expect("OCR editable synthetic");
+    assert!(report.words >= 15, "trop peu de mots reconnus : {}", report.words);
+
+    let after_ocr_png = doc.render_page(0, 2.0).expect("render after ocr").png;
+    // Vérifier que le logo multicolore (NOVA LAB + emblème 3 couleurs) et la bannière dégradée
+    // n'ont PAS été abîmés par l'OCR !
+    let syn_logo_diff = diff_ratio_in_rect(
+        &orig_png,
+        &after_ocr_png,
+        2.0,
+        TextRect { x: 35.0, y: 30.0, width: 255.0, height: 55.0 },
+    );
+    let syn_grad_diff = diff_ratio_in_rect(
+        &orig_png,
+        &after_ocr_png,
+        2.0,
+        TextRect { x: 328.0, y: 34.0, width: 224.0, height: 52.0 },
+    );
+    println!(
+        "=== TEST SYNTHÉTIQUE (LOGO + DÉGRADÉ + TABLEAU) : logo_diff={:.2}% | grad_diff={:.2}% ===",
+        syn_logo_diff * 100.0,
+        syn_grad_diff * 100.0
+    );
+    assert!(syn_logo_diff < 0.005, "Le logo NOVA LAB a été modifié ({:.2}%) !", syn_logo_diff * 100.0);
+    assert!(syn_grad_diff < 0.005, "La bannière dégradée a été tachée ({:.2}%) !", syn_grad_diff * 100.0);
+
+    // Vérifier que le tableau et le texte normal sont éditables, et modifier une cellule + le total !
+    let blocks = doc.text_blocks(0).expect("blocks synthetic");
+    let price_block = blocks.iter().find(|b| b.text.contains("45.000")).expect("cellule 45.000 introuvable");
+    doc.replace_block(0, price_block.index, &price_block.text, "55.000 Frs").expect("edit table cell");
+    assert!(doc.text_blocks(0).unwrap().iter().any(|b| b.text.contains("55.000")));
+
+    // Ajouter un nouveau tableau et un nouveau logo déplaçable sur le PDF déjà OCRisé !
+    doc.add_table(&TableSpec {
+        page: 0,
+        x: 42.0,
+        y: 360.0,
+        width: 300.0,
+        rows: vec![
+            vec!["Option".into(), "Tarif".into()],
+            vec!["Livraison express".into(), "5.000 Frs".into()],
+        ],
+        col_weights: vec![1.8, 1.2],
+        header_row: true,
+        header_bg: 0x224488,
+        header_text_color: 0xFFFFFF,
+        cell_bg: Some(0xFFFFFF),
+        zebra_bg: None,
+        border_color: 0x333333,
+        border_width: 0.8,
+        font_family: "Arial".into(),
+        font_size: 11.0,
+        text_color: 0x111111,
+        bold: false,
+        italic: false,
+        underline: false,
+        cell_padding: 5.0,
+    })
+    .expect("add second table");
+
+    doc.add_image(0, TextRect { x: 420.0, y: 360.0, width: 90.0, height: 48.0 }, &logo_png)
+        .expect("insert second logo");
+    let imgs = doc.images().expect("list images");
+    let last_img = imgs.last().expect("inserted logo present");
+    doc.transform_image(
+        0,
+        last_img.placement,
+        &last_img.name,
+        Some(TextRect { x: 450.0, y: 420.0, width: 100.0, height: 54.0 }),
+    )
+    .expect("move inserted logo");
+
+    let tmp_dir = std::env::var("DAWAL_TEST_OUT_DIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+    let out_pdf = tmp_dir.join("synthetic_logo_table_v5.pdf");
+    doc.save_as(&out_pdf).expect("save synthetic pdf");
+    let saved_bytes = std::fs::read(&out_pdf).expect("read synthetic pdf");
+    assert_q_balanced(&saved_bytes);
+    if std::env::var_os("DAWAL_TEST_OUT_DIR").is_some() {
+        let final_png = doc.render_page(0, 2.0).expect("render final synthetic").png;
+        std::fs::write(tmp_dir.join("synthetic_logo_table_v5.png"), &final_png).expect("save synthetic png");
+    }
+    println!("[OK] Test synthétique logo + dégradé + tableau + déplacement d'image réussi !");
 }
