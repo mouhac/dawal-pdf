@@ -133,7 +133,7 @@ pub(crate) struct DetParams {
 
 impl Default for DetParams {
     fn default() -> Self {
-        Self { max_side: 2240, thresh: 0.3, box_thresh: 0.6, unclip_ratio: 1.5 }
+        Self { max_side: 2240, thresh: 0.3, box_thresh: 0.48, unclip_ratio: 1.55 }
     }
 }
 
@@ -349,11 +349,18 @@ impl Recognizer {
         let plane = REC_HEIGHT * input_w;
         // Normalisation (x/255 − 0,5)/0,5 ; le bourrage à droite vaut 0 (gris moyen).
         let mut data = vec![0f32; 3 * plane];
+        let downscale_axis_aligned = (sx > 1.15 || sy > 1.15) && r.uy.abs() < 0.02 && r.ux > 0.98;
         for y in 0..REC_HEIGHT {
             for x in 0..content_w {
-                // Interpolation bilinéaire, comme cv2.resize à l'entraînement des modèles.
-                let (px, py) = r.at((x as f32 + 0.5) * sx, (y as f32 + 0.5) * sy);
-                let p = img.sample(px, py);
+                let p = if downscale_axis_aligned {
+                    let x0 = r.ox + x as f32 * sx;
+                    let y0 = r.oy + y as f32 * sy;
+                    img.area_mean(x0, y0, x0 + sx, y0 + sy)
+                } else {
+                    // Interpolation bilinéaire pour les lignes inclinées ou agrandies.
+                    let (px, py) = r.at((x as f32 + 0.5) * sx, (y as f32 + 0.5) * sy);
+                    img.sample(px, py)
+                };
                 let bgr = [p[2], p[1], p[0]];
                 for c in 0..3 {
                     data[c * plane + y * input_w + x] = (bgr[c] / 255.0 - 0.5) / 0.5;

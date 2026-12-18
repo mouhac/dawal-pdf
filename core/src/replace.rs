@@ -531,11 +531,13 @@ struct TextParams {
     th: f64,
     tl: f64,
     rise: f64,
+    /// Mode de rendu du texte (`Tr` : 3 = invisible, typique d'une couche OCR consultable).
+    tr: i64,
 }
 
 impl Default for TextParams {
     fn default() -> Self {
-        Self { font: None, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0 }
+        Self { font: None, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, tr: 0 }
     }
 }
 
@@ -545,7 +547,7 @@ pub(crate) struct Segment {
     pub(crate) font: FontState,
     tc: f64,
     tw: f64,
-    th: f64,
+    pub(crate) th: f64,
     pub(crate) units: Vec<Unit>,
     /// Matrice texte complète (espace utilisateur) au début de l'opérateur.
     pub(crate) matrix: Affine,
@@ -560,6 +562,8 @@ pub(crate) struct Segment {
     scale: f64,
     /// Positionné par Td/Tm/BT… (sinon il continue le texte précédent).
     repositioned: bool,
+    /// Vrai si le texte est invisible (`3 Tr`, ex. couche OCR uniquement consultable).
+    pub(crate) invisible: bool,
 }
 
 fn num(o: &Object) -> Option<f64> {
@@ -629,6 +633,7 @@ fn interpret_segments(ops: &[Operation], fonts: &BTreeMap<Vec<u8>, FontInfo<'_>>
             "Tz" => params.th = f(0).unwrap_or(100.0) / 100.0,
             "TL" => params.tl = f(0).unwrap_or(0.0),
             "Ts" => params.rise = f(0).unwrap_or(0.0),
+            "Tr" => params.tr = f(0).map(|v| v.round() as i64).unwrap_or(0),
             "Td" | "TD" => {
                 let (tx, ty) = (f(0).unwrap_or(0.0), f(1).unwrap_or(0.0));
                 if op.operator == "TD" {
@@ -698,6 +703,7 @@ fn interpret_segments(ops: &[Operation], fonts: &BTreeMap<Vec<u8>, FontInfo<'_>>
                     size_dev: (up.hypot() * size).max(0.1),
                     scale,
                     repositioned,
+                    invisible: params.tr == 3 || params.tr == 7,
                 });
                 repositioned = false;
             }
@@ -715,6 +721,11 @@ fn page_text(segs: &[Segment]) -> (Vec<char>, Vec<Option<(usize, usize)>>) {
     let mut map = Vec::new();
     let mut prev: Option<(Point, Vec2, f64)> = None;
     for (si, s) in segs.iter().enumerate() {
+        // Ne jamais remplacer du texte invisible (3 Tr / 7 Tr, ex. couche OCR consultable).
+        if s.invisible {
+            prev = None;
+            continue;
+        }
         for (ui, u) in s.units.iter().enumerate() {
             let Unit::Code { text, .. } = u else { continue };
             let Some((o, e)) = s.geo[ui] else { continue };
@@ -823,6 +834,7 @@ fn rewrite_page(
 pub(crate) struct NewText {
     pub(crate) font: FontState,
     pub(crate) matrix: Affine,
+    pub(crate) th: f64,
     pub(crate) color: u32,
     pub(crate) text: String,
 }
@@ -995,6 +1007,9 @@ pub(crate) fn apply_edits(
             wrapped.push(Operation::new("BT", vec![]));
             wrapped.push(Operation::new("rg", vec![c(16), c(8), c(0)]));
             wrapped.push(Operation::new("Tf", vec![Object::Name(n.font.name.clone()), n.font.size.into()]));
+            if (n.th - 1.0).abs() > 1e-3 {
+                wrapped.push(Operation::new("Tz", vec![Object::Real((n.th * 100.0).clamp(25.0, 400.0))]));
+            }
             wrapped.push(Operation::new("Tm", m.iter().map(|v| Object::Real(*v)).collect()));
             emit_text_op(&mut wrapped, &Operation::new("Tj", vec![]), vec![unit], &n.font, info);
             wrapped.push(Operation::new("ET", vec![]));

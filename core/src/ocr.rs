@@ -379,8 +379,10 @@ pub fn recognize_image(pixels: &[u8], width: u32, height: u32) -> Result<Vec<Ocr
             }
         }
         let (result, rtl) = best;
-        for (text, rect, confidence) in split_words(&result, r, rtl, &img) {
-            if is_noise(&text, confidence) {
+        let box_words = split_words(&result, r, rtl, &img);
+        let box_word_count = box_words.len();
+        for (text, rect, confidence) in box_words {
+            if is_noise(&text, confidence, box_word_count) {
                 continue;
             }
             words.push(OcrWord { text, rect, confidence, line });
@@ -426,17 +428,30 @@ fn split_words(line: &LineResult, r: &TextBox, rtl: bool, img: &Rgba) -> Vec<(St
     };
     let rows = ((r.h / 2.0).ceil() as usize).max(4);
     let mut darkest = vec![255f32; cols];
+    let mut brightest = vec![0f32; cols];
+    let mut edge_lums = Vec::with_capacity(cols * 2);
     let (mut lo_l, mut hi_l) = (255f32, 0f32);
-    for (c, d) in darkest.iter_mut().enumerate() {
+    for c in 0..cols {
         for k in 0..rows {
             let v = lum(r.at(c as f32 + 0.5, (k as f32 + 0.5) * r.h / rows as f32));
-            *d = d.min(v);
+            darkest[c] = darkest[c].min(v);
+            brightest[c] = brightest[c].max(v);
+            if k == 0 || k + 1 == rows {
+                edge_lums.push(v);
+            }
             lo_l = lo_l.min(v);
             hi_l = hi_l.max(v);
         }
     }
     let thresh = (lo_l + hi_l) / 2.0;
-    let ink: Vec<bool> = darkest.iter().map(|&v| v < thresh && hi_l - lo_l > 40.0).collect();
+    edge_lums.sort_by(f32::total_cmp);
+    let edge_med = edge_lums.get(edge_lums.len() / 2).copied().unwrap_or(255.0);
+    let inverted = edge_med < thresh;
+    let ink: Vec<bool> = if inverted {
+        brightest.iter().map(|&v| v > thresh && hi_l - lo_l > 40.0).collect()
+    } else {
+        darkest.iter().map(|&v| v < thresh && hi_l - lo_l > 40.0).collect()
+    };
     let has_profile = ink.iter().any(|&b| b);
     let col = |x: f32| (x.max(0.0) as usize).min(cols.saturating_sub(1));
     // Plus long blanc entre deux colonnes : (début, fin).
@@ -523,10 +538,24 @@ fn split_words(line: &LineResult, r: &TextBox, rtl: bool, img: &Rgba) -> Vec<(St
     out
 }
 
-/// Bruit typique des scans (trames de sécurité, taches) : lettres isolées ou mots dont le
-/// modèle lui-même doute fortement. On ne les ajoute pas à la couche texte.
-fn is_noise(text: &str, confidence: f32) -> bool {
-    confidence < 0.3 || (text.chars().count() <= 1 && confidence < 0.6 && !text.chars().all(|c| c.is_alphanumeric()))
+/// Bruit typique des scans (trames de sécurité, taches, formes géométriques isolées) :
+/// lettres isolées ou mots dont le modèle lui-même doute fortement.
+fn is_noise(text: &str, confidence: f32, box_word_count: usize) -> bool {
+    if confidence < 0.35 {
+        return true;
+    }
+    let chars = text.chars().count();
+    if chars <= 1 {
+        if confidence < 0.65 && !text.chars().all(|c| c.is_alphanumeric()) {
+            return true;
+        }
+        // Une boîte détectée contenant une seule lettre isolée avec confiance moyenne
+        // correspond presque toujours à un logo, une icône ou un hexagone décoratif.
+        if box_word_count == 1 && confidence < 0.82 && !text.chars().all(|c| c.is_ascii_digit()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Reconnaît le texte d'une page du PDF (rendue à `dpi`). Rectangles en points PDF,
@@ -536,22 +565,22 @@ pub fn ocr_page(pdf: &Pdf, index: usize, dpi: f32) -> Result<OcrPage> {
     Ok(ocr_page_styled(pdf, index, dpi, false)?.0)
 }
 
-/// Comme [`ocr_page`], avec en plus (si `styles`) l'aspect de chaque mot sur le scan.
+/// Comme [`ocr_page`], avec en plus (si `styles`) les pixels et l'aspect de chaque mot.
 fn ocr_page_styled(
     pdf: &Pdf,
     index: usize,
     dpi: f32,
     styles: bool,
-) -> Result<(OcrPage, Vec<Option<crate::scan_edit::WordStyle>>)> {
+) -> Result<(OcrPage, PagePixels, Vec<crate::scan_edit::WordAnalysis>)> {
     let start = Instant::now();
     let pixels = render_page_pixels(pdf, index, dpi / 72.0)?;
     let mut words = recognize_image(&pixels.rgba, pixels.width, pixels.height)?;
-    let styles = if styles { crate::scan_edit::word_styles(&pixels, &words) } else { Vec::new() };
+    let analyses = if styles { crate::scan_edit::word_styles(&pixels, &words) } else { Vec::new() };
     let fx = pixels.scale;
     for w in &mut words {
         w.rect = TextRect { x: w.rect.x / fx, y: w.rect.y / fx, width: w.rect.width / fx, height: w.rect.height / fx };
     }
-    Ok((OcrPage { page: index, words, millis: start.elapsed().as_millis() as u64 }, styles))
+    Ok((OcrPage { page: index, words, millis: start.elapsed().as_millis() as u64 }, pixels, analyses))
 }
 
 fn load_pdf(data: &[u8]) -> Result<Pdf> {
@@ -593,7 +622,8 @@ struct PageLayer {
     index: usize,
     content: Vec<u8>,
     ocr_font: bool,
-    edit_font: bool,
+    edit_regular_font: bool,
+    edit_bold_font: bool,
 }
 
 /// Comme [`ocr_document`], avec le choix du mode.
@@ -619,8 +649,8 @@ pub fn ocr_document_with(
     // Charge le moteur avant tout rendu : erreur immédiate si les modèles manquent.
     engine()?;
     let editable = mode == OcrMode::Editable;
-    let mut plan = if editable {
-        Some(crate::scan_edit::scan_font_plan().ok_or_else(|| {
+    let mut plans = if editable {
+        Some(crate::scan_edit::scan_font_plans().ok_or_else(|| {
             DawalError::Edit("aucune police disponible pour réécrire le texte du scan".into())
         })?)
     } else {
@@ -630,25 +660,40 @@ pub fn ocr_document_with(
     let mut layers: Vec<PageLayer> = Vec::new();
     for (done, &index) in targets.iter().enumerate() {
         progress(done, targets.len());
-        let (page, styles) = ocr_page_styled(&pdf, index, OCR_DPI, editable)?;
+        let (page, pixels, analyses) = ocr_page_styled(&pdf, index, OCR_DPI, editable)?;
         if editable && crate::scan_edit::looks_like_identity_document(&page.text()) {
             return Err(DawalError::IdentityDocument);
         }
         let to_user = pdf.pages()[index].initial_transform(true).to_kurbo().inverse();
         if !page.words.is_empty() {
-            let mut layer = PageLayer { index, content: Vec::new(), ocr_font: false, edit_font: false };
+            let mut layer = PageLayer {
+                index,
+                content: Vec::new(),
+                ocr_font: false,
+                edit_regular_font: false,
+                edit_bold_font: false,
+            };
             let mut invisible: Vec<OcrWord> = page.words.clone();
-            if let Some(plan) = plan.as_mut() {
-                let e = crate::scan_edit::editable_layer(&page.words, &styles, to_user, plan);
+            if let Some(plans) = plans.as_mut() {
+                let e = crate::scan_edit::editable_layer(&pixels, &page.words, &analyses, to_user, plans);
                 layer.content = e.content;
-                layer.edit_font = e.uses_font;
+                layer.edit_regular_font = e.uses_regular;
+                layer.edit_bold_font = e.uses_bold;
                 invisible = e.leftovers.iter().map(|&i| page.words[i].clone()).collect();
             }
             if !invisible.is_empty() {
                 layer.content.extend(text_layer(&invisible, to_user));
                 layer.ocr_font = true;
             }
-            layers.push(layer);
+            if !layer.content.is_empty() {
+                // Un seul `Q\n` en tête pour refermer le `q\n` ajouté avant le contenu d'origine,
+                // même lorsque couche modifiable et mots restants invisibles coexistent.
+                let mut balanced = Vec::with_capacity(layer.content.len() + 2);
+                balanced.extend_from_slice(b"Q\n");
+                balanced.extend_from_slice(&layer.content);
+                layer.content = balanced;
+                layers.push(layer);
+            }
         }
         report.pages_done.push(index);
         report.pages.push(page);
@@ -662,7 +707,7 @@ pub fn ocr_document_with(
     if layers.is_empty() {
         return Ok((data.to_vec(), report));
     }
-    let bytes = add_text_layers(data, &layers, plan.as_ref())?;
+    let bytes = add_text_layers(data, &layers, plans.as_ref())?;
     Ok((bytes, report))
 }
 
@@ -694,7 +739,7 @@ fn fmt(v: f64) -> String {
 /// Flux de contenu de la couche invisible d'une page. `to_user` convertit les coordonnées
 /// de la page affichée (origine en haut à gauche) en espace utilisateur PDF.
 fn text_layer(words: &[OcrWord], to_user: Affine) -> Vec<u8> {
-    let mut out = String::from("Q\nq\nBT\n3 Tr\n");
+    let mut out = String::from("q\nBT\n3 Tr\n");
     for (i, w) in words.iter().enumerate() {
         let n = w.text.chars().count();
         if n == 0 {
@@ -718,13 +763,14 @@ fn text_layer(words: &[OcrWord], to_user: Affine) -> Vec<u8> {
             fmt(m[5]),
             cid_hex(&w.text)
         ));
-        // Espace entre deux mots d'une même ligne : étiré jusqu'au mot suivant, pour que
-        // l'extraction de texte et la recherche de plusieurs mots fonctionnent.
+        // Espace entre deux mots proches d'une même ligne (jamais au-delà d'une colonne).
         if let Some(next) = words.get(i + 1).filter(|n| n.line == w.line) {
             let gap = (next.rect.x - (w.rect.x + w.rect.width)) as f64;
-            let space_natural = GLYPH_WIDTH / 1000.0 * size;
-            let tz_gap = (100.0 * gap / space_natural).max(1.0);
-            out.push_str(&format!("{} Tz\n<0020> Tj\n", fmt(tz_gap)));
+            if gap > 0.0 && gap <= size * 1.6 {
+                let space_natural = GLYPH_WIDTH / 1000.0 * size;
+                let tz_gap = (100.0 * gap / space_natural).clamp(1.0, 400.0);
+                out.push_str(&format!("{} Tz\n<0020> Tj\n", fmt(tz_gap)));
+            }
         }
     }
     out.push_str("ET\nQ\n");
@@ -819,21 +865,63 @@ fn add_font_resource(inc: &mut IncrementalDocument, page_id: ObjectId, name: &st
     Ok(())
 }
 
-/// Écrit les couches invisibles dans une mise à jour incrémentale.
+/// Lit les octets décompressés d'un objet de flux (`Contents`).
+fn stream_bytes(inc: &IncrementalDocument, obj: &Object) -> Option<Vec<u8>> {
+    let stream = match obj {
+        Object::Reference(id) => inc
+            .new_document
+            .get_object(*id)
+            .or_else(|_| inc.get_prev_documents().get_object(*id))
+            .ok()
+            .and_then(|o| o.as_stream().ok())?,
+        Object::Stream(s) => s,
+        _ => return None,
+    };
+    stream.decompressed_content().ok().or_else(|| Some(stream.content.clone()))
+}
+
+/// Vrai si le flux est une ancienne couche OCR invisible (`3 Tr` + `/DawalOCR`, sans texte visible).
+fn is_old_dawal_ocr_stream(inc: &IncrementalDocument, obj: &Object) -> bool {
+    let Some(bytes) = stream_bytes(inc, obj) else { return false };
+    let text = String::from_utf8_lossy(&bytes);
+    text.contains("/DawalOCR ")
+        && text.contains("3 Tr")
+        && !text.contains("0 Tr")
+        && !text.contains("/DawalScan")
+        && !text.contains(" Do")
+}
+
+/// Vrai si le flux est uniquement notre enveloppe d'ouverture `q\n`.
+fn is_bare_q_opener(inc: &IncrementalDocument, obj: &Object) -> bool {
+    let Some(bytes) = stream_bytes(inc, obj) else { return false };
+    bytes.iter().filter(|b| !b.is_ascii_whitespace()).eq(b"q".iter())
+}
+
+/// Écrit les couches OCR dans une mise à jour incrémentale.
 ///
 /// Le contenu existant est encadré par `q … Q` (flux ajouté en tête), la couche OCR
-/// commence par `Q` : elle part donc toujours de l'état graphique initial de la page,
-/// quel que soit le contenu d'origine.
-fn add_text_layers(data: &[u8], layers: &[PageLayer], edit_plan: Option<&crate::fonts::EmbedPlan>) -> Result<Vec<u8>> {
+/// commence par un unique `Q` : elle part donc toujours de l'état graphique initial de la
+/// page, quel que soit le contenu d'origine. Lors d'un passage en mode modifiable sur une
+/// page qui contenait déjà une couche invisible `DawalOCR`, celle-ci (et son `q` apparié)
+/// est retirée de `/Contents` pour éviter les doublons de recherche.
+fn add_text_layers(
+    data: &[u8],
+    layers: &[PageLayer],
+    edit_plans: Option<&crate::scan_edit::ScanFontPlans>,
+) -> Result<Vec<u8>> {
     let doc = Document::load_mem(data)?;
     if doc.is_encrypted() {
         return Err(DawalError::Encrypted);
     }
     let page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
-    let font_id = add_ocr_font(&mut inc);
-    let edit_font_id = match edit_plan.filter(|p| !p.is_empty() && layers.iter().any(|l| l.edit_font)) {
-        Some(plan) => Some(plan.build(&mut inc.new_document).map_err(DawalError::Edit)?),
+    let font_id = layers.iter().any(|l| l.ocr_font).then(|| add_ocr_font(&mut inc));
+    let edit_regular_id = match edit_plans.filter(|p| !p.regular.is_empty() && layers.iter().any(|l| l.edit_regular_font)) {
+        Some(plans) => Some(plans.regular.build(&mut inc.new_document).map_err(DawalError::Edit)?),
+        None => None,
+    };
+    let edit_bold_id = match edit_plans.filter(|p| !p.bold.is_empty() && layers.iter().any(|l| l.edit_bold_font)) {
+        Some(plans) => Some(plans.bold.build(&mut inc.new_document).map_err(DawalError::Edit)?),
         None => None,
     };
     let open_id = inc.new_document.add_object(Stream::new(Dictionary::new(), b"q\n".to_vec()));
@@ -845,7 +933,7 @@ fn add_text_layers(data: &[u8], layers: &[PageLayer], edit_plan: Option<&crate::
         let layer_id = inc.new_document.add_object(stream);
 
         inc.opt_clone_object_to_new_document(page_id)?;
-        let existing: Vec<Object> = {
+        let mut existing: Vec<Object> = {
             let page = inc.new_document.get_dictionary(page_id)?;
             match page.get(b"Contents") {
                 Ok(Object::Reference(id)) => match inc.get_prev_documents().get_object(*id) {
@@ -859,15 +947,35 @@ fn add_text_layers(data: &[u8], layers: &[PageLayer], edit_plan: Option<&crate::
                 _ => Vec::new(),
             }
         };
+        // Si on ajoute une couche modifiable, retirer une éventuelle ancienne couche OCR
+        // invisible (`3 Tr`) de Dawal ainsi que son `q\n` d'ouverture apparié.
+        if layer.edit_regular_font || layer.edit_bold_font {
+            let mut removed_ocr = 0usize;
+            existing.retain(|obj| {
+                if is_old_dawal_ocr_stream(&inc, obj) {
+                    removed_ocr += 1;
+                    false
+                } else {
+                    true
+                }
+            });
+            while removed_ocr > 0 && existing.first().is_some_and(|obj| is_bare_q_opener(&inc, obj)) {
+                existing.remove(0);
+                removed_ocr -= 1;
+            }
+        }
         let mut contents = Vec::with_capacity(existing.len() + 2);
         contents.push(Object::Reference(open_id));
         contents.extend(existing);
         contents.push(Object::Reference(layer_id));
-        if layer.ocr_font {
-            add_font_resource(&mut inc, page_id, FONT_RESOURCE, font_id)?;
+        if let (true, Some(id)) = (layer.ocr_font, font_id) {
+            add_font_resource(&mut inc, page_id, FONT_RESOURCE, id)?;
         }
-        if let (true, Some(id)) = (layer.edit_font, edit_font_id) {
+        if let (true, Some(id)) = (layer.edit_regular_font, edit_regular_id) {
             add_font_resource(&mut inc, page_id, crate::scan_edit::EDIT_FONT_RESOURCE, id)?;
+        }
+        if let (true, Some(id)) = (layer.edit_bold_font, edit_bold_id) {
+            add_font_resource(&mut inc, page_id, crate::scan_edit::EDIT_FONT_BOLD_RESOURCE, id)?;
         }
         let page = inc.new_document.get_object_mut(page_id)?.as_dict_mut()?;
         page.set("Contents", Object::Array(contents));
@@ -926,7 +1034,15 @@ mod tests {
         ];
         let pdf = load_pdf(&data).unwrap();
         let to_user = pdf.pages()[0].initial_transform(true).to_kurbo().inverse();
-        let layer = PageLayer { index: 0, content: text_layer(&words, to_user), ocr_font: true, edit_font: false };
+        let mut content = b"Q\n".to_vec();
+        content.extend(text_layer(&words, to_user));
+        let layer = PageLayer {
+            index: 0,
+            content,
+            ocr_font: true,
+            edit_regular_font: false,
+            edit_bold_font: false,
+        };
         let out = add_text_layers(&data, &[layer], None).unwrap();
         assert!(out.starts_with(&data), "mise à jour incrémentale attendue");
 

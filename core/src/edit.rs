@@ -266,6 +266,13 @@ fn group_lines(
     let mut prev: Option<(Point, Point, Vec2, f64)> = None;
     let mut prev_mcid: Option<i64> = None;
     for (si, s) in segs.iter().enumerate() {
+        // Ne jamais exposer le texte invisible (`3 Tr`, couche OCR consultable) comme
+        // texte modifiable : sa modification ne produirait aucun changement visible.
+        if s.invisible {
+            prev = None;
+            prev_mcid = None;
+            continue;
+        }
         let up = Vec2::new(-s.dir.y, s.dir.x) * s.size_dev;
         for (ui, u) in s.units.iter().enumerate() {
             let Unit::Code { text, .. } = u else { continue };
@@ -673,20 +680,47 @@ fn mcid_parents(doc: &Document, page_id: lopdf::ObjectId) -> HashMap<i64, lopdf:
     out
 }
 
+fn same_rgb(a: u32, b: u32) -> bool {
+    let dr = ((a >> 16) & 0xFF).abs_diff((b >> 16) & 0xFF);
+    let dg = ((a >> 8) & 0xFF).abs_diff((b >> 8) & 0xFF);
+    let db = (a & 0xFF).abs_diff(b & 0xFF);
+    dr <= 36 && dg <= 36 && db <= 36
+}
+
 /// Regroupe les lignes (dans l'ordre du flux) en paragraphes. Dans un PDF balisé, deux
 /// lignes de deux éléments de structure différents ne sont jamais réunies.
-fn group_blocks(lines: &[RawLine], parents: &HashMap<i64, lopdf::ObjectId>, rules: &Rules) -> Vec<Vec<usize>> {
+fn group_blocks(
+    lines: &[RawLine],
+    segs: &[Segment],
+    fonts: &std::collections::BTreeMap<Vec<u8>, crate::replace::FontInfo<'_>>,
+    colors: &HashMap<usize, u32>,
+    parents: &HashMap<i64, lopdf::ObjectId>,
+    rules: &Rules,
+) -> Vec<Vec<usize>> {
+    let style_of = |l: &RawLine| -> (bool, bool, u32) {
+        let seg = &segs[dominant_seg(l, segs)];
+        let fb = fonts.get(&seg.font.name).map(|f| f.fallback);
+        let bold = fb.is_some_and(|f| f.bold);
+        let italic = fb.is_some_and(|f| f.italic);
+        let color = colors.get(&seg.op_index).copied().unwrap_or(0);
+        (bold, italic, color)
+    };
+    let styles: Vec<(bool, bool, u32)> = lines.iter().map(style_of).collect();
     let mut blocks: Vec<Vec<usize>> = Vec::new();
     for (i, cur) in lines.iter().enumerate() {
+        let (cur_bold, cur_italic, cur_color) = styles[i];
         // Le bloc précédent d'abord, puis les autres (une ligne ajoutée par Dawal est écrite
         // à la fin du flux, loin de son paragraphe).
         let fits = |block: &Vec<usize>| {
-            let prev = &lines[*block.last().expect("bloc non vide")];
+            let prev_idx = *block.last().expect("bloc non vide");
+            let prev = &lines[prev_idx];
+            let (prev_bold, prev_italic, prev_color) = styles[prev_idx];
+            let same_style = prev_bold == cur_bold && prev_italic == cur_italic && same_rgb(prev_color, cur_color);
             let same_dir = (prev.dir - cur.dir).hypot() < 1e-3;
             let size = prev.size.max(cur.size);
             let same_size = (prev.size - cur.size).abs() <= size * 0.12;
             let down = (prev.origin - cur.origin).dot(prev.up());
-            let step_ok = down >= size * 0.9 && down <= size * 2.15;
+            let step_ok = down >= size * 0.9 && down <= size * 2.0;
             // Interligne régulier dans le paragraphe.
             let regular = block.len() < 2 || {
                 let a = &lines[block[block.len() - 2]];
@@ -695,13 +729,16 @@ fn group_blocks(lines: &[RawLine], parents: &HashMap<i64, lopdf::ObjectId>, rule
             };
             let (a0, a1) = (prev.origin.to_vec2().dot(prev.dir), prev.end.to_vec2().dot(prev.dir));
             let (b0, b1) = (cur.origin.to_vec2().dot(prev.dir), cur.end.to_vec2().dot(prev.dir));
-            let overlap = a1.min(b1) - a0.max(b0);
-            let aligned = (a0 - b0).abs() < size * 1.5 || overlap > (a1 - a0).min(b1 - b0) * 0.5;
+            let center_a = (a0 + a1) * 0.5;
+            let center_b = (b0 + b1) * 0.5;
+            let aligned = (a0 - b0).abs() < size * 1.5
+                || (center_a - center_b).abs() < size * 1.2
+                || (a1 - b1).abs() < size * 1.2;
             let elem = |l: &RawLine| l.mcid.and_then(|m| parents.get(&m));
             let same_tag = !(elem(prev).is_some() && elem(cur).is_some() && elem(prev) != elem(cur));
             // Lignes d'un tableau : séparées par un filet horizontal.
             let ruled = rules.h_between(prev.origin, cur.origin, a0.min(b0), a1.max(b1), size);
-            same_dir && same_size && step_ok && regular && aligned && same_tag && !ruled
+            same_style && same_dir && same_size && step_ok && regular && aligned && same_tag && !ruled
         };
         if let Some(k) = (0..blocks.len()).rev().find(|&k| fits(&blocks[k])) {
             blocks[k].push(i);
@@ -760,7 +797,7 @@ pub fn text_blocks(data: &[u8], page: usize) -> Result<Vec<TextBlock>> {
     let lines = group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents);
     let scale = (to_display * Point::new(0.0, 1.0) - to_display * Point::ORIGIN).hypot();
     let mut out = Vec::new();
-    for (index, block) in group_blocks(&lines, &parents, &rules).into_iter().enumerate() {
+    for (index, block) in group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules).into_iter().enumerate() {
         let first = &lines[block[0]];
         let seg = &prep.segs[dominant_seg(first, &prep.segs)];
         let info = &prep.fonts[&seg.font.name];
@@ -852,8 +889,9 @@ pub fn replace_block(
     };
     let rules = page_rules(&prep.operations);
     let parents = mcid_parents(&doc, page_id);
+    let colors = fill_colors(&prep.operations);
     let lines = group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents);
-    let blocks = group_blocks(&lines, &parents, &rules);
+    let blocks = group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules);
     let block = blocks
         .get(index)
         .filter(|b| block_text(&lines, b) == expected)
@@ -909,7 +947,6 @@ pub fn replace_block(
     // Lignes supplémentaires, sous la dernière, alignées sur le corps du paragraphe.
     let leading = if block.len() > 1 { (first.origin - lines[block[1]].origin).dot(first.up()) } else { size * 1.2 };
     let last_seg = &prep.segs[dominant_seg(last, &prep.segs)];
-    let colors = fill_colors(&prep.operations);
     let color = colors.get(&last_seg.op_index).copied().unwrap_or(0);
     let linear = {
         let c = last_seg.matrix.as_coeffs();
@@ -923,6 +960,7 @@ pub fn replace_block(
         extra.push(NewText {
             font: last_seg.font.clone(),
             matrix: Affine::translate(p.to_vec2()) * linear,
+            th: last_seg.th,
             color,
             text: text.clone(),
         });
@@ -957,8 +995,9 @@ pub fn delete_block(data: &[u8], page: usize, index: usize, expected: &str) -> R
     };
     let rules = page_rules(&prep.operations);
     let parents = mcid_parents(&doc, page_id);
+    let colors = fill_colors(&prep.operations);
     let lines = group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents);
-    let blocks = group_blocks(&lines, &parents, &rules);
+    let blocks = group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules);
     let block = blocks
         .get(index)
         .filter(|b| block_text(&lines, b) == expected)
@@ -1016,15 +1055,15 @@ pub fn move_block(
     };
     let rules = page_rules(&prep.operations);
     let parents = mcid_parents(&doc, page_id);
+    let colors = fill_colors(&prep.operations);
     let lines = group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents);
-    let blocks = group_blocks(&lines, &parents, &rules);
+    let blocks = group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules);
     let block = blocks
         .get(index)
         .filter(|b| block_text(&lines, b) == expected)
         .ok_or_else(|| DawalError::Edit("le paragraphe a changé depuis la sélection : réessayez".into()))?
         .clone();
 
-    let colors = fill_colors(&prep.operations);
     let mut edits = Vec::new();
     let mut extra = Vec::new();
     for &li in &block {
@@ -1046,6 +1085,7 @@ pub fn move_block(
             extra.push(NewText {
                 font: seg.font.clone(),
                 matrix: Affine::translate(p.to_vec2()) * linear,
+                th: seg.th,
                 color,
                 text,
             });

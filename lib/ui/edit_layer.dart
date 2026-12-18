@@ -25,6 +25,7 @@ class TextEditLayer extends StatefulWidget {
     required this.onMove,
     required this.onDelete,
     required this.onSelectionChanged,
+    this.onBlocksCountLoaded,
   });
 
   final DawalDocument document;
@@ -36,6 +37,7 @@ class TextEditLayer extends StatefulWidget {
   final Future<void> Function(TextBlockDto block, double dxPt, double dyPt) onMove;
   final Future<void> Function(TextBlockDto block) onDelete;
   final void Function(TextBlockDto? block, String currentText) onSelectionChanged;
+  final void Function(int page, int count)? onBlocksCountLoaded;
 
   @override
   State<TextEditLayer> createState() => _TextEditLayerState();
@@ -94,10 +96,14 @@ class _TextEditLayerState extends State<TextEditLayer> {
       (lines) {
         if (mounted && widget.page == page && widget.revision == revision) {
           setState(() => _lines = lines);
+          widget.onBlocksCountLoaded?.call(page, lines.length);
         }
       },
       onError: (Object _) {
-        if (mounted) setState(() => _lines = const []);
+        if (mounted) {
+          setState(() => _lines = const []);
+          widget.onBlocksCountLoaded?.call(page, 0);
+        }
       },
     );
   }
@@ -232,13 +238,15 @@ class _TextEditLayerState extends State<TextEditLayer> {
     final lines = _lines;
     if (lines == null) return const SizedBox.expand();
     final editing = _editing;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        for (var i = 0; i < lines.length; i++)
-          if (editing == null || editing.index != lines[i].index) _box(lines[i], i),
-        if (editing != null) ..._editorWidgets(context, editing),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) => Stack(
+        clipBehavior: Clip.none,
+        children: [
+          for (var i = 0; i < lines.length; i++)
+            if (editing == null || editing.index != lines[i].index) _box(lines[i], i),
+          if (editing != null) ..._editorWidgets(context, editing, constraints.maxWidth, constraints.maxHeight),
+        ],
+      ),
     );
   }
 
@@ -279,24 +287,38 @@ class _TextEditLayerState extends State<TextEditLayer> {
     );
   }
 
-  List<Widget> _editorWidgets(BuildContext context, TextBlockDto line) {
+  List<Widget> _editorWidgets(BuildContext context, TextBlockDto line, double pageW, double pageH) {
     final base = _rectOf(line);
     final delta = _dragDeltaPx ?? Offset.zero;
     final r = base.shift(delta);
     final style = _styleOf(line);
     final multi = line.lineCount > 1;
-    final width = multi
-        ? r.width + style.fontSize! * 0.6
-        : math.max(140.0, r.width + style.fontSize! * 6);
+    final desiredWidth = multi
+        ? r.width + style.fontSize! * 0.8
+        : math.max(120.0, r.width + style.fontSize! * 4.5);
+    final editorLeft = (r.left - 4).clamp(0.0, math.max(0.0, pageW - 120.0)).toDouble();
+    final editorWidth = desiredWidth.clamp(80.0, math.max(80.0, pageW - editorLeft + 16.0)).toDouble();
     final lineHeight = line.lineCount > 1 ? (line.leading / line.fontSize).clamp(1.0, 2.5) : 1.15;
     final editStyle = style.copyWith(height: lineHeight);
-    final toolbarTop = r.top >= 44 ? r.top - 40 : r.bottom + 8;
+    final toolbarLeft = (r.left - 4).clamp(4.0, math.max(4.0, pageW - 216.0)).toDouble();
+    final toolbarTop = r.top >= 44 ? r.top - 42 : math.min(r.bottom + 8, math.max(4.0, pageH - 40.0));
+
+    // Contraste automatique : si le texte est clair (ex. blanc sur bandeau noir TOTAL TTC),
+    // on affiche un fond sombre pour qu'il reste parfaitement lisible pendant la saisie.
+    final cr = (line.color >> 16) & 0xFF;
+    final cg = (line.color >> 8) & 0xFF;
+    final cb = line.color & 0xFF;
+    final textLum = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+    final isLightText = textLum > 175;
+    final editorBg = isLightText
+        ? const Color(0xFF14141A).withValues(alpha: _dragDeltaPx == null ? 0.96 : 0.85)
+        : Colors.white.withValues(alpha: _dragDeltaPx == null ? 0.96 : 0.85);
 
     return [
       Positioned(
-        left: r.left - 4,
+        left: editorLeft,
         top: r.top - 4,
-        width: width + 8,
+        width: editorWidth,
         child: TapRegion(
           groupId: dawalTextEditTapGroup,
           onTapOutside: (_) {
@@ -312,7 +334,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
               const SingleActivator(LogicalKeyboardKey.numpadEnter): _commit,
             },
             child: Material(
-              color: Colors.white.withValues(alpha: _dragDeltaPx == null ? 0.96 : 0.85),
+              color: editorBg,
               elevation: 3,
               shadowColor: const Color(0xFF1473E6).withValues(alpha: 0.35),
               shape: RoundedRectangleBorder(
@@ -333,7 +355,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
                         maxLines: null,
                         keyboardType: TextInputType.text,
                         textInputAction: TextInputAction.done,
-                        cursorColor: const Color(0xFF1473E6),
+                        cursorColor: isLightText ? Colors.white : const Color(0xFF1473E6),
                         cursorHeight: style.fontSize! * 1.1,
                         decoration: const InputDecoration.collapsed(hintText: ''),
                         textAlignVertical: TextAlignVertical.center,
@@ -354,7 +376,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
       ),
       // Barre flottante d'actions sur le bloc sélectionné : Déplacer, Valider, Supprimer, Annuler
       Positioned(
-        left: r.left - 4,
+        left: toolbarLeft,
         top: toolbarTop,
         child: TapRegion(
           groupId: dawalTextEditTapGroup,

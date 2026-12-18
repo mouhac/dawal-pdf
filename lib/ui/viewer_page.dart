@@ -112,6 +112,7 @@ class _ViewerPageState extends State<ViewerPage> {
 
   // Pages scannées / OCR
   List<int> _scannedPages = const [];
+  final Map<int, int> _editableBlockCount = {};
   bool _ocrDismissed = false;
   bool _ocrRunning = false;
   int _ocrDone = 0;
@@ -227,6 +228,7 @@ class _ViewerPageState extends State<ViewerPage> {
         AppScope.read(context).documentOpened(path, loaded.pageCount);
       }
       _scannedPages = const [];
+      _editableBlockCount.clear();
       _ocrDismissed = false;
       if (path != null) _refreshScannedPages(loaded);
       _backStack.clear();
@@ -291,11 +293,25 @@ class _ViewerPageState extends State<ViewerPage> {
       if (doc == null) return;
       final pages = (await doc.pagesWithoutText()).toList();
       if (!mounted) return;
-      if (pages.isEmpty) {
-        showInfo(context, 'Ce document contient déjà du texte : rien à reconnaître.');
-      } else {
+      if (pages.isNotEmpty) {
         setState(() => _scannedPages = pages);
         _runOcr();
+      } else {
+        // Cas d'un PDF scanné déjà passé en OCR « consultable » (texte invisible 3 Tr) :
+        // on propose de le convertir en texte réellement modifiable.
+        final nonEditable = <int>[];
+        for (var p = 0; p < _sizes.length; p++) {
+          try {
+            final blocks = await doc.textBlocks(page: p);
+            if (blocks.isEmpty) nonEditable.add(p);
+          } catch (_) {}
+        }
+        if (!mounted) return;
+        if (nonEditable.isEmpty) {
+          showInfo(context, 'Ce document contient déjà du texte modifiable.');
+        } else {
+          await _runOcr(overridePages: nonEditable, forceEditable: true);
+        }
       }
     }
   }
@@ -612,6 +628,9 @@ class _ViewerPageState extends State<ViewerPage> {
     final oldCount = _sizes.length;
     final newSizes = doc.pageSizes();
     final clampedPage = newSizes.isEmpty ? 0 : _currentPage.clamp(0, newSizes.length - 1);
+    if (newSizes.length != oldCount) {
+      _editableBlockCount.clear();
+    }
     setState(() {
       _sizes = newSizes;
       _currentPage = clampedPage;
@@ -1206,15 +1225,24 @@ class _ViewerPageState extends State<ViewerPage> {
   }
 
   /// Reconnaît le texte des pages scannées, page par page (pour afficher l'avancement).
-  Future<void> _runOcr() async {
+  Future<void> _runOcr({List<int>? overridePages, bool forceEditable = false}) async {
     final doc = _doc;
-    if (doc == null || _ocrRunning || _scannedPages.isEmpty) return;
+    final pages = overridePages ?? List.of(_scannedPages);
+    if (doc == null || _ocrRunning || pages.isEmpty) return;
     if (!await _ensureEditAllowed()) return;
     if (!mounted) return;
     final models = ocrModelsInfo();
-    final choice = await showOcrDialog(context, models, _scannedPages.length);
-    if (choice == null || !mounted) return;
-    final pages = List.of(_scannedPages);
+    final bool editable;
+    final bool arabic;
+    if (forceEditable) {
+      editable = true;
+      arabic = false;
+    } else {
+      final choice = await showOcrDialog(context, models, pages.length);
+      if (choice == null || !mounted) return;
+      editable = choice.editable;
+      arabic = choice.arabic;
+    }
     setState(() {
       _ocrRunning = true;
       _ocrDone = 0;
@@ -1228,14 +1256,14 @@ class _ViewerPageState extends State<ViewerPage> {
         setState(() => _ocrStatus = 'Téléchargement des modèles OCR…');
         await downloadOcrModels();
       }
-      if (choice.arabic && !models.arabicAvailable) {
+      if (arabic && !models.arabicAvailable) {
         if (mounted) setState(() => _ocrStatus = 'Téléchargement du modèle arabe…');
         await downloadOcrArabic();
       }
       for (final p in pages) {
         if (!mounted) return;
         setState(() => _ocrStatus = 'Reconnaissance du texte : page ${p + 1} (${_ocrDone + 1} sur ${pages.length})…');
-        final report = await doc.runOcrMode(pages: Uint32List.fromList([p]), editable: choice.editable);
+        final report = await doc.runOcrMode(pages: Uint32List.fromList([p]), editable: editable);
         words += report.words;
         confidence += report.meanConfidence * report.words;
         if (mounted) setState(() => _ocrDone++);
@@ -1247,7 +1275,7 @@ class _ViewerPageState extends State<ViewerPage> {
         words == 0
             ? 'Aucun texte reconnu sur ces pages.'
             : 'Texte reconnu : ${formatCount(words)} mots sur ${pages.length} page(s) (confiance $mean %). '
-                  '${choice.editable ? 'Le texte est modifiable avec « Modifier ». ' : ''}'
+                  '${editable ? 'Chaque texte est maintenant modifiable avec « Modifier ». ' : ''}'
                   'Enregistrez pour le conserver.',
       );
     } catch (e) {
@@ -1726,7 +1754,7 @@ class _ViewerPageState extends State<ViewerPage> {
     final doc = _doc;
     if (doc == null) return _ErrorState(error: _openError, onRetry: () => _open(widget.path));
     final showResults = _searchOpen && _resultsOpen && _search.query.isNotEmpty;
-    final showOcr = _scannedPages.isNotEmpty && (!_ocrDismissed || _ocrRunning);
+    final showOcr = _ocrRunning || (_scannedPages.isNotEmpty && !_ocrDismissed);
     // Disposition demandée façon Adobe Acrobat Pro :
     // [Panneau Modifier à gauche] · [Barre d'outils rapides] · [Page PDF au milieu] · [Miniatures/Pages à droite]
     return Row(
@@ -1760,8 +1788,79 @@ class _ViewerPageState extends State<ViewerPage> {
           ),
         ],
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
+          child: Column(
+            children: [
+              if (showOcr)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: DawalPalette.of(context).surface,
+                    border: Border(bottom: BorderSide(color: DawalPalette.of(context).border)),
+                  ),
+                  child: Center(
+                    child: OcrBanner(
+                      scannedPages: _scannedPages.length,
+                      running: _ocrRunning,
+                      done: _ocrDone,
+                      total: _ocrTotal,
+                      status: _ocrStatus,
+                      onRun: _runOcr,
+                      onDismiss: () => setState(() => _ocrDismissed = true),
+                    ),
+                  ),
+                )
+              else if (_editMode &&
+                  !_ocrRunning &&
+                  _editableBlockCount[_currentPage] == 0 &&
+                  (_imagesByPage[_currentPage]?.isNotEmpty ?? false))
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: DawalColors.brand.withValues(alpha: 0.12),
+                    border: Border(bottom: BorderSide(color: DawalColors.brand.withValues(alpha: 0.35))),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(LucideIcons.scanText, size: 16, color: DawalColors.brand),
+                      const SizedBox(width: 8),
+                      const Flexible(
+                        child: Text(
+                          'Page scannée (texte non encore modifiable) : lancez l\'OCR pour éditer chaque ligne.',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton.icon(
+                        onPressed: () => _runOcr(overridePages: [_currentPage], forceEditable: true),
+                        icon: const Icon(LucideIcons.wandSparkles, size: 14),
+                        label: const Text('Rendre le texte modifiable (OCR)'),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (_editMode && !_searchOpen)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: DawalPalette.of(context).surface,
+                    border: Border(bottom: BorderSide(color: DawalPalette.of(context).border)),
+                  ),
+                  child: Center(
+                    child: _EditHint(tool: _studio.tool, onClose: _toggleEditMode),
+                  ),
+                ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
               if ((constraints.maxWidth - _viewportWidth).abs() > 0.5) {
                 final newWidth = constraints.maxWidth;
                 _viewportWidth = newWidth;
@@ -1802,7 +1901,7 @@ class _ViewerPageState extends State<ViewerPage> {
                             height: constraints.maxHeight,
                             child: ListView.builder(
                               controller: _scroll,
-                              padding: const EdgeInsets.symmetric(vertical: _pageGap / 2),
+                              padding: const EdgeInsets.fromLTRB(0, 12, 0, 88),
                               itemCount: _sizes.length,
                               itemExtentBuilder: (i, _) => i < _sizes.length ? _pageSizePx(i).height + _pageGap : null,
                               itemBuilder: (context, i) {
@@ -1842,6 +1941,11 @@ class _ViewerPageState extends State<ViewerPage> {
                                     onMove: _moveTextBlock,
                                     onDelete: _deleteTextBlock,
                                     onSelectionChanged: _onTextBlockSelected,
+                                    onBlocksCountLoaded: (p, count) {
+                                      if (_editableBlockCount[p] != count && mounted) {
+                                        setState(() => _editableBlockCount[p] = count);
+                                      }
+                                    },
                                   ),
                                 );
                                 return Center(
@@ -1894,32 +1998,6 @@ class _ViewerPageState extends State<ViewerPage> {
               return Stack(
                 children: [
                   Positioned.fill(child: viewer),
-                  if (showOcr)
-                    Positioned(
-                      left: 16,
-                      right: 16,
-                      bottom: 16,
-                      child: Center(
-                        child: OcrBanner(
-                          scannedPages: _scannedPages.length,
-                          running: _ocrRunning,
-                          done: _ocrDone,
-                          total: _ocrTotal,
-                          status: _ocrStatus,
-                          onRun: _runOcr,
-                          onDismiss: () => setState(() => _ocrDismissed = true),
-                        ),
-                      ),
-                    ),
-                  if (_editMode && !_searchOpen && !showOcr)
-                    Positioned(
-                      bottom: 16,
-                      left: 16,
-                      right: 16,
-                      child: Center(
-                        child: _EditHint(tool: _studio.tool, onClose: _toggleEditMode),
-                      ),
-                    ),
                   if (_searchOpen)
                     Positioned(
                       top: 12,
@@ -1942,7 +2020,10 @@ class _ViewerPageState extends State<ViewerPage> {
                     ),
                 ],
               );
-            },
+                  },
+                ),
+              ),
+            ],
           ),
         ),
         // Vue des pages (Miniatures / Signets) à DROITE de la page
