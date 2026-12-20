@@ -15,6 +15,10 @@ path = "src/bin/dawal.rs"
 [dependencies]
 # Rendu PDF 100 % Rust (sans pdfium, sans C++) : https://github.com/LaurenzV/hayro
 hayro = "0.10"
+# Décodage JPEG2000 & JPEG CMYK/YCCK + parallélisme (déjà présents via hayro/rten, zéro surcharge).
+hayro-jpeg2000 = "0.6"
+zune-jpeg = "0.5"
+rayon = "1"
 # Lecture/écriture de la structure PDF (fusion, division) : https://github.com/J-F-Liu/lopdf
 lopdf = { version = "0.48", default-features = false }
 thiserror = "2"

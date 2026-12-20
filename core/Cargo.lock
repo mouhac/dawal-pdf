@@ -309,9 +309,11 @@ dependencies = [
  "fontdb",
  "getrandom 0.4.4",
  "hayro",
+ "hayro-jpeg2000",
  "image",
  "lopdf",
  "pdfium-render",
+ "rayon",
  "regex",
  "rten",
  "rten-tensor",
@@ -325,6 +327,7 @@ dependencies = [
  "unicode-normalization",
  "ureq",
  "winreg",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -642,6 +645,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a290bb5f51468fc428edf8099674e85ce10fdf5257d9b3cc144a3b7eb94f1776"
 dependencies = [
  "fearless_simd",
+ "image",
+ "moxcms",
 ]
 
 [[package]]

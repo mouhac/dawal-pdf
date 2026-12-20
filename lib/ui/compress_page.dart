@@ -164,7 +164,8 @@ class _CompressPageState extends State<CompressPage> {
           _LevelOption(
             selected: _level == CompressPreset.balanced,
             title: 'Équilibré (recommandé)',
-            subtitle: 'Images ramenées à 150 DPI (JPEG qualité 75) + optimisation sans perte. Idéal pour partager.',
+            subtitle:
+                'PDF normaux et scannés/OCR : images optimisées à 150 DPI (JPEG 75), texte et masques nets intacts.',
             icon: LucideIcons.scale,
             onTap: _busy ? null : () => setState(() => _level = CompressPreset.balanced),
           ),
@@ -172,7 +173,8 @@ class _CompressPageState extends State<CompressPage> {
           _LevelOption(
             selected: _level == CompressPreset.strong,
             title: 'Maximum (taille minimale)',
-            subtitle: 'Images ramenées à 100 DPI (JPEG qualité 55). Idéal pour les pièces jointes volumineuses.',
+            subtitle:
+                'Compression maximale (100 DPI / scans MRC allégés) tout en préservant les pages et la couche OCR.',
             icon: LucideIcons.minimize2,
             onTap: _busy ? null : () => setState(() => _level = CompressPreset.strong),
           ),

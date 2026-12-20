@@ -335,7 +335,7 @@ fn dct_avec_decodeparms_icc_cmyk_et_minimal_preserves() {
     doc.save_to(&mut bytes).unwrap();
 
     let (_, report) = compress_pdf_bytes(&bytes, &CompressOptions { level: CompressLevel::Strong, strip_metadata: false }).unwrap();
-    assert_eq!(report.images_optimized, 0, "CMYK et DCTDecode+/DecodeParms doivent rester intacts");
+    assert_eq!(report.images_optimized, 1, "CMYK est optimisé en RGB tandis que DCTDecode+/ColorTransform 0 reste intact");
 
     // 2. Garantie de non-grossissement sur un PDF déjà minimal.
     let mut tiny = Document::with_version("1.7");
@@ -352,4 +352,99 @@ fn dct_avec_decodeparms_icc_cmyk_et_minimal_preserves() {
     let (out_tiny, rep_tiny) = compress_pdf_bytes(&tiny_bytes, &CompressOptions::default()).unwrap();
     assert!(out_tiny.len() <= tiny_bytes.len());
     assert_eq!(rep_tiny.compressed_bytes, out_tiny.len() as u64);
+}
+
+#[test]
+fn icc_indexed_flate_predictor_et_mask_array() {
+    let mut doc = Document::with_version("1.7");
+    let pages_id = doc.new_object_id();
+    let (w, h) = (300u32, 300u32);
+
+    // 1. Image RGB avec espace [/ICCBased N=3] : doit être optimisée ET garder son profil ICC.
+    let icc_id = doc.add_object(Stream::new(dictionary! { "N" => 3 }, vec![0u8; 128]));
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            rgb.push(((x * 255) / w) as u8);
+            rgb.push(((y * 255) / h) as u8);
+            rgb.push((((x + y) * 255) / (w + h)) as u8);
+        }
+    }
+    let icc_img = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image",
+            "Width" => w as i64, "Height" => h as i64,
+            "ColorSpace" => vec![Object::Name(b"ICCBased".to_vec()), Object::Reference(icc_id)],
+            "BitsPerComponent" => 8,
+        },
+        rgb.clone(),
+    ));
+
+    // 2. Image [/Indexed /DeviceRGB 255 <palette>] : palette étendue en RGB puis compressée.
+    let mut palette = Vec::with_capacity(256 * 3);
+    for i in 0..=255u8 {
+        palette.extend_from_slice(&[i, 255 - i, (i / 2).saturating_add(60)]);
+    }
+    let idx_pixels: Vec<u8> = (0..(w * h)).map(|k| ((k * 7) % 256) as u8).collect();
+    let idx_img = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image",
+            "Width" => w as i64, "Height" => h as i64,
+            "ColorSpace" => vec![
+                Object::Name(b"Indexed".to_vec()),
+                Object::Name(b"DeviceRGB".to_vec()),
+                Object::Integer(255),
+                Object::String(palette, lopdf::StringFormat::Hexadecimal),
+            ],
+            "BitsPerComponent" => 8,
+        },
+        idx_pixels,
+    ));
+
+    // 3. Image avec /Mask tableau indirect (chroma-key par référence) : NE DOIT PAS être convertie en JPEG.
+    let mask_arr_id = doc.add_object(Object::Array(vec![
+        0.into(), 0.into(), 0.into(), 0.into(), 0.into(), 0.into(),
+    ]));
+    let chroma_img = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image",
+            "Width" => w as i64, "Height" => h as i64,
+            "ColorSpace" => "DeviceRGB",
+            "BitsPerComponent" => 8,
+            "Mask" => Object::Reference(mask_arr_id),
+        },
+        rgb,
+    ));
+
+    let content = doc.add_object(Stream::new(
+        Dictionary::new(),
+        b"q 144 0 0 144 20 500 cm /Im0 Do Q\nq 144 0 0 144 200 500 cm /Im1 Do Q\nq 144 0 0 144 380 500 cm /Im2 Do Q\n".to_vec(),
+    ));
+    let page = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        "Resources" => dictionary! {
+            "XObject" => dictionary! { "Im0" => icc_img, "Im1" => idx_img, "Im2" => chroma_img }
+        },
+        "Contents" => content,
+    });
+    doc.objects.insert(pages_id, Object::Dictionary(dictionary! {
+        "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+    }));
+    let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", cat);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+
+    let (out, rep) = compress_pdf_bytes(&bytes, &CompressOptions { level: CompressLevel::Balanced, strip_metadata: false }).unwrap();
+    assert_eq!(rep.images_optimized, 2, "ICCBased + Indexed doivent être optimisées, chroma-key /Mask [...] préservée");
+    let after = Document::load_mem(&out).unwrap();
+    // Vérifie que l'image ICCBased a conservé son profil [/ICCBased ...].
+    let has_icc = after.objects.values().any(|o| match o {
+        Object::Stream(s) => s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image")
+            && matches!(s.dict.get(b"ColorSpace"), Ok(Object::Array(a)) if a.first().and_then(|x| x.as_name().ok()) == Some(b"ICCBased")),
+        _ => false,
+    });
+    assert!(has_icc, "Le profil ColorSpace [/ICCBased ...] doit être conservé après compression !");
+    PdfDocument::from_bytes(out).unwrap().render_page(0, 1.0).unwrap();
 }
