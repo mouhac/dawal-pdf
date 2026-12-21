@@ -1329,6 +1329,8 @@ class _ViewerPageState extends State<ViewerPage> {
       showInfo(context, 'Document enregistré : $name');
       if (target != oldPath) {
         AppScope.read(context).documentSavedAs(oldPath, target, doc.pageCount, tabId: widget.tabId);
+      } else {
+        AppScope.read(context).documentOpened(target, doc.pageCount);
       }
     } catch (e) {
       if (mounted) showError(context, e);

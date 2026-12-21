@@ -29,6 +29,9 @@ class DocumentTab extends AppTab {
   /// Vrai quand l'onglet contient des modifications non enregistrées.
   bool modified = false;
 
+  /// Nombre de pages connu une fois le document chargé (utile pour rafraîchir les récents).
+  int pageCount = 0;
+
   /// Callback enregistré par `ViewerPage` : demande confirmation avant fermeture (`true` = fermer).
   Future<bool> Function()? confirmClose;
 
@@ -76,6 +79,14 @@ class AppState extends ChangeNotifier {
 
   List<RecentFileDto> recents = const [];
   bool recentsLoaded = false;
+  Future<void> _recentsQueue = Future.value();
+  int _recentsSeq = 0;
+
+  Future<void> _enqueueRecents(Future<void> Function() task) {
+    final next = _recentsQueue.catchError((Object _) {}).then((_) => task());
+    _recentsQueue = next;
+    return next;
+  }
 
   late ThemeMode _themeMode;
   ThemeMode get themeMode => _themeMode;
@@ -91,6 +102,7 @@ class AppState extends ChangeNotifier {
     activeTabId = null;
     if (section != null) homeSection = section;
     notifyListeners();
+    refreshRecents();
   }
 
   void activate(AppTab tab) {
@@ -101,7 +113,13 @@ class AppState extends ChangeNotifier {
   /// Ouvre un PDF dans un onglet (ou réactive l'onglet s'il est déjà ouvert).
   void openDocument(String path) {
     final existing = tabs.whereType<DocumentTab>().where((t) => t.path != null && _samePath(t.path!, path)).firstOrNull;
-    if (existing != null) return activate(existing);
+    if (existing != null) {
+      activate(existing);
+      if (existing.pageCount > 0) {
+        documentOpened(existing.path!, existing.pageCount);
+      }
+      return;
+    }
     final tab = DocumentTab(path);
     tabs.add(tab);
     activate(tab);
@@ -183,7 +201,8 @@ class AppState extends ChangeNotifier {
     return requestCloseTab(t);
   }
 
-  /// Vérifie tous les onglets modifiés avant la fermeture complète de la fenêtre.
+  /// Vérifie tous les onglets modifiés avant la fermeture complète de la fenêtre,
+  /// puis attend la fin de toute écriture en cours dans `recents.json`.
   Future<bool> confirmExitApp() async {
     final dirty = tabs.whereType<DocumentTab>().where((t) => t.modified && t.confirmClose != null).toList();
     for (final tab in dirty) {
@@ -191,6 +210,9 @@ class AppState extends ChangeNotifier {
       final ok = await tab.confirmClose!();
       if (!ok) return false;
     }
+    try {
+      await _recentsQueue.timeout(const Duration(seconds: 2));
+    } catch (_) {}
     return true;
   }
 
@@ -209,20 +231,33 @@ class AppState extends ChangeNotifier {
     if (t != null) closeTab(t);
   }
 
-  Future<void> refreshRecents() async {
-    recents = await recentFiles();
-    recentsLoaded = true;
-    notifyListeners();
+  Future<void> _reloadRecentsNow() async {
+    final seq = ++_recentsSeq;
+    final list = await recentFiles();
+    if (seq == _recentsSeq) {
+      recents = list;
+      recentsLoaded = true;
+      notifyListeners();
+    }
   }
 
-  /// Appelé par le lecteur quand un document s'est ouvert correctement.
-  Future<void> documentOpened(String path, int pageCount) async {
-    try {
-      await recentTouch(path: path, pageCount: pageCount);
-    } catch (_) {
-      // L'historique est un confort : on n'empêche jamais l'ouverture.
+  Future<void> refreshRecents() => _enqueueRecents(_reloadRecentsNow);
+
+  /// Appelé par le lecteur quand un document s'est ouvert ou a été enregistré.
+  Future<void> documentOpened(String path, int pageCount) {
+    for (final t in tabs.whereType<DocumentTab>()) {
+      if (t.path != null && _samePath(t.path!, path)) {
+        t.pageCount = pageCount;
+      }
     }
-    await refreshRecents();
+    return _enqueueRecents(() async {
+      try {
+        await recentTouch(path: path, pageCount: pageCount);
+      } catch (_) {
+        // L'historique est un confort : on n'empêche jamais l'ouverture.
+      }
+      await _reloadRecentsNow();
+    });
   }
 
   /// Appelé après « Enregistrer » (nouveau document) ou « Enregistrer sous… » :
@@ -233,28 +268,30 @@ class AppState extends ChangeNotifier {
       final matchesPath = oldPath != null && t.path != null && _samePath(t.path!, oldPath);
       if (matchesTab || matchesPath) {
         t.path = newPath;
+        t.pageCount = pageCount;
       }
     }
     notifyListeners();
     await documentOpened(newPath, pageCount);
   }
 
-  Future<void> toggleFavorite(RecentFileDto r) async {
-    await recentSetFavorite(path: r.path, favorite: !r.favorite);
-    await refreshRecents();
-  }
+  Future<void> toggleFavorite(RecentFileDto r) => _enqueueRecents(() async {
+        await recentSetFavorite(path: r.path, favorite: !r.favorite);
+        await _reloadRecentsNow();
+      });
 
-  Future<void> forget(RecentFileDto r) async {
-    await recentRemove(path: r.path);
-    await refreshRecents();
-  }
+  Future<void> forget(RecentFileDto r) => _enqueueRecents(() async {
+        await recentRemove(path: r.path);
+        await _reloadRecentsNow();
+      });
 
-  Future<void> clearRecents() async {
-    await recentClear();
-    await refreshRecents();
-  }
+  Future<void> clearRecents() => _enqueueRecents(() async {
+        await recentClear();
+        await _reloadRecentsNow();
+      });
 
-  static bool _samePath(String a, String b) => a.toLowerCase() == b.toLowerCase();
+  static bool _samePath(String a, String b) =>
+      a.replaceAll('/', '\\').toLowerCase() == b.replaceAll('/', '\\').toLowerCase();
 }
 
 /// Donne accès à [AppState] dans tout l'arbre de widgets : `AppScope.of(context)`.

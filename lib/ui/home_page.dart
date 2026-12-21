@@ -630,7 +630,11 @@ class _RecentsTableState extends State<_RecentsTable> {
             ),
           )
         else if (_grid)
-          Wrap(spacing: 16, runSpacing: 16, children: [for (final r in widget.items) _RecentGridCard(r)])
+          Wrap(
+            spacing: 16,
+            runSpacing: 16,
+            children: [for (final r in widget.items) _RecentGridCard(r, key: ValueKey(r.path))],
+          )
         else ...[
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -646,7 +650,7 @@ class _RecentsTableState extends State<_RecentsTable> {
             ),
           ),
           Divider(color: palette.border),
-          for (final r in widget.items) _RecentRow(r),
+          for (final r in widget.items) _RecentRow(r, key: ValueKey(r.path)),
         ],
         if (widget.onClear != null)
           Padding(
@@ -662,7 +666,7 @@ class _RecentsTableState extends State<_RecentsTable> {
 }
 
 class _RecentRow extends StatelessWidget {
-  const _RecentRow(this.r);
+  const _RecentRow(this.r, {super.key});
   final RecentFileDto r;
 
   @override
@@ -725,7 +729,7 @@ class _RecentRow extends StatelessWidget {
 }
 
 class _RecentGridCard extends StatelessWidget {
-  const _RecentGridCard(this.r);
+  const _RecentGridCard(this.r, {super.key});
   final RecentFileDto r;
 
   @override
@@ -820,23 +824,37 @@ class _ThumbState extends State<_Thumb> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _load(fromInit: true);
   }
 
   @override
   void didUpdateWidget(covariant _Thumb old) {
     super.didUpdateWidget(old);
-    if (old.r.path != widget.r.path || old.r.lastOpened != widget.r.lastOpened) _load();
+    if (old.r.path != widget.r.path ||
+        old.r.sizeBytes != widget.r.sizeBytes ||
+        old.r.lastOpened != widget.r.lastOpened) {
+      _load();
+    }
   }
 
-  Future<void> _load() async {
-    final key = '${widget.r.path}|${widget.r.sizeBytes}|${widget.r.lastOpened}';
-    _png = _Thumb._memory[key];
-    if (_png != null || !widget.r.exists) return;
+  String _cacheKey(RecentFileDto r) => '${r.path}|${r.sizeBytes}|${r.lastOpened}';
+
+  Future<void> _load({bool fromInit = false}) async {
+    final reqPath = widget.r.path;
+    final key = _cacheKey(widget.r);
+    final cached = _Thumb._memory[key];
+    if (fromInit) {
+      _png = cached;
+    } else if (_png != cached) {
+      setState(() => _png = cached);
+    }
+    if (cached != null || !widget.r.exists) return;
     try {
-      final png = await fileThumbnail(path: widget.r.path, maxWidth: 260);
+      final png = await fileThumbnail(path: reqPath, maxWidth: 260);
       _Thumb._memory[key] = png;
-      if (mounted) setState(() => _png = png);
+      if (mounted && _cacheKey(widget.r) == key) {
+        setState(() => _png = png);
+      }
     } catch (_) {
       // Pas de miniature : on garde l'icône PDF.
     }

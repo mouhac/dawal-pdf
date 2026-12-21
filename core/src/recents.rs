@@ -2,14 +2,22 @@
 //! (`%APPDATA%\DawalPDF\recents.json` sous Windows).
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DawalError, Result, io_err};
 
-/// Nombre maximal de fichiers gardés dans l'historique (les favoris ne sont jamais purgés).
+/// Nombre maximal de fichiers non-favoris gardés dans l'historique (les favoris ne sont jamais purgés).
 pub const MAX_RECENTS: usize = 50;
+
+/// Sérialise tous les accès à `recents.json` dans le processus afin d'éviter les écritures
+/// concurrentes et les erreurs Windows `ERROR_SHARING_VIOLATION` / `ERROR_ACCESS_DENIED`
+/// lors d'un `rename` pendant qu'une lecture est en cours.
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecentFile {
@@ -53,83 +61,122 @@ impl RecentStore {
         Self { file: file.into() }
     }
 
-    /// Liste triée : favoris d'abord, puis du plus récent au plus ancien.
+    /// Liste triée strictement du **plus récent au plus ancien** (`last_opened` décroissant).
+    /// Les favoris ont leur propre onglet « Favoris » et conservent leur étoile sans jamais
+    /// épingler un ancien fichier au sommet des « Récents ».
     /// Un fichier illisible ou absent donne une liste vide (jamais d'erreur bloquante).
     pub fn list(&self) -> Vec<RecentFile> {
-        let mut items: Vec<RecentFile> = std::fs::read(&self.file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        items.sort_by(|a, b| b.favorite.cmp(&a.favorite).then(b.last_opened.cmp(&a.last_opened)));
-        items
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        self.read_unlocked()
     }
 
     /// Ajoute ou rafraîchit `path` en tête de l'historique.
     pub fn touch(&self, path: impl AsRef<Path>, page_count: u32) -> Result<RecentFile> {
         let path = path.as_ref();
-        let key = normalize(path);
         let meta = std::fs::metadata(path).map_err(io_err(path))?;
-        let mut items = self.list();
+        let key = normalize(path);
+
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut items = self.read_unlocked();
         let favorite = items.iter().any(|r| normalize(Path::new(&r.path)) == key && r.favorite);
+        let prev_max = items.iter().map(|r| r.last_opened).max().unwrap_or(0);
         items.retain(|r| normalize(Path::new(&r.path)) != key);
+        // Garantit que le fichier qu'on vient d'ouvrir passe strictement en tête même si deux
+        // ouvertures surviennent dans la même seconde, sans dériver si l'horloge système recule.
+        let cur = now();
+        let ts = if prev_max >= cur && prev_max <= cur + 10 { prev_max + 1 } else { cur };
         let entry = RecentFile {
             path: path.to_string_lossy().into_owned(),
             name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             size_bytes: meta.len(),
             page_count,
-            last_opened: now(),
+            last_opened: ts,
             favorite,
         };
         items.insert(0, entry.clone());
-        self.save(items)?;
+        self.save_unlocked(items)?;
         Ok(entry)
     }
 
     pub fn set_favorite(&self, path: &str, favorite: bool) -> Result<()> {
         let key = normalize(Path::new(path));
-        let mut items = self.list();
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut items = self.read_unlocked();
         for r in items.iter_mut().filter(|r| normalize(Path::new(&r.path)) == key) {
             r.favorite = favorite;
         }
-        self.save(items)
+        self.save_unlocked(items)
     }
 
     pub fn remove(&self, path: &str) -> Result<()> {
         let key = normalize(Path::new(path));
-        let mut items = self.list();
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut items = self.read_unlocked();
         items.retain(|r| normalize(Path::new(&r.path)) != key);
-        self.save(items)
+        self.save_unlocked(items)
     }
 
     /// Efface l'historique mais garde les favoris.
     pub fn clear(&self) -> Result<()> {
-        let items = self.list().into_iter().filter(|r| r.favorite).collect();
-        self.save(items)
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let items = self.read_unlocked().into_iter().filter(|r| r.favorite).collect();
+        self.save_unlocked(items)
     }
 
-    fn save(&self, mut items: Vec<RecentFile>) -> Result<()> {
-        items.sort_by(|a, b| b.favorite.cmp(&a.favorite).then(b.last_opened.cmp(&a.last_opened)));
-        let mut kept = 0;
+    fn read_unlocked(&self) -> Vec<RecentFile> {
+        let mut items: Vec<RecentFile> = std::fs::read(&self.file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        items.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
+        items
+    }
+
+    fn save_unlocked(&self, mut items: Vec<RecentFile>) -> Result<()> {
+        items.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
+        let mut kept_non_fav = 0usize;
         items.retain(|r| {
             if r.favorite {
                 return true;
             }
-            kept += 1;
-            kept <= MAX_RECENTS
+            kept_non_fav += 1;
+            kept_non_fav <= MAX_RECENTS
         });
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir).map_err(io_err(dir))?;
         }
         let json = serde_json::to_vec_pretty(&items).map_err(|e| DawalError::Render(e.to_string()))?;
-        // Écriture atomique : fichier temporaire puis renommage.
-        let tmp = self.file.with_extension("json.tmp");
-        std::fs::write(&tmp, json).map_err(io_err(&tmp))?;
-        std::fs::rename(&tmp, &self.file).map_err(io_err(&self.file))?;
-        Ok(())
+
+        // Écriture atomique avec nom temporaire unique + plusieurs essais sous Windows
+        // (un antivirus ou l'indexeur peut brièvement verrouiller `recents.json`).
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let tmp = self.file.with_extension(format!("json.{pid}.{seq}.tmp"));
+        std::fs::write(&tmp, &json).map_err(io_err(&tmp))?;
+
+        let mut last_err = None;
+        for attempt in 0..6 {
+            match std::fs::rename(&tmp, &self.file) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < 5 {
+                        std::thread::sleep(Duration::from_millis(15 * (attempt + 1) as u64));
+                    }
+                }
+            }
+        }
+        // Ultime repli sous Windows si le renommage reste bloqué par un verrou externe :
+        // écriture directe dans `recents.json` pour ne JAMAIS perdre l'historique.
+        let _ = std::fs::remove_file(&tmp);
+        if std::fs::write(&self.file, &json).is_ok() {
+            return Ok(());
+        }
+        Err(io_err(&self.file)(last_err.unwrap()))
     }
 }
 
-/// Windows ne tient pas compte de la casse : `C:\A.pdf` et `c:\a.PDF` sont le même fichier.
+/// Windows ne tient pas compte de la casse ni du séparateur (`/` vs `\`).
 fn normalize(p: &Path) -> String {
     let s = p.to_string_lossy();
     if cfg!(windows) { s.to_lowercase().replace('/', "\\") } else { s.into_owned() }
@@ -154,19 +201,51 @@ mod tests {
         assert!(store.list().is_empty());
         store.touch(&a, 3).unwrap();
         store.touch(&b, 1).unwrap();
-        store.touch(&a, 3).unwrap(); // pas de doublon
+        store.touch(&a, 3).unwrap(); // pas de doublon, passe strictement en tête
         let l = store.list();
         assert_eq!(l.len(), 2);
         assert_eq!(l[0].name, "a.pdf");
+        assert_eq!(l[1].name, "b.pdf");
         assert_eq!(l[1].size_bytes, 2);
+        // Marquer un ancien fichier en favori ne l'épingle PAS au-dessus du plus récent dans « Récents ».
         store.set_favorite(&b.to_string_lossy(), true).unwrap();
-        assert_eq!(store.list()[0].name, "b.pdf"); // favori en tête
+        let l = store.list();
+        assert_eq!(l[0].name, "a.pdf");
+        assert_eq!(l[1].name, "b.pdf");
+        assert!(l[1].favorite);
+        // Mais `clear()` préserve toujours les favoris.
         store.clear().unwrap();
         let l = store.list();
         assert_eq!(l.len(), 1);
+        assert_eq!(l[0].name, "b.pdf");
         assert!(l[0].favorite);
         store.remove(&b.to_string_lossy()).unwrap();
         assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn concurrent_touches_never_lose_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let json_path = dir.path().join("recents.json");
+        let mut files = Vec::new();
+        for i in 0..16 {
+            let p = dir.path().join(format!("doc_{i:02}.pdf"));
+            std::fs::write(&p, format!("pdf-{i}")).unwrap();
+            files.push(p);
+        }
+        std::thread::scope(|s| {
+            for (i, p) in files.iter().enumerate() {
+                let jp = json_path.clone();
+                s.spawn(move || {
+                    let st = RecentStore::new(&jp);
+                    let _ = st.list();
+                    st.touch(p, (i + 1) as u32).expect("concurrent touch must succeed");
+                    let _ = st.list();
+                });
+            }
+        });
+        let final_list = RecentStore::new(&json_path).list();
+        assert_eq!(final_list.len(), 16, "aucun fichier ne doit être perdu en écriture concurrente");
     }
 
     #[test]

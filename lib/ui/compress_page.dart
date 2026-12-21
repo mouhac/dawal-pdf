@@ -96,6 +96,9 @@ class _CompressPageState extends State<CompressPage> {
         _report = report;
         _outputPath = output;
       });
+      if (_pageCount > 0) {
+        AppScope.read(context).documentOpened(output, _pageCount);
+      }
       final orig = report.originalBytes.toInt();
       final comp = report.compressedBytes.toInt();
       final saved = orig - comp;
