@@ -102,6 +102,7 @@ fn create_complete_pdf_a_to_z_all_options_and_undo_redo_integrity() {
         align: TextAlign::Center,
         line_spacing: 1.2,
         char_spacing: 0.0,
+        spans: Vec::new(),
     })
     .unwrap();
     history_snaps.push(snapshot(&doc, "add_title"));
@@ -122,6 +123,7 @@ fn create_complete_pdf_a_to_z_all_options_and_undo_redo_integrity() {
         align: TextAlign::Left,
         line_spacing: 1.25,
         char_spacing: 0.2,
+        spans: Vec::new(),
     })
     .unwrap();
     history_snaps.push(snapshot(&doc, "add_subtitle"));
@@ -143,6 +145,7 @@ fn create_complete_pdf_a_to_z_all_options_and_undo_redo_integrity() {
         align: TextAlign::Justify,
         line_spacing: 1.5,
         char_spacing: 0.8,
+        spans: Vec::new(),
     })
     .unwrap();
     history_snaps.push(snapshot(&doc, "add_justified_para"));
@@ -194,6 +197,7 @@ fn create_complete_pdf_a_to_z_all_options_and_undo_redo_integrity() {
         align: TextAlign::Left,
         line_spacing: 1.32,
         char_spacing: 0.0,
+        spans: Vec::new(),
     })
     .unwrap();
     history_snaps.push(snapshot(&doc, "add_bullets"));
@@ -215,6 +219,7 @@ fn create_complete_pdf_a_to_z_all_options_and_undo_redo_integrity() {
         align: TextAlign::Right,
         line_spacing: 1.4,
         char_spacing: 0.5,
+        spans: Vec::new(),
     })
     .unwrap();
     history_snaps.push(snapshot(&doc, "add_numbered_styled"));
@@ -244,6 +249,7 @@ fn create_complete_pdf_a_to_z_all_options_and_undo_redo_integrity() {
             align: TextAlign::Left,
             line_spacing: 1.6,
             char_spacing: 1.0,
+            spans: Vec::new(),
         },
     )
     .unwrap();
@@ -286,6 +292,7 @@ fn create_complete_pdf_a_to_z_all_options_and_undo_redo_integrity() {
         align: TextAlign::Left,
         line_spacing: 1.32,
         char_spacing: 0.0,
+        spans: Vec::new(),
     })
     .unwrap();
     history_snaps.push(snapshot(&doc, "add_temp_box"));
@@ -599,6 +606,7 @@ fn edit_real_pdfs_undo_redo_and_q_depth_stress() {
             align: TextAlign::Left,
             line_spacing: 1.32,
             char_spacing: 0.0,
+            spans: Vec::new(),
         })
         .unwrap();
 
@@ -651,6 +659,7 @@ fn edit_real_pdfs_undo_redo_and_q_depth_stress() {
                 align: TextAlign::Center,
                 line_spacing: 1.32,
                 char_spacing: 0.5,
+                spans: Vec::new(),
             })
             .unwrap();
             doc.add_shape(&ShapeSpec {

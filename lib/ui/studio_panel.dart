@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/theme.dart';
 import '../src/rust/api/document.dart';
 import '../src/rust/api/tools.dart';
+import 'rich_text_controller.dart';
 import 'studio_dialogs.dart';
 import 'studio_models.dart';
 
@@ -202,10 +203,11 @@ class StudioEditPanel extends StatelessWidget {
     required this.currentPage,
     required this.busy,
     required this.hasSelectedTextBlock,
+    this.selectedTextCharCount = 0,
     required this.hasSelectedTable,
     required this.hasHeaderFooter,
     required this.onChanged,
-    required this.onFormatChanged,
+    required this.onFormatAction,
     required this.onClose,
     required this.onOpenNewTableBuilder,
     required this.onEditSelectedTable,
@@ -225,8 +227,11 @@ class StudioEditPanel extends StatelessWidget {
   final int currentPage;
   final bool busy;
 
-  /// Vrai quand un bloc de texte existant est sélectionné dans `TextEditLayer`.
+  /// Vrai quand un bloc de texte existant ou en cours de création est actif.
   final bool hasSelectedTextBlock;
+
+  /// Nombre de caractères actuellement surlignés dans le paragraphe actif (0 = bloc entier / curseur).
+  final int selectedTextCharCount;
 
   /// Vrai quand un tableau existant sur la page est sélectionné dans `AnnotationEditLayer`.
   final bool hasSelectedTable;
@@ -236,9 +241,9 @@ class StudioEditPanel extends StatelessWidget {
 
   final VoidCallback onChanged;
 
-  /// Appelé quand l'utilisateur modifie un réglage typographique (police, taille, B/I/U/S,
-  /// couleur, fond, alignement, interligne, espacement) : applique au bloc sélectionné s'il y en a un.
-  final VoidCallback onFormatChanged;
+  /// Appelé quand l'utilisateur modifie un réglage typographique : applique uniquement
+  /// cette propriété à la sélection courante (si des mots sont sélectionnés) ou au bloc.
+  final ValueChanged<TextFormatAction> onFormatAction;
 
   final VoidCallback onClose;
   final VoidCallback onOpenNewTableBuilder;
@@ -270,7 +275,7 @@ class StudioEditPanel extends StatelessWidget {
       final next = (idx + dir).clamp(0, sizeChoices.length - 1);
       if (sizeChoices[next] != studio.fontSize) {
         studio.fontSize = sizeChoices[next];
-        onFormatChanged();
+        onFormatAction(SetFontSizeAction(studio.fontSize));
       }
     }
 
@@ -279,7 +284,7 @@ class StudioEditPanel extends StatelessWidget {
       studio.bold = bold;
       studio.italic = false;
       studio.lineSpacing = ls;
-      onFormatChanged();
+      onFormatAction(ApplyTextPresetAction(size: size, bold: bold, lineSpacing: ls));
     }
 
     Widget sectionCard({
@@ -326,15 +331,13 @@ class StudioEditPanel extends StatelessWidget {
       );
     }
 
-    return TapRegion(
-      groupId: dawalTextEditTapGroup,
-      child: Container(
-        width: 304,
-        decoration: BoxDecoration(
-          color: palette.surface,
-          border: Border(right: BorderSide(color: palette.border)),
-        ),
-        child: Column(
+    return Container(
+      width: 304,
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border(right: BorderSide(color: palette.border)),
+      ),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // En-tête du panneau « Modifier »
@@ -375,22 +378,42 @@ class StudioEditPanel extends StatelessWidget {
                   sectionCard(
                     title: 'Mettre en forme le texte',
                     icon: LucideIcons.type,
-                    badge: hasSelectedTextBlock
+                    badge: selectedTextCharCount > 0
                         ? Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF1473E6).withValues(alpha: 0.18),
+                              color: const Color(0xFF16A34A).withValues(alpha: 0.18),
                               borderRadius: BorderRadius.circular(6),
                             ),
-                            child: const Text(
-                              'Sélection',
-                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF3B82F6)),
+                            child: Text(
+                              'Sélection ($selectedTextCharCount car.)',
+                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF16A34A)),
                             ),
                           )
-                        : null,
+                        : hasSelectedTextBlock
+                            ? Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF1473E6).withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: const Text(
+                                  'Bloc entier',
+                                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF3B82F6)),
+                                ),
+                              )
+                            : null,
                     children: [
-                      // Styles rapides : Titre, Sous-titre, Corps
-                      Row(
+                      // Seuls les contrôles typographiques appartiennent à `dawalTextEditTapGroup` :
+                      // cliquer sur un autre outil (Rectangle, Surligner, Ajouter un texte…)
+                      // valide et ferme proprement le bloc en cours d'édition.
+                      TapRegion(
+                        groupId: dawalTextEditTapGroup,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // Styles rapides : Titre, Sous-titre, Corps
+                            Row(
                         children: [
                           Expanded(
                             child: _PresetChip(
@@ -445,7 +468,7 @@ class StudioEditPanel extends StatelessWidget {
                             onChanged: (v) {
                               if (v == null) return;
                               studio.fontFamily = v;
-                              onFormatChanged();
+                              onFormatAction(SetFontFamilyAction(v));
                             },
                           ),
                         ),
@@ -488,7 +511,7 @@ class StudioEditPanel extends StatelessWidget {
                                   onChanged: (v) {
                                     if (v == null) return;
                                     studio.fontSize = v;
-                                    onFormatChanged();
+                                    onFormatAction(SetFontSizeAction(v));
                                   },
                                 ),
                               ),
@@ -508,7 +531,7 @@ class StudioEditPanel extends StatelessWidget {
                             palette: studioInkPalette,
                             onSelected: (c) {
                               studio.textColor = c;
-                              onFormatChanged();
+                              onFormatAction(SetTextColorAction(c));
                             },
                           ),
                           const SizedBox(width: 4),
@@ -516,7 +539,7 @@ class StudioEditPanel extends StatelessWidget {
                             align: studio.textAlign,
                             onChanged: (a) {
                               studio.textAlign = a;
-                              onFormatChanged();
+                              onFormatAction(SetTextAlignAction(a));
                             },
                           ),
                         ],
@@ -526,31 +549,31 @@ class StudioEditPanel extends StatelessWidget {
                       Row(
                         children: [
                           _ToggleSquare(
-                            tooltip: 'Gras',
+                            tooltip: 'Gras (Ctrl+B)',
                             active: studio.bold,
                             onTap: () {
                               studio.bold = !studio.bold;
-                              onFormatChanged();
+                              onFormatAction(SetBoldAction(studio.bold));
                             },
                             child: const Text('B', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5)),
                           ),
                           const SizedBox(width: 4),
                           _ToggleSquare(
-                            tooltip: 'Italique',
+                            tooltip: 'Italique (Ctrl+I)',
                             active: studio.italic,
                             onTap: () {
                               studio.italic = !studio.italic;
-                              onFormatChanged();
+                              onFormatAction(SetItalicAction(studio.italic));
                             },
                             child: const Text('I', style: TextStyle(fontStyle: FontStyle.italic, fontWeight: FontWeight.w700, fontSize: 13.5)),
                           ),
                           const SizedBox(width: 4),
                           _ToggleSquare(
-                            tooltip: 'Souligné',
+                            tooltip: 'Souligné (Ctrl+U)',
                             active: studio.underline,
                             onTap: () {
                               studio.underline = !studio.underline;
-                              onFormatChanged();
+                              onFormatAction(SetUnderlineAction(studio.underline));
                             },
                             child: const Text(
                               'U',
@@ -563,7 +586,7 @@ class StudioEditPanel extends StatelessWidget {
                             active: studio.strikethrough,
                             onTap: () {
                               studio.strikethrough = !studio.strikethrough;
-                              onFormatChanged();
+                              onFormatAction(SetStrikethroughAction(studio.strikethrough));
                             },
                             child: const Text(
                               'S',
@@ -577,7 +600,7 @@ class StudioEditPanel extends StatelessWidget {
                             onTap: () {
                               studio.bulletList = !studio.bulletList;
                               if (studio.bulletList) studio.numberedList = false;
-                              onFormatChanged();
+                              onFormatAction(SetListModeAction(bullet: studio.bulletList, numbered: studio.numberedList));
                             },
                             child: const Icon(LucideIcons.list, size: 15),
                           ),
@@ -588,17 +611,17 @@ class StudioEditPanel extends StatelessWidget {
                             onTap: () {
                               studio.numberedList = !studio.numberedList;
                               if (studio.numberedList) studio.bulletList = false;
-                              onFormatChanged();
+                              onFormatAction(SetListModeAction(bullet: studio.bulletList, numbered: studio.numberedList));
                             },
                             child: const Icon(LucideIcons.listOrdered, size: 15),
                           ),
                           const Spacer(),
                           _OptionalBgChip(
-                            tooltip: 'Fond du bloc texte',
+                            tooltip: selectedTextCharCount > 0 ? 'Surligner les mots sélectionnés' : 'Fond du bloc texte',
                             color: studio.textBgColor,
                             onSelected: (c) {
                               studio.textBgColor = c;
-                              onFormatChanged();
+                              onFormatAction(SetBackgroundColorAction(c));
                             },
                           ),
                         ],
@@ -630,7 +653,7 @@ class StudioEditPanel extends StatelessWidget {
                               onChanged: (v) {
                                 if (v != null) {
                                   studio.lineSpacing = v;
-                                  onFormatChanged();
+                                  onFormatAction(SetLineSpacingAction(v));
                                 }
                               },
                             ),
@@ -658,12 +681,15 @@ class StudioEditPanel extends StatelessWidget {
                               onChanged: (v) {
                                 if (v != null) {
                                   studio.charSpacing = v;
-                                  onFormatChanged();
+                                  onFormatAction(SetCharSpacingAction(v));
                                 }
                               },
                             ),
                           ),
                         ],
+                      ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 10),
                       // Bouton bien proportionné (jamais tronqué) pour basculer Sélection ↔ Nouveau texte
@@ -1308,8 +1334,7 @@ class StudioEditPanel extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }
 
@@ -1331,6 +1356,7 @@ class _ToggleSquare extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: InkWell(
+        canRequestFocus: false,
         borderRadius: BorderRadius.circular(7),
         onTap: onTap,
         child: Container(
@@ -1365,6 +1391,7 @@ class _PresetChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DawalPalette.of(context);
     return InkWell(
+      canRequestFocus: false,
       borderRadius: BorderRadius.circular(7),
       onTap: onTap,
       child: Container(

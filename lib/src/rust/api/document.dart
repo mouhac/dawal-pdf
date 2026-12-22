@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'tools.dart';
 
-// These functions are ignored because they are not marked as `pub`: `hf_from_core`, `hf_to_core`, `split_target`, `table_spec_from_core`, `table_spec_to_core`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `hf_from_core`, `hf_to_core`, `span_from_core`, `span_to_core`, `split_target`, `table_spec_from_core`, `table_spec_to_core`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// `true` si le fichier demande un mot de passe pour s'ouvrir.
 Future<bool> pdfNeedsPassword({required String path}) =>
@@ -93,6 +93,22 @@ abstract class DawalDocument implements RustOpaqueInterface {
 
   /// Supprime la page `page` (0-indexée).
   Future<void> deletePage({required int page});
+
+  /// Duplique une annotation graphique ou tableau ajouté sur la page `page`.
+  Future<void> duplicateAnnotation({
+    required int page,
+    required int index,
+    required double dxPt,
+    required double dyPt,
+  });
+
+  /// Duplique une image sur la page à un nouvel emplacement (réutilise les mêmes pixels).
+  Future<void> duplicateImage({
+    required int page,
+    required int placement,
+    required String name,
+    required TextRectDto target,
+  });
 
   /// Nom lisible du moteur réellement utilisé, ex. « hayro (Rust) ».
   String get engineLabel;
@@ -865,6 +881,7 @@ class RichTextBoxDto {
   final TextAlignDto align;
   final double lineSpacing;
   final double charSpacing;
+  final List<RichTextSpanDto> spans;
 
   const RichTextBoxDto({
     required this.page,
@@ -881,6 +898,7 @@ class RichTextBoxDto {
     required this.align,
     required this.lineSpacing,
     required this.charSpacing,
+    required this.spans,
   });
 
   @override
@@ -898,7 +916,8 @@ class RichTextBoxDto {
       backgroundColor.hashCode ^
       align.hashCode ^
       lineSpacing.hashCode ^
-      charSpacing.hashCode;
+      charSpacing.hashCode ^
+      spans.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -918,6 +937,63 @@ class RichTextBoxDto {
           backgroundColor == other.backgroundColor &&
           align == other.align &&
           lineSpacing == other.lineSpacing &&
+          charSpacing == other.charSpacing &&
+          spans == other.spans;
+}
+
+/// Fragment de texte avec son propre style à l'intérieur d'un bloc de texte riche.
+class RichTextSpanDto {
+  final String text;
+  final String fontFamily;
+  final double fontSize;
+  final bool bold;
+  final bool italic;
+  final bool underline;
+  final bool strikethrough;
+  final int color;
+  final int? backgroundColor;
+  final double charSpacing;
+
+  const RichTextSpanDto({
+    required this.text,
+    required this.fontFamily,
+    required this.fontSize,
+    required this.bold,
+    required this.italic,
+    required this.underline,
+    required this.strikethrough,
+    required this.color,
+    this.backgroundColor,
+    required this.charSpacing,
+  });
+
+  @override
+  int get hashCode =>
+      text.hashCode ^
+      fontFamily.hashCode ^
+      fontSize.hashCode ^
+      bold.hashCode ^
+      italic.hashCode ^
+      underline.hashCode ^
+      strikethrough.hashCode ^
+      color.hashCode ^
+      backgroundColor.hashCode ^
+      charSpacing.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RichTextSpanDto &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          fontFamily == other.fontFamily &&
+          fontSize == other.fontSize &&
+          bold == other.bold &&
+          italic == other.italic &&
+          underline == other.underline &&
+          strikethrough == other.strikethrough &&
+          color == other.color &&
+          backgroundColor == other.backgroundColor &&
           charSpacing == other.charSpacing;
 }
 
@@ -1304,6 +1380,7 @@ class TextBlockDto {
   final double charSpacing;
   final bool isDawalBox;
   final double angle;
+  final List<RichTextSpanDto> spans;
 
   const TextBlockDto({
     required this.page,
@@ -1326,6 +1403,7 @@ class TextBlockDto {
     required this.charSpacing,
     required this.isDawalBox,
     required this.angle,
+    required this.spans,
   });
 
   @override
@@ -1349,7 +1427,8 @@ class TextBlockDto {
       lineSpacing.hashCode ^
       charSpacing.hashCode ^
       isDawalBox.hashCode ^
-      angle.hashCode;
+      angle.hashCode ^
+      spans.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1375,7 +1454,8 @@ class TextBlockDto {
           lineSpacing == other.lineSpacing &&
           charSpacing == other.charSpacing &&
           isDawalBox == other.isDawalBox &&
-          angle == other.angle;
+          angle == other.angle &&
+          spans == other.spans;
 }
 
 /// Ligne de texte éditable (outil « Modifier le texte »).

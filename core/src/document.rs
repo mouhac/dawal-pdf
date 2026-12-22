@@ -300,6 +300,9 @@ impl PdfDocument {
             return Ok(());
         }
         let bytes = crate::edit::move_block(&self.data, page, index, expected, dx_pt, dy_pt)?;
+        if bytes.as_slice() == self.data.as_slice() {
+            return Ok(());
+        }
         self.commit(bytes, "Déplacer le texte")
     }
 
@@ -313,6 +316,9 @@ impl PdfDocument {
     ) -> Result<()> {
         self.check_modify()?;
         let bytes = crate::edit::restyle_block(&self.data, page, index, expected, spec)?;
+        if bytes.as_slice() == self.data.as_slice() {
+            return Ok(());
+        }
         self.commit(bytes, "Mettre en forme le texte")
     }
 
@@ -417,6 +423,19 @@ impl PdfDocument {
         self.commit(bytes, label)
     }
 
+    /// Duplique une image existante sur la page `page` à la position `target`.
+    pub fn duplicate_image(
+        &mut self,
+        page: usize,
+        placement: usize,
+        name: &str,
+        target: crate::text::TextRect,
+    ) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::images::duplicate_image(&self.data, page, placement, name, target)?;
+        self.commit(bytes, "Dupliquer l'image")
+    }
+
     /// Ajoute une zone de texte mis en forme sur une page (gras, italique, souligné, police, couleur…).
     pub fn add_text_box(&mut self, spec: &crate::annotate::RichTextBox) -> Result<()> {
         self.check_modify()?;
@@ -468,6 +487,13 @@ impl PdfDocument {
         self.check_modify()?;
         let bytes = crate::annotate::delete_annotation(&self.data, page, index)?;
         self.commit(bytes, "Supprimer l'annotation")
+    }
+
+    /// Duplique l'annotation graphique ou tableau d'indice `index` sur la page `page`.
+    pub fn duplicate_annotation(&mut self, page: usize, index: usize, dx_pt: f32, dy_pt: f32) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::duplicate_annotation(&self.data, page, index, dx_pt, dy_pt)?;
+        self.commit(bytes, "Dupliquer l'annotation")
     }
 
     /// Lit la structure complète d'un tableau (`/DawalObj` de type `"table"`) pour le modifier en place.

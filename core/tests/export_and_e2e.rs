@@ -46,6 +46,7 @@ fn export_synthetic_rich_document_all_formats() {
         align: TextAlign::Left,
         line_spacing: 1.2,
         char_spacing: 0.0,
+        spans: Vec::new(),
     })
     .unwrap();
 
@@ -65,6 +66,7 @@ fn export_synthetic_rich_document_all_formats() {
         align: TextAlign::Left,
         line_spacing: 1.35,
         char_spacing: 0.0,
+        spans: Vec::new(),
     })
     .unwrap();
 
@@ -84,6 +86,7 @@ fn export_synthetic_rich_document_all_formats() {
         align: TextAlign::Left,
         line_spacing: 1.2,
         char_spacing: 0.0,
+        spans: Vec::new(),
     })
     .unwrap();
 
@@ -104,6 +107,7 @@ fn export_synthetic_rich_document_all_formats() {
             align: TextAlign::Left,
             line_spacing: 1.2,
             char_spacing: 0.0,
+            spans: Vec::new(),
         })
         .unwrap();
     }
@@ -233,6 +237,7 @@ fn export_synthetic_rich_document_all_formats() {
             align: TextAlign::Left,
             line_spacing: 1.2,
             char_spacing: 0.0,
+            spans: Vec::new(),
         })
         .unwrap();
     let (_, cover_rep) = export_document_bytes(&cover, &ExportOptions { format: ExportFormat::Docx, ..Default::default() }).unwrap();

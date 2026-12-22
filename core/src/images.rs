@@ -261,26 +261,14 @@ pub fn transform_image(data: &[u8], page: usize, placement: usize, name: &str, t
                 * Affine::translate((-old.x0, -old.y0));
             let new_ctm = (to_display.inverse() * shown * to_display * ctm).as_coeffs();
             let do_op = content.operations.remove(placement);
-            // Compte la profondeur `q`/`Q` non refermée du flux existant pour refermer
-            // proprement sans empiler de niveaux `q` inutiles à chaque déplacement.
-            let mut depth = 0i32;
-            for op in &content.operations {
-                match op.operator.as_str() {
-                    "q" => depth += 1,
-                    "Q" => depth = (depth - 1).max(0),
-                    _ => {}
-                }
-            }
-            let already_balanced = depth == 0
-                && content.operations.first().is_some_and(|o| o.operator == "q")
-                && content.operations.last().is_some_and(|o| o.operator == "Q");
-            let mut ops = Vec::with_capacity(content.operations.len() + depth as usize + 6);
-            if !already_balanced {
+            let (needs_wrap, unclosed) = crate::annotate::ops_q_stats(&content.operations);
+            let mut ops = Vec::with_capacity(content.operations.len() + unclosed + 8);
+            if needs_wrap {
                 ops.push(Operation::new("q", vec![]));
             }
             ops.extend(content.operations);
-            if !already_balanced {
-                for _ in 0..(depth + 1) {
+            if needs_wrap {
+                for _ in 0..=unclosed {
                     ops.push(Operation::new("Q", vec![]));
                 }
             }
@@ -291,6 +279,73 @@ pub fn transform_image(data: &[u8], page: usize, placement: usize, name: &str, t
             content.operations = ops;
         }
     }
+
+    let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
+    let mut stream = Stream::new(lopdf::Dictionary::new(), content.encode()?);
+    let _ = stream.compress();
+    let stream_id = inc.new_document.add_object(stream);
+    inc.opt_clone_object_to_new_document(page_id)?;
+    inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut)?.set("Contents", Object::Reference(stream_id));
+    let mut out = Vec::with_capacity(data.len() + 4096);
+    inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok(out)
+}
+
+/// Duplique une image déjà placée sur `page` en réutilisant le même XObject image
+/// (sans dupliquer les pixels dans le PDF) à la position `target` (points PDF affichés).
+pub fn duplicate_image(data: &[u8], page: usize, placement: usize, name: &str, target: TextRect) -> Result<Vec<u8>> {
+    if !target.x.is_finite()
+        || !target.y.is_finite()
+        || !target.width.is_finite()
+        || !target.height.is_finite()
+        || target.width <= 0.5
+        || target.height <= 0.5
+    {
+        return Err(DawalError::Edit("dimensions d'image invalides".into()));
+    }
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = doc
+        .get_pages()
+        .into_values()
+        .nth(page)
+        .ok_or_else(|| DawalError::Edit(format!("la page {} n'existe pas", page + 1)))?;
+    let (_, _, _, ctm) = placed_images(&doc, page_id)
+        .into_iter()
+        .find(|(i, n, _, _)| *i == placement && n == name.as_bytes())
+        .ok_or_else(|| DawalError::Edit("l'image a changé depuis la sélection : réessayez".into()))?;
+    let mut content = Content::decode(&doc.get_page_content(page_id))?;
+    let pdf = Pdf::new(std::sync::Arc::new(data.to_vec())).map_err(|_| DawalError::InvalidPdf)?;
+    let to_display = pdf.pages().get(page).map(|p| p.initial_transform(true).to_kurbo_affine()).unwrap_or_default();
+    let m = to_display * ctm;
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| m * Point::new(x, y));
+    let old = corners[1..].iter().fold(Rect::from_points(corners[0], corners[0]), |r, c| r.union_pt(*c));
+    if old.width() < 1e-6 || old.height() < 1e-6 {
+        return Err(DawalError::Edit("taille d'image invalide".into()));
+    }
+    let shown = Affine::translate((target.x as f64, target.y as f64))
+        * Affine::scale_non_uniform(target.width as f64 / old.width(), target.height as f64 / old.height())
+        * Affine::translate((-old.x0, -old.y0));
+    let new_ctm = (to_display.inverse() * shown * to_display * ctm).as_coeffs();
+    let do_op = Operation::new("Do", vec![Object::Name(name.as_bytes().to_vec())]);
+    let (needs_wrap, unclosed) = crate::annotate::ops_q_stats(&content.operations);
+    let mut ops = Vec::with_capacity(content.operations.len() + unclosed + 8);
+    if needs_wrap {
+        ops.push(Operation::new("q", vec![]));
+    }
+    ops.extend(content.operations);
+    if needs_wrap {
+        for _ in 0..=unclosed {
+            ops.push(Operation::new("Q", vec![]));
+        }
+    }
+    ops.push(Operation::new("q", vec![]));
+    ops.push(Operation::new("cm", new_ctm.iter().map(|v| Object::Real(*v)).collect()));
+    ops.push(do_op);
+    ops.push(Operation::new("Q", vec![]));
+    content.operations = ops;
 
     let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
     let mut stream = Stream::new(lopdf::Dictionary::new(), content.encode()?);

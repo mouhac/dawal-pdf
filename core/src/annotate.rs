@@ -83,6 +83,26 @@ pub(crate) struct DawalTextSpan {
     pub(crate) spec: RichTextBox,
 }
 
+/// Fragment de texte doté de son propre style au sein d'un paragraphe riche
+/// (permet de mettre en gras, souligner, colorer ou changer la police de quelques mots
+/// seulement dans un bloc de texte).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextSpanRun {
+    pub text: String,
+    pub font_family: String,
+    pub font_size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    /// Couleur du texte (`0xRRGGBB`).
+    pub color: u32,
+    /// Surlignage / fond de texte optionnel pour ce morceau (`0xRRGGBB`).
+    pub background_color: Option<u32>,
+    /// Espacement supplémentaire entre caractères en points PDF (`0.0` par défaut).
+    pub char_spacing: f32,
+}
+
 /// Zone de texte mise en forme à ajouter sur une page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RichTextBox {
@@ -105,6 +125,8 @@ pub struct RichTextBox {
     pub line_spacing: f32,
     /// Espacement supplémentaire entre caractères en points PDF (`0.0` par défaut).
     pub char_spacing: f32,
+    /// Fragments riches optionnels (si vide, tout `text` utilise le style racine du bloc).
+    pub spans: Vec<TextSpanRun>,
 }
 
 /// Type de forme, d'annotation ou de tracé.
@@ -819,21 +841,305 @@ fn finite_rect(r: TextRect) -> Result<()> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct SpanStyleKey {
+    font_family: String,
+    font_size: f64,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strikethrough: bool,
+    color: u32,
+    background_color: Option<u32>,
+    char_spacing: f64,
+}
+
+impl SpanStyleKey {
+    fn font_key(&self) -> (String, bool, bool) {
+        (self.font_family.clone(), self.bold, self.italic)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct StyledPiece {
+    text: String,
+    style: SpanStyleKey,
+    width: f64,
+    is_space: bool,
+}
+
+#[derive(Debug, Clone)]
+struct RichVisualLine {
+    pieces: Vec<StyledPiece>,
+    total_width: f64,
+    max_size: f64,
+    is_para_end: bool,
+}
+
+fn measure_piece(text: &str, style: &SpanStyleKey, font: &mut RichFont) -> f64 {
+    let count = text.chars().count();
+    if count == 0 {
+        return 0.0;
+    }
+    let cs = style.char_spacing;
+    (font.text_width(text, style.font_size) + cs * (count.saturating_sub(1) as f64)).max(0.0)
+}
+
+fn normalized_spans(spec: &RichTextBox) -> Result<(String, Vec<TextSpanRun>)> {
+    if spec.spans.is_empty() {
+        let clean = sanitize(&spec.text);
+        let run = TextSpanRun {
+            text: clean.clone(),
+            font_family: spec.font_family.clone(),
+            font_size: spec.font_size,
+            bold: spec.bold,
+            italic: spec.italic,
+            underline: spec.underline,
+            strikethrough: spec.strikethrough,
+            color: spec.color,
+            background_color: None,
+            char_spacing: spec.char_spacing,
+        };
+        return Ok((clean, vec![run]));
+    }
+    let mut out: Vec<TextSpanRun> = Vec::with_capacity(spec.spans.len());
+    let mut full = String::new();
+    for s in &spec.spans {
+        if !s.font_size.is_finite() || !(4.0..=200.0).contains(&s.font_size) {
+            return Err(DawalError::Edit("taille de police invalide dans un fragment (4 à 200 pt)".into()));
+        }
+        let clean = sanitize(&s.text);
+        if clean.is_empty() {
+            continue;
+        }
+        full.push_str(&clean);
+        let cs = if s.char_spacing.is_finite() { s.char_spacing.clamp(-2.0, 20.0) } else { 0.0 };
+        let fam = if s.font_family.trim().is_empty() { spec.font_family.clone() } else { s.font_family.clone() };
+        if let Some(last) = out.last_mut()
+            && last.font_family == fam
+            && (last.font_size - s.font_size).abs() < 0.01
+            && last.bold == s.bold
+            && last.italic == s.italic
+            && last.underline == s.underline
+            && last.strikethrough == s.strikethrough
+            && last.color == s.color
+            && last.background_color == s.background_color
+            && (last.char_spacing - cs).abs() < 0.01
+        {
+            last.text.push_str(&clean);
+        } else {
+            out.push(TextSpanRun {
+                text: clean,
+                font_family: fam,
+                font_size: s.font_size,
+                bold: s.bold,
+                italic: s.italic,
+                underline: s.underline,
+                strikethrough: s.strikethrough,
+                color: s.color,
+                background_color: s.background_color,
+                char_spacing: cs,
+            });
+        }
+    }
+    Ok((full, out))
+}
+
+fn push_piece_merged(pieces: &mut Vec<StyledPiece>, piece: StyledPiece) {
+    if piece.text.is_empty() {
+        return;
+    }
+    if let Some(last) = pieces.last_mut()
+        && last.is_space == piece.is_space
+        && last.style == piece.style
+    {
+        last.text.push_str(&piece.text);
+        last.width += piece.width;
+    } else {
+        pieces.push(piece);
+    }
+}
+
+fn finalize_rich_line(
+    mut pieces: Vec<StyledPiece>,
+    fonts: &mut HashMap<(String, bool, bool), RichFont>,
+    root_size: f64,
+    is_para_end: bool,
+) -> RichVisualLine {
+    // Retire les espaces de fin sur les retours automatiques pour un alignement propre.
+    if !is_para_end {
+        while pieces.last().is_some_and(|p| p.is_space) {
+            pieces.pop();
+        }
+    }
+    let mut total_width = 0.0;
+    let mut max_size = 0.0f64;
+    for p in &mut pieces {
+        if let Some(f) = fonts.get_mut(&p.style.font_key()) {
+            p.width = measure_piece(&p.text, &p.style, f);
+        }
+        total_width += p.width;
+        max_size = max_size.max(p.style.font_size);
+    }
+    if max_size < 1.0 {
+        max_size = root_size;
+    }
+    RichVisualLine { pieces, total_width, max_size, is_para_end }
+}
+
+fn wrap_rich_spans(
+    runs: &[TextSpanRun],
+    fonts: &mut HashMap<(String, bool, bool), RichFont>,
+    root_size: f64,
+    max_w: f64,
+) -> Vec<RichVisualLine> {
+    let max_w = max_w.max(root_size * 1.5);
+    // 1. Découpe en paragraphes explicites (`\n`), chaque paragraphe étant une liste de
+    //    jetons : soit un bloc d'espaces (StyledPiece), soit un mot atomique pouvant
+    //    contenir plusieurs styles consécutifs (ex. « bon » noir + « jour » rouge).
+    enum Token {
+        Space(StyledPiece),
+        Word(Vec<StyledPiece>),
+    }
+    let mut paragraphs: Vec<Vec<Token>> = vec![Vec::new()];
+    for run in runs {
+        let style = SpanStyleKey {
+            font_family: run.font_family.clone(),
+            font_size: run.font_size as f64,
+            bold: run.bold,
+            italic: run.italic,
+            underline: run.underline,
+            strikethrough: run.strikethrough,
+            color: run.color,
+            background_color: run.background_color,
+            char_spacing: run.char_spacing as f64,
+        };
+        let parts: Vec<&str> = run.text.split('\n').collect();
+        for (pi, part) in parts.iter().enumerate() {
+            if pi > 0 {
+                paragraphs.push(Vec::new());
+            }
+            let cur_para = paragraphs.last_mut().expect("paragraphe");
+            let mut chars = part.chars().peekable();
+            while let Some(&ch) = chars.peek() {
+                let is_sp = ch == ' ';
+                let mut seg = String::new();
+                while let Some(&c) = chars.peek() {
+                    if (c == ' ') != is_sp {
+                        break;
+                    }
+                    seg.push(c);
+                    chars.next();
+                }
+                let w = fonts
+                    .get_mut(&style.font_key())
+                    .map(|f| measure_piece(&seg, &style, f))
+                    .unwrap_or(0.0);
+                let piece = StyledPiece { text: seg, style: style.clone(), width: w, is_space: is_sp };
+                if is_sp {
+                    cur_para.push(Token::Space(piece));
+                } else if let Some(Token::Word(prev)) = cur_para.last_mut() {
+                    push_piece_merged(prev, piece);
+                } else {
+                    cur_para.push(Token::Word(vec![piece]));
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for para in paragraphs {
+        if para.is_empty() {
+            out.push(RichVisualLine { pieces: Vec::new(), total_width: 0.0, max_size: root_size, is_para_end: true });
+            continue;
+        }
+        let mut cur: Vec<StyledPiece> = Vec::new();
+        let mut cur_w = 0.0f64;
+        for tok in para {
+            match tok {
+                Token::Space(sp) => {
+                    if cur.is_empty() {
+                        // Préserve l'indentation en début de paragraphe dans la limite de la ligne.
+                        if sp.width <= max_w {
+                            cur_w += sp.width;
+                            push_piece_merged(&mut cur, sp);
+                        }
+                    } else if cur_w + sp.width <= max_w {
+                        cur_w += sp.width;
+                        push_piece_merged(&mut cur, sp);
+                    } else {
+                        out.push(finalize_rich_line(std::mem::take(&mut cur), fonts, root_size, false));
+                        cur_w = 0.0;
+                    }
+                }
+                Token::Word(word_pieces) => {
+                    let word_w: f64 = word_pieces.iter().map(|p| p.width).sum();
+                    if cur_w + word_w <= max_w {
+                        for p in word_pieces {
+                            cur_w += p.width;
+                            push_piece_merged(&mut cur, p);
+                        }
+                        continue;
+                    }
+                    if cur.iter().any(|p| !p.is_space) {
+                        out.push(finalize_rich_line(std::mem::take(&mut cur), fonts, root_size, false));
+                        cur_w = 0.0;
+                    } else {
+                        cur.clear();
+                        cur_w = 0.0;
+                    }
+                    if word_w <= max_w {
+                        for p in word_pieces {
+                            cur_w += p.width;
+                            push_piece_merged(&mut cur, p);
+                        }
+                    } else {
+                        // Mot seul plus large que la boîte : découpe caractère par caractère en conservant chaque style.
+                        for p in word_pieces {
+                            for ch in p.text.chars() {
+                                let s = ch.to_string();
+                                let cw = fonts
+                                    .get_mut(&p.style.font_key())
+                                    .map(|f| (f.char_width_em(ch) * p.style.font_size + p.style.char_spacing).max(0.0))
+                                    .unwrap_or((p.style.font_size * 0.55).max(0.0));
+                                if !cur.is_empty() && cur_w + cw > max_w {
+                                    out.push(finalize_rich_line(std::mem::take(&mut cur), fonts, root_size, false));
+                                    cur_w = 0.0;
+                                }
+                                cur_w += cw;
+                                push_piece_merged(
+                                    &mut cur,
+                                    StyledPiece { text: s, style: p.style.clone(), width: cw, is_space: false },
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.push(finalize_rich_line(cur, fonts, root_size, true));
+    }
+    if out.is_empty() {
+        out.push(RichVisualLine { pieces: Vec::new(), total_width: 0.0, max_size: root_size, is_para_end: true });
+    }
+    out
+}
+
 fn build_text_box_ops(
     spec: &RichTextBox,
     to_user: Affine,
     page_rot: i64,
-    font_res: Vec<u8>,
+    alloc_font: &mut impl FnMut() -> Vec<u8>,
     doc: &mut Document,
-) -> Result<(Vec<Operation>, Option<ObjectId>)> {
-    if spec.text.trim().is_empty() {
-        return Err(DawalError::NothingToDo);
-    }
+) -> Result<(Vec<Operation>, Vec<(Vec<u8>, ObjectId)>)> {
     finite_rect(spec.rect)?;
     if !spec.font_size.is_finite() || !(4.0..=200.0).contains(&spec.font_size) {
         return Err(DawalError::Edit("taille de police invalide (4 à 200 pt)".into()));
     }
-    let mut font = RichFont::open(&spec.font_family, spec.bold, spec.italic, font_res);
+    let (clean_text, runs) = normalized_spans(spec)?;
+    if clean_text.trim().is_empty() {
+        return Err(DawalError::NothingToDo);
+    }
 
     let size = spec.font_size as f64;
     let line_spacing = if spec.line_spacing.is_finite() && spec.line_spacing >= 0.85 {
@@ -846,20 +1152,58 @@ fn build_text_box_ops(
     } else {
         0.0
     };
-    let leading = size * line_spacing;
     let pad = if spec.background_color.is_some() { 4.0 } else { 0.0 };
-    let box_w = (spec.rect.width as f64).max(size * 3.0);
-    let avail_w = (box_w - 2.0 * pad).max(size * 2.0);
-    let clean_text = sanitize(&spec.text);
-    let lines = wrap_lines_meta(&clean_text, &mut font, size, avail_w, char_spacing);
-    let content_h = lines.len() as f64 * leading + 2.0 * pad;
-    let box_h = (spec.rect.height as f64).max(content_h);
+    let max_run_size = runs.iter().map(|r| r.font_size as f64).fold(size, f64::max);
+    let box_w = (spec.rect.width as f64).max(max_run_size * 2.5);
+    let avail_w = (box_w - 2.0 * pad).max(max_run_size * 1.5);
 
+    // Prépare toutes les polices nécessaires aux différents fragments (gras, italique, familles).
+    let mut fonts: HashMap<(String, bool, bool), RichFont> = HashMap::new();
+    let mut font_order: Vec<(String, bool, bool)> = Vec::new();
+    for r in &runs {
+        let key = (r.font_family.clone(), r.bold, r.italic);
+        if !fonts.contains_key(&key) {
+            let res = alloc_font();
+            fonts.insert(key.clone(), RichFont::open(&r.font_family, r.bold, r.italic, res));
+            font_order.push(key);
+        }
+    }
+
+    let lines = wrap_rich_spans(&runs, &mut fonts, size, avail_w);
+
+    // Calcule les lignes de base exactes (ancrées en haut sans demi-interligne fantôme,
+    // avec garde anti-chevauchement quand une ligne contient un mot plus grand, et garde
+    // de jambages / soulignements en bas pour ne JAMAIS découper la dernière ligne).
     let x0 = spec.rect.x as f64;
     let y0 = spec.rect.y as f64;
+    let mut baselines: Vec<f64> = Vec::with_capacity(lines.len());
+    let mut prev_base = 0.0f64;
+    let mut prev_line_h = 0.0f64;
+    let mut prev_desc = 0.0f64;
+    for (idx, line) in lines.iter().enumerate() {
+        let ascent = line.max_size * 0.85;
+        let descent = line.max_size * 0.25;
+        let line_h = line.max_size * line_spacing;
+        let base = if idx == 0 {
+            y0 + pad + ascent
+        } else {
+            prev_base + prev_line_h.max(prev_desc + ascent + 1.0)
+        };
+        baselines.push(base);
+        prev_base = base;
+        prev_line_h = line_h;
+        prev_desc = descent;
+    }
+    let last_base = *baselines.last().unwrap_or(&(y0 + pad + size * 0.85));
+    let last_max = lines.last().map(|l| l.max_size).unwrap_or(size);
+    // Garantit la place complète des jambages (`g, p, q, y`) et du trait de soulignement (+0.28 em).
+    let min_visual_h = (last_base + last_max * 0.28 - y0) + pad;
+    let nominal_h = lines.len() as f64 * (size * line_spacing) + 2.0 * pad;
+    let content_h = min_visual_h.max(nominal_h);
+    let box_h = (spec.rect.height as f64).max(content_h);
 
     let mut meta = dictionary! {
-        "V" => 1i64,
+        "V" => 2i64,
         "Rot" => page_rot,
         "X" => Object::Real(x0),
         "Y" => Object::Real(y0),
@@ -880,6 +1224,24 @@ fn build_text_box_ops(
     if let Some(bg) = spec.background_color {
         meta.set("Bg", Object::Integer(bg as i64));
     }
+    let has_rich_spans = !spec.spans.is_empty()
+        && (runs.len() > 1
+            || runs.first().is_some_and(|r| {
+                r.background_color.is_some()
+                    || r.font_family != spec.font_family
+                    || (r.font_size - spec.font_size).abs() > 0.01
+                    || r.bold != spec.bold
+                    || r.italic != spec.italic
+                    || r.underline != spec.underline
+                    || r.strikethrough != spec.strikethrough
+                    || r.color != spec.color
+                    || (r.char_spacing - spec.char_spacing).abs() > 0.01
+            }));
+    if has_rich_spans
+        && let Ok(encoded_spans) = serde_json::to_vec(&runs)
+    {
+        meta.set("Spans", Object::String(encoded_spans, StringFormat::Hexadecimal));
+    }
 
     let mut ops = Vec::new();
     ops.push(Operation::new("BDC", vec![Object::Name(b"DawalText".to_vec()), Object::Dictionary(meta)]));
@@ -891,69 +1253,74 @@ fn build_text_box_ops(
         ops.push(Operation::new("f", vec![]));
     }
 
-    ops.push(fill_rgb_op(spec.color));
-    ops.push(stroke_rgb_op(spec.color));
-    if char_spacing.abs() > 0.001 {
-        ops.push(Operation::new("Tc", vec![Object::Real(char_spacing)]));
-    }
-    let rule_w = (size * 0.065).clamp(0.5, 4.0);
-    ops.push(Operation::new("w", vec![Object::Real(rule_w)]));
-
-    let space_w = font.char_width_em(' ') * size + char_spacing;
-
-    for (idx, (line, is_para_end)) in lines.iter().enumerate() {
-        if line.is_empty() {
+    let mut active_tc = 0.0f64;
+    for (line, &baseline_y) in lines.iter().zip(&baselines) {
+        if line.pieces.is_empty() {
             continue;
         }
-        let extra_cs = char_spacing * (line.chars().count().saturating_sub(1) as f64);
-        let line_w = (font.text_width(line, size) + extra_cs).max(0.0);
-        let baseline_y = y0 + pad + size * 0.88 + idx as f64 * leading;
-
-        // Justification compatible Type0 CIDFont (ISO 32000 §9.3.3 : Tw est ignoré en 2 octets)
-        // et Type1 standard : on répartit l'excédent horizontal entre les mots par positionnement Tm.
-        let words: Vec<&str> = line.split(' ').filter(|w| !w.is_empty()).collect();
-        if spec.align == TextAlign::Justify && !*is_para_end && words.len() >= 2 && avail_w > line_w + 0.5 {
-            let gaps = (words.len() - 1) as f64;
-            let extra_gap = ((avail_w - line_w) / gaps).clamp(0.0, size * 1.15);
-            let mut cur_x = x0 + pad;
-            let start_x = cur_x;
-            for (wi, word) in words.iter().enumerate() {
-                let is_last = wi + 1 == words.len();
-                let chunk = if is_last { word.to_string() } else { format!("{word} ") };
-                let chunk_cs = char_spacing * (chunk.chars().count().saturating_sub(1) as f64);
-                let chunk_w = (font.text_width(&chunk, size) + chunk_cs).max(0.0);
-                let encoded = font.encode_object(&chunk);
-                push_text_line(&mut ops, to_user, cur_x, baseline_y, font.resource(), size, encoded);
-                cur_x += chunk_w;
-                if !is_last {
-                    cur_x += char_spacing + extra_gap;
-                }
-            }
-            let rendered_w = (cur_x - start_x).max(line_w);
-            if spec.underline {
-                let uy = baseline_y + size * 0.14;
-                push_line(&mut ops, to_user, start_x, uy, start_x + rendered_w, uy);
-            }
-            if spec.strikethrough {
-                let sy = baseline_y - size * 0.28;
-                push_line(&mut ops, to_user, start_x, sy, start_x + rendered_w, sy);
-            }
-            let _ = space_w;
+        // Calcule la position X de chaque morceau sur la ligne (Gauche / Centre / Droite / Justifié).
+        let space_count = line.pieces.iter().filter(|p| p.is_space).count();
+        let do_justify = spec.align == TextAlign::Justify
+            && !line.is_para_end
+            && space_count >= 1
+            && line.pieces.iter().filter(|p| !p.is_space).count() >= 2
+            && avail_w > line.total_width + 0.5;
+        let extra_gap = if do_justify {
+            ((avail_w - line.total_width) / space_count as f64).clamp(0.0, line.max_size * 1.15)
         } else {
-            let dx = match spec.align {
-                TextAlign::Left | TextAlign::Justify => x0 + pad,
-                TextAlign::Center => x0 + pad + ((avail_w - line_w) / 2.0).max(0.0),
-                TextAlign::Right => x0 + pad + (avail_w - line_w).max(0.0),
-            };
-            let encoded = font.encode_object(line);
-            push_text_line(&mut ops, to_user, dx, baseline_y, font.resource(), size, encoded);
-            if spec.underline {
-                let uy = baseline_y + size * 0.14;
-                push_line(&mut ops, to_user, dx, uy, dx + line_w, uy);
+            0.0
+        };
+        let line_start_x = match spec.align {
+            TextAlign::Left | TextAlign::Justify => x0 + pad,
+            TextAlign::Center => x0 + pad + ((avail_w - line.total_width) / 2.0).max(0.0),
+            TextAlign::Right => x0 + pad + (avail_w - line.total_width).max(0.0),
+        };
+
+        let mut placements: Vec<(f64, f64, &StyledPiece)> = Vec::with_capacity(line.pieces.len());
+        let mut cur_x = line_start_x;
+        for piece in &line.pieces {
+            let draw_w = piece.width + if do_justify && piece.is_space { extra_gap } else { 0.0 };
+            placements.push((cur_x, draw_w, piece));
+            cur_x += draw_w;
+        }
+
+        // 1er passage sur la ligne : fonds de surlignage individuels de chaque fragment (sous le texte).
+        for &(px, draw_w, piece) in &placements {
+            if let Some(bg) = piece.style.background_color
+                && draw_w > 0.1
+            {
+                let h = piece.style.font_size * 1.14;
+                let top = baseline_y - piece.style.font_size * 0.86;
+                ops.push(fill_rgb_op(bg));
+                push_rect_path(&mut ops, to_user, px, top, draw_w, h);
+                ops.push(Operation::new("f", vec![]));
             }
-            if spec.strikethrough {
-                let sy = baseline_y - size * 0.28;
-                push_line(&mut ops, to_user, dx, sy, dx + line_w, sy);
+        }
+
+        // 2e passage : texte + soulignement + barré propres à chaque fragment.
+        for &(px, draw_w, piece) in &placements {
+            let st = &piece.style;
+            if (st.char_spacing - active_tc).abs() > 0.001 {
+                ops.push(Operation::new("Tc", vec![Object::Real(st.char_spacing)]));
+                active_tc = st.char_spacing;
+            }
+            ops.push(fill_rgb_op(st.color));
+            ops.push(stroke_rgb_op(st.color));
+            if let Some(font) = fonts.get_mut(&st.font_key()) {
+                let encoded = font.encode_object(&piece.text);
+                push_text_line(&mut ops, to_user, px, baseline_y, font.resource(), st.font_size, encoded);
+            }
+            if (st.underline || st.strikethrough) && draw_w > 0.1 {
+                let rule_w = (st.font_size * 0.065).clamp(0.5, 4.0);
+                ops.push(Operation::new("w", vec![Object::Real(rule_w)]));
+                if st.underline {
+                    let uy = baseline_y + st.font_size * 0.14;
+                    push_line(&mut ops, to_user, px, uy, px + draw_w, uy);
+                }
+                if st.strikethrough {
+                    let sy = baseline_y - st.font_size * 0.28;
+                    push_line(&mut ops, to_user, px, sy, px + draw_w, sy);
+                }
             }
         }
     }
@@ -961,18 +1328,34 @@ fn build_text_box_ops(
     ops.push(Operation::new("Q", vec![]));
     ops.push(Operation::new("EMC", vec![]));
 
-    let font_id = font.build_object(doc)?;
-    Ok((ops, font_id))
+    let mut built_fonts: Vec<(Vec<u8>, ObjectId)> = Vec::new();
+    for key in font_order {
+        if let Some(font) = fonts.get(&key)
+            && let Some(id) = font.build_object(doc)?
+        {
+            built_fonts.push((font.resource().to_vec(), id));
+        }
+    }
+    Ok((ops, built_fonts))
 }
 
 /// Ajoute une zone de texte formaté sur une page (police, taille, gras, italique,
-/// souligné, barré, couleur, fond et alignement).
+/// souligné, barré, couleur, fond, alignement et fragments multi-styles).
 pub fn add_text_box(data: &[u8], spec: &RichTextBox) -> Result<Vec<u8>> {
     let mut ctx = PageOverlayContext::open(data, spec.page)?;
-    let font_res = ctx.alloc_name(b"Font", "DawalF");
-    let (ops, font_id) = build_text_box_ops(spec, ctx.to_user, ctx.page_rot, font_res.clone(), &mut ctx.inc.new_document)?;
-    if let Some(id) = font_id {
-        ctx.add_resource(b"Font", font_res, id);
+    let existing = ctx.resources.get(b"Font").and_then(Object::as_dict).cloned().unwrap_or_default();
+    let mut next_idx = 1usize;
+    let mut alloc_font = || loop {
+        let cand = format!("DawalF{next_idx}").into_bytes();
+        next_idx += 1;
+        if !existing.has(&cand) {
+            return cand;
+        }
+    };
+    let (ops, built_fonts) =
+        build_text_box_ops(spec, ctx.to_user, ctx.page_rot, &mut alloc_font, &mut ctx.inc.new_document)?;
+    for (res, id) in built_fonts {
+        ctx.add_resource(b"Font", res, id);
     }
     ctx.finish(ops)
 }
@@ -1846,6 +2229,9 @@ fn parse_dawal_text_meta(meta: &Dictionary, page: usize) -> Option<(i64, RichTex
     let line_spacing = dict_f64(meta, b"LS").unwrap_or(1.32) as f32;
     let char_spacing = dict_f64(meta, b"CS").unwrap_or(0.0) as f32;
     let text = dict_str(meta, b"Text")?;
+    let spans = dict_str(meta, b"Spans")
+        .and_then(|raw| serde_json::from_str::<Vec<TextSpanRun>>(&raw).ok())
+        .unwrap_or_default();
     Some((
         rot,
         RichTextBox {
@@ -1863,6 +2249,7 @@ fn parse_dawal_text_meta(meta: &Dictionary, page: usize) -> Option<(i64, RichTex
             align,
             line_spacing,
             char_spacing,
+            spans,
         },
     ))
 }
@@ -1979,7 +2366,7 @@ pub(crate) fn replace_dawal_text_box(
     end_op: usize,
     spec: &RichTextBox,
 ) -> Result<Vec<u8>> {
-    if spec.text.trim().is_empty() {
+    if spec.text.trim().is_empty() && spec.spans.iter().all(|s| s.text.trim().is_empty()) {
         return remove_op_range_from_page(data, page, start_op, end_op);
     }
     let mut ctx = PageOverlayContext::open(data, page)?;
@@ -1988,10 +2375,19 @@ pub(crate) fn replace_dawal_text_box(
     if end_op >= content.operations.len() || start_op > end_op {
         return Err(DawalError::Edit("zone de texte introuvable".into()));
     }
-    let font_res = ctx.alloc_name(b"Font", "DawalF");
-    let (new_ops, font_id) = build_text_box_ops(spec, ctx.to_user, ctx.page_rot, font_res.clone(), &mut ctx.inc.new_document)?;
-    if let Some(id) = font_id {
-        ctx.add_resource(b"Font", font_res, id);
+    let existing = ctx.resources.get(b"Font").and_then(Object::as_dict).cloned().unwrap_or_default();
+    let mut next_idx = 1usize;
+    let mut alloc_font = || loop {
+        let cand = format!("DawalF{next_idx}").into_bytes();
+        next_idx += 1;
+        if !existing.has(&cand) {
+            return cand;
+        }
+    };
+    let (new_ops, built_fonts) =
+        build_text_box_ops(spec, ctx.to_user, ctx.page_rot, &mut alloc_font, &mut ctx.inc.new_document)?;
+    for (res, id) in built_fonts {
+        ctx.add_resource(b"Font", res, id);
     }
     content.operations.splice(start_op..=end_op, new_ops);
 
@@ -2143,6 +2539,83 @@ pub fn delete_annotation(data: &[u8], page: usize, index: usize) -> Result<Vec<u
         .get(index)
         .ok_or_else(|| DawalError::Edit("annotation introuvable".into()))?;
     remove_op_range_from_page(data, page, *start_op, *end_op)
+}
+
+/// Duplique l'annotation `/DawalObj` (tableau, forme, surlignage, dessin, signature…)
+/// d'indice `index` sur la page `page`, décalée de `(dx_pt, dy_pt)` en points PDF affichés.
+pub fn duplicate_annotation(data: &[u8], page: usize, index: usize, dx_pt: f32, dy_pt: f32) -> Result<Vec<u8>> {
+    if !dx_pt.is_finite() || !dy_pt.is_finite() {
+        return Err(DawalError::Edit("décalage de duplication invalide".into()));
+    }
+    let ctx = PageOverlayContext::open(data, page)?;
+    let raw = ctx.inc.get_prev_documents().get_page_content(ctx.page_id);
+    let content = Content::decode(&raw).map_err(|e| DawalError::Edit(e.to_string()))?;
+    let spans = find_dawal_obj_spans(&content.operations, page);
+    let (start_op, end_op, annot) = spans
+        .get(index)
+        .ok_or_else(|| DawalError::Edit("annotation introuvable".into()))?
+        .clone();
+
+    let delta_user = (ctx.to_user * Point::new(dx_pt as f64, dy_pt as f64)) - (ctx.to_user * Point::ORIGIN);
+    let mut cloned: Vec<Operation> = content.operations[start_op..=end_op].to_vec();
+    if let Some(Object::Dictionary(meta)) = cloned[0].operands.get_mut(1) {
+        let new_x = annot.rect.x as f64 + dx_pt as f64;
+        let new_y = annot.rect.y as f64 + dy_pt as f64;
+        meta.set("X", Object::Real(new_x));
+        meta.set("Y", Object::Real(new_y));
+        if let Some(raw_spec) = dict_str(meta, b"Spec")
+            && let Ok(mut tbl) = serde_json::from_str::<TableSpec>(&raw_spec)
+        {
+            tbl.x = new_x as f32;
+            tbl.y = new_y as f32;
+            if let Ok(encoded) = serde_json::to_vec(&tbl) {
+                meta.set("Spec", Object::String(encoded, StringFormat::Hexadecimal));
+            }
+        }
+    }
+
+    let end_local = cloned.len() - 1;
+    let mut merged_cm = false;
+    if 2 < end_local
+        && cloned[1].operator == "q"
+        && cloned[2].operator == "cm"
+        && cloned[2].operands.len() == 6
+    {
+        let num = |o: &Object| o.as_float().ok().map(f64::from).or_else(|| o.as_i64().ok().map(|i| i as f64));
+        let ops_cm = &cloned[2].operands;
+        if let (Some(a), Some(b), Some(c), Some(d), Some(tx), Some(ty)) =
+            (num(&ops_cm[0]), num(&ops_cm[1]), num(&ops_cm[2]), num(&ops_cm[3]), num(&ops_cm[4]), num(&ops_cm[5]))
+            && (a - 1.0).abs() < 1e-5
+            && b.abs() < 1e-5
+            && c.abs() < 1e-5
+            && (d - 1.0).abs() < 1e-5
+        {
+            cloned[2].operands[4] = Object::Real(tx + delta_user.x);
+            cloned[2].operands[5] = Object::Real(ty + delta_user.y);
+            merged_cm = true;
+        }
+    }
+    if !merged_cm {
+        let cm_op = Operation::new(
+            "cm",
+            vec![
+                Object::Real(1.0),
+                Object::Real(0.0),
+                Object::Real(0.0),
+                Object::Real(1.0),
+                Object::Real(delta_user.x),
+                Object::Real(delta_user.y),
+            ],
+        );
+        if 1 < end_local && cloned[1].operator == "q" {
+            cloned.insert(2, cm_op);
+        } else {
+            cloned.insert(end_local, Operation::new("Q", vec![]));
+            cloned.insert(1, cm_op);
+            cloned.insert(1, Operation::new("q", vec![]));
+        }
+    }
+    ctx.finish(cloned)
 }
 
 /// Lit la configuration complète d'un tableau (`/DawalObj` de type `"table"`) pour le modifier en place.

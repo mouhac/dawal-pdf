@@ -40,6 +40,7 @@ fn rich_text_table_shapes_signature_and_pages_roundtrip() {
         align: TextAlign::Center,
         line_spacing: 1.4,
         char_spacing: 0.4,
+        spans: Vec::new(),
     })
     .unwrap();
 
@@ -200,6 +201,7 @@ fn move_delete_restyle_added_text_and_clip_free_image_move_and_q_depth() {
         align: TextAlign::Left,
         line_spacing: 1.32,
         char_spacing: 0.0,
+        spans: Vec::new(),
     })
     .unwrap();
 
@@ -241,6 +243,7 @@ fn move_delete_restyle_added_text_and_clip_free_image_move_and_q_depth() {
             align: TextAlign::Left,
             line_spacing: 1.32,
             char_spacing: 0.5,
+            spans: Vec::new(),
         },
     )
     .unwrap();

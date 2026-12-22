@@ -23,6 +23,7 @@ import 'ocr_banner.dart';
 import 'security_dialogs.dart';
 import 'page_cache.dart';
 import 'page_guides_layer.dart';
+import 'rich_text_controller.dart';
 import 'search_panel.dart';
 import 'studio_dialogs.dart';
 import 'studio_layer.dart';
@@ -100,6 +101,10 @@ class _ViewerPageState extends State<ViewerPage> {
   bool _editMode = false;
   int _editRevision = 0;
   int _liveStyleRevision = 0;
+  TextFormatCommand? _formatCommand;
+  bool _newTextDraftActive = false;
+  int _selectedTextCharCount = 0;
+  (int, Offset)? _lastPageClickPt;
   final StudioState _studio = StudioState();
   List<String> _fonts = const ['Arial', 'Calibri', 'Times New Roman', 'Cambria', 'Courier New'];
   bool _studioBusy = false;
@@ -666,6 +671,8 @@ class _ViewerPageState extends State<ViewerPage> {
       _modified = doc.isModified;
       _editRevision++;
       _selectedTextBlock = null;
+      _newTextDraftActive = false;
+      _selectedTextCharCount = 0;
       _imageSelectedOnPage = null;
       _selectedAnnotation = null;
       _activeSmartGuides = null;
@@ -754,6 +761,7 @@ class _ViewerPageState extends State<ViewerPage> {
       _studio.bulletList = bullet;
       _studio.numberedList = numbered;
     } else if (block == null && changedBlock) {
+      _selectedTextCharCount = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_isEditingTextField()) _focus.requestFocus();
       });
@@ -761,11 +769,40 @@ class _ViewerPageState extends State<ViewerPage> {
     if (mounted && changedBlock) setState(() {});
   }
 
-  void _onFormatControlChanged() {
-    if (_selectedTextBlock != null && _studio.tool == StudioTool.selectEdit) {
-      // Aperçu WYSIWYG en direct dans TextEditLayer sans fermer la saisie ni créer
-      // d'étapes d'annulation intermédiaires : tout est validé atomiquement au commit !
-      setState(() => _liveStyleRevision++);
+  void _onActiveTextStyleChanged(
+    RichSpanStyle style,
+    int selectedCharCount,
+    int? blockBg,
+    TextAlignDto align,
+    double lineSpacing,
+  ) {
+    final match = style.fontFamily.isNotEmpty
+        ? _fonts.where((f) => f.toLowerCase() == style.fontFamily.toLowerCase()).firstOrNull
+        : null;
+    if (match != null) {
+      _studio.fontFamily = match;
+    }
+    _studio.fontSize = style.fontSize.clamp(4.0, 200.0);
+    _studio.bold = style.bold;
+    _studio.italic = style.italic;
+    _studio.underline = style.underline;
+    _studio.strikethrough = style.strikethrough;
+    _studio.textColor = style.color;
+    _studio.textBgColor = selectedCharCount > 0 ? style.backgroundColor : blockBg;
+    _studio.textAlign = align;
+    _studio.lineSpacing = lineSpacing.clamp(0.85, 3.5);
+    _studio.charSpacing = style.charSpacing.clamp(-2.0, 20.0);
+    _selectedTextCharCount = selectedCharCount;
+    if (mounted) setState(() {});
+  }
+
+  void _onFormatAction(TextFormatAction action) {
+    if ((_selectedTextBlock != null && _studio.tool == StudioTool.selectEdit) ||
+        (_newTextDraftActive && _studio.tool == StudioTool.addText)) {
+      setState(() {
+        _liveStyleRevision++;
+        _formatCommand = TextFormatCommand(revision: _liveStyleRevision, action: action);
+      });
       return;
     }
     setState(() {
@@ -773,6 +810,7 @@ class _ViewerPageState extends State<ViewerPage> {
         _studio.tool = StudioTool.addText;
       }
       _liveStyleRevision++;
+      _formatCommand = TextFormatCommand(revision: _liveStyleRevision, action: action);
     });
   }
 
@@ -784,6 +822,104 @@ class _ViewerPageState extends State<ViewerPage> {
           spec: spec,
         ),
       );
+
+  Future<void> _duplicateTextBlock(TextBlockDto block, RichTextBoxDto spec) => _runStudioOp(
+        (doc) => doc.addTextBox(spec: spec),
+        successMessage: 'Bloc de texte dupliqué sur la page ${spec.page + 1}.',
+      );
+
+  Future<void> _pasteClipboardOnPage() async {
+    final doc = _doc;
+    if (doc == null || !_editMode || _anyBusy || _sizes.isEmpty) return;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = data?.text;
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
+    final normalized = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+
+    final click = _lastPageClickPt;
+    final page = (click != null && click.$1 < _sizes.length) ? click.$1 : _currentPage.clamp(0, _sizes.length - 1);
+    final pageSize = _sizes[page];
+    final marginL = _studio.margins.leftPt;
+    final marginR = _studio.margins.rightPt;
+    final usableW = math.max(120.0, pageSize.width - marginL - marginR);
+
+    final copied = DawalRichClipboard.copiedBlock;
+    final copiedSpans = DawalRichClipboard.spans;
+    final bool matchesRich = DawalRichClipboard.plainText == normalized && copiedSpans != null && copiedSpans.isNotEmpty;
+
+    final double widthPt = matchesRich && copied != null
+        ? copied.rect.width.clamp(80.0, usableW).toDouble()
+        : math.min(340.0, usableW);
+
+    double xPt;
+    double yPt;
+    final clickInsideCopied = click != null &&
+        matchesRich &&
+        copied != null &&
+        click.$1 == copied.page &&
+        click.$2.dx >= copied.rect.x - 6.0 &&
+        click.$2.dx <= copied.rect.x + math.max(copied.rect.width, 40.0) + 6.0 &&
+        click.$2.dy >= copied.rect.y - 6.0 &&
+        click.$2.dy <= copied.rect.y + math.max(copied.rect.height, copied.fontSize * 1.5) + 6.0;
+    if (click != null && click.$1 == page && !clickInsideCopied) {
+      xPt = click.$2.dx.clamp(8.0, math.max(8.0, pageSize.width - widthPt - 8.0)).toDouble();
+      yPt = click.$2.dy.clamp(8.0, math.max(8.0, pageSize.height - 32.0)).toDouble();
+    } else if (matchesRich && copied != null && copied.page == page) {
+      xPt = copied.rect.x.clamp(8.0, math.max(8.0, pageSize.width - widthPt - 8.0)).toDouble();
+      final below = copied.rect.y + math.max(copied.rect.height, copied.fontSize * 1.5) + 14.0;
+      yPt = below + 24.0 < pageSize.height ? below : math.max(_studio.margins.topPt + 12.0, 72.0);
+    } else {
+      xPt = marginL;
+      yPt = math.max(_studio.margins.topPt + 16.0, 96.0);
+    }
+
+    final RichTextBoxDto spec;
+    if (matchesRich) {
+      final firstStyle = copiedSpans.first.style;
+      spec = RichTextBoxDto(
+        page: page,
+        rect: TextRectDto(x: xPt, y: yPt, width: widthPt, height: 0.0),
+        text: normalized,
+        fontFamily: firstStyle.fontFamily,
+        fontSize: firstStyle.fontSize,
+        bold: firstStyle.bold,
+        italic: firstStyle.italic,
+        underline: firstStyle.underline,
+        strikethrough: firstStyle.strikethrough,
+        color: firstStyle.color,
+        backgroundColor: copied?.backgroundColor,
+        align: copied?.align ?? _studio.textAlign,
+        lineSpacing: copied?.lineSpacing ?? _studio.lineSpacing,
+        charSpacing: firstStyle.charSpacing,
+        spans: [for (final r in copiedSpans) r.style.toDto(r.text)],
+      );
+    } else {
+      spec = RichTextBoxDto(
+        page: page,
+        rect: TextRectDto(x: xPt, y: yPt, width: widthPt, height: 0.0),
+        text: normalized,
+        fontFamily: _studio.fontFamily,
+        fontSize: _studio.fontSize,
+        bold: _studio.bold,
+        italic: _studio.italic,
+        underline: _studio.underline,
+        strikethrough: _studio.strikethrough,
+        color: _studio.textColor,
+        backgroundColor: _studio.textBgColor,
+        align: _studio.textAlign,
+        lineSpacing: _studio.lineSpacing,
+        charSpacing: _studio.charSpacing,
+        spans: const [],
+      );
+    }
+    await _runStudioOp(
+      (d) => d.addTextBox(spec: spec),
+      successMessage: 'Texte collé sur la page ${page + 1}.',
+    );
+    if (mounted) {
+      _lastPageClickPt = (page, Offset(xPt, math.min(pageSize.height - 40.0, yPt + 28.0)));
+    }
+  }
 
   Future<void> _moveTextBlock(TextBlockDto block, double dxPt, double dyPt) => _runStudioOp(
         (doc) => doc.moveBlock(
@@ -979,6 +1115,7 @@ class _ViewerPageState extends State<ViewerPage> {
               align: TextAlignDto.left,
               lineSpacing: 1.15,
               charSpacing: 0.2,
+              spans: const [],
             ),
           ),
           successMessage: 'Signature posée sur la page ${page + 1}.',
@@ -1124,6 +1261,41 @@ class _ViewerPageState extends State<ViewerPage> {
   Future<void> _deleteAnnotation(PageAnnotationDto a) => _runStudioOp(
         (doc) => doc.deleteAnnotation(page: a.page, index: a.index),
       );
+
+  Future<void> _duplicateAnnotation(PageAnnotationDto a) {
+    final pageH = a.page < _sizes.length ? _sizes[a.page].height : 842.0;
+    final pageW = a.page < _sizes.length ? _sizes[a.page].width : 595.0;
+    final w = a.rect.width;
+    final h = a.rect.height;
+    final maxX = math.max(8.0, pageW - w - 8.0);
+    final maxY = math.max(8.0, pageH - h - 8.0);
+    final preferredY = a.rect.y + (h + 12.0).clamp(16.0, 140.0).toDouble();
+    final targetY = (preferredY <= maxY ? preferredY : math.max(8.0, a.rect.y - 20.0)).clamp(8.0, maxY).toDouble();
+    final preferredX = a.rect.x + 14.0;
+    final targetX = (preferredX <= maxX ? preferredX : math.max(8.0, a.rect.x - 14.0)).clamp(8.0, maxX).toDouble();
+    final dx = targetX - a.rect.x;
+    final dy = targetY - a.rect.y;
+    return _runStudioOp(
+      (doc) => doc.duplicateAnnotation(page: a.page, index: a.index, dxPt: dx, dyPt: dy),
+      successMessage: '${annotationKindLabel(a.kind)} dupliqué sur la page ${a.page + 1}.',
+    );
+  }
+
+  Future<void> _duplicateImage(PageImageDto im) {
+    final pageH = im.page < _sizes.length ? _sizes[im.page].height : 842.0;
+    final pageW = im.page < _sizes.length ? _sizes[im.page].width : 595.0;
+    final nx = (im.rect.x + 18.0).clamp(8.0, math.max(8.0, pageW - im.rect.width - 8.0)).toDouble();
+    final ny = (im.rect.y + 18.0).clamp(8.0, math.max(8.0, pageH - im.rect.height - 8.0)).toDouble();
+    return _runStudioOp(
+      (doc) => doc.duplicateImage(
+        page: im.page,
+        placement: im.placement,
+        name: im.name,
+        target: TextRectDto(x: nx, y: ny, width: im.rect.width, height: im.rect.height),
+      ),
+      successMessage: 'Image dupliquée sur la page ${im.page + 1}.',
+    );
+  }
 
   Future<void> _transformImage(PageImageDto im, TextRectDto? target) async {
     final doc = _doc;
@@ -1501,6 +1673,11 @@ class _ViewerPageState extends State<ViewerPage> {
       _undoRedo(redo: isRedo);
       return KeyEventResult.handled;
     }
+    if (ctrlPressed && event.logicalKey == LogicalKeyboardKey.keyV && _editMode) {
+      if (_isEditingTextField()) return KeyEventResult.ignored;
+      _pasteClipboardOnPage();
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
   }
 
@@ -1686,15 +1863,23 @@ class _ViewerPageState extends State<ViewerPage> {
                           }
                         },
                       ),
-                      IconButton(
-                        tooltip: doc.undoLabel == null ? 'Annuler (Ctrl+Z)' : 'Annuler : ${doc.undoLabel} (Ctrl+Z)',
-                        onPressed: doc.undoLabel == null || _historyBusy ? null : () => _undoRedo(redo: false),
-                        icon: const Icon(LucideIcons.undo2),
-                      ),
-                      IconButton(
-                        tooltip: doc.redoLabel == null ? 'Rétablir (Ctrl+Y)' : 'Rétablir : ${doc.redoLabel} (Ctrl+Y)',
-                        onPressed: doc.redoLabel == null || _historyBusy ? null : () => _undoRedo(redo: true),
-                        icon: const Icon(LucideIcons.redo2),
+                      TapRegion(
+                        groupId: dawalTextEditTapGroup,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: doc.undoLabel == null ? 'Annuler (Ctrl+Z)' : 'Annuler : ${doc.undoLabel} (Ctrl+Z)',
+                              onPressed: doc.undoLabel == null || _historyBusy ? null : () => _undoRedo(redo: false),
+                              icon: const Icon(LucideIcons.undo2),
+                            ),
+                            IconButton(
+                              tooltip: doc.redoLabel == null ? 'Rétablir (Ctrl+Y)' : 'Rétablir : ${doc.redoLabel} (Ctrl+Y)',
+                              onPressed: doc.redoLabel == null || _historyBusy ? null : () => _undoRedo(redo: true),
+                              icon: const Icon(LucideIcons.redo2),
+                            ),
+                          ],
+                        ),
                       ),
                       if (_security?.encrypted ?? false) ...[
                         const SizedBox(width: 6),
@@ -1955,11 +2140,14 @@ class _ViewerPageState extends State<ViewerPage> {
             pageCount: _sizes.length,
             currentPage: _currentPage,
             busy: _studioBusy,
-            hasSelectedTextBlock: _selectedTextBlock != null && _studio.tool == StudioTool.selectEdit,
+            hasSelectedTextBlock:
+                (_selectedTextBlock != null && _studio.tool == StudioTool.selectEdit) ||
+                (_newTextDraftActive && _studio.tool == StudioTool.addText),
+            selectedTextCharCount: _selectedTextCharCount,
             hasSelectedTable: _selectedAnnotationObj?.kind == 'table' && _studio.tool == StudioTool.selectEdit,
             hasHeaderFooter: _headerFooter != null,
             onChanged: () => setState(() {}),
-            onFormatChanged: _onFormatControlChanged,
+            onFormatAction: _onFormatAction,
             onClose: _toggleEditMode,
             onOpenNewTableBuilder: _openNewTableBuilder,
             onEditSelectedTable: _editSelectedTable,
@@ -2159,6 +2347,7 @@ class _ViewerPageState extends State<ViewerPage> {
                                     },
                                     onMove: _moveAnnotation,
                                     onDelete: _deleteAnnotation,
+                                    onDuplicate: _duplicateAnnotation,
                                     onEditTable: _editTableAnnotation,
                                   ),
                                 );
@@ -2183,6 +2372,7 @@ class _ViewerPageState extends State<ViewerPage> {
                                     onSmartGuidesChanged: updateGuides,
                                     onTransform: _transformImage,
                                     onReplace: _replaceImageFile,
+                                    onDuplicate: _duplicateImage,
                                     onSelectionActive: (active) {
                                       setState(() {
                                         _imageSelectedOnPage =
@@ -2200,20 +2390,23 @@ class _ViewerPageState extends State<ViewerPage> {
                                   key: ValueKey('txt_$i'),
                                   child: TextEditLayer(
                                     document: doc,
+                                    enabled: _studio.tool == StudioTool.selectEdit,
                                     page: i,
                                     pageWidthPt: pageW,
                                     pageHeightPt: pageH,
                                     pxPerPt: pxPerPt,
                                     revision: _editRevision,
                                     studio: _studio,
-                                    styleRevision: _liveStyleRevision,
+                                    formatCommand: _formatCommand,
                                     siblingRectsPt: [...imageRectsPt, ...annotRectsPt],
                                     onSmartGuidesChanged: updateGuides,
                                     onCommit: _commitLine,
                                     onRestyle: _restyleTextBlock,
+                                    onDuplicate: _duplicateTextBlock,
                                     onMove: _moveTextBlock,
                                     onDelete: _deleteTextBlock,
                                     onSelectionChanged: _onTextBlockSelected,
+                                    onActiveStyleChanged: _onActiveTextStyleChanged,
                                     onBlocksCountLoaded: (p, count) {
                                       if (_editableBlockCount[p] != count && mounted) {
                                         setState(() => _editableBlockCount[p] = count);
@@ -2227,7 +2420,15 @@ class _ViewerPageState extends State<ViewerPage> {
                                     height: size.height,
                                     child: !_editMode
                                         ? _withLinks(pageLinks, pxPerPt, tile)
-                                        : Stack(
+                                        : Listener(
+                                            behavior: HitTestBehavior.translucent,
+                                            onPointerDown: (ev) {
+                                              _lastPageClickPt = (
+                                                i,
+                                                Offset(ev.localPosition.dx / pxPerPt, ev.localPosition.dy / pxPerPt),
+                                              );
+                                            },
+                                            child: Stack(
                                             clipBehavior: Clip.none,
                                             children: [
                                               Positioned.fill(key: ValueKey('tile_$i'), child: tile),
@@ -2256,7 +2457,10 @@ class _ViewerPageState extends State<ViewerPage> {
                                                   txtLayer,
                                                   if (_selectedTextBlock == null && pageAnnots.isNotEmpty) annotHandles,
                                                 ],
-                                              ],
+                                              ] else
+                                                // Garde `txtLayer` monté (désactivé) afin que `didUpdateWidget`
+                                                // valide automatiquement toute édition de texte lors d'un changement d'outil.
+                                                txtLayer,
                                               // Toujours monté pour que `didUpdateWidget` valide un texte en cours lors d'un changement d'outil.
                                               Positioned.fill(
                                                 key: ValueKey('studio_$i'),
@@ -2266,7 +2470,7 @@ class _ViewerPageState extends State<ViewerPage> {
                                                   pageHeightPt: pageH,
                                                   pxPerPt: pxPerPt,
                                                   revision: _editRevision,
-                                                  styleRevision: _liveStyleRevision,
+                                                  formatCommand: _formatCommand,
                                                   activeTool: _studio.tool,
                                                   studio: _studio,
                                                   siblingRectsPt: [...imageRectsPt, ...annotRectsPt],
@@ -2279,6 +2483,15 @@ class _ViewerPageState extends State<ViewerPage> {
                                                   onNeedTable: _openNewTableBuilder,
                                                   onNeedSignature: _openSignatureStudio,
                                                   onNeedImage: _pickImageToPlace,
+                                                  onTextDraftActiveChanged: (active) {
+                                                    if (mounted && _newTextDraftActive != active) {
+                                                      setState(() {
+                                                        _newTextDraftActive = active;
+                                                        if (!active) _selectedTextCharCount = 0;
+                                                      });
+                                                    }
+                                                  },
+                                                  onActiveStyleChanged: _onActiveTextStyleChanged,
                                                   onCancelFocus: () {
                                                     WidgetsBinding.instance.addPostFrameCallback((_) {
                                                       if (mounted && !_isEditingTextField()) _focus.requestFocus();
@@ -2295,6 +2508,7 @@ class _ViewerPageState extends State<ViewerPage> {
                                                   ),
                                                 ),
                                             ],
+                                          ),
                                           ),
                                   ),
                                 );

@@ -355,6 +355,7 @@ fn diagnostic_proforma_ocr_and_edit() {
             align: TextAlign::Left,
             line_spacing: 1.2,
             char_spacing: 0.0,
+            spans: Vec::new(),
         };
         doc.restyle_block(0, b.index, &b.text, &spec).expect("restyle_block");
         let restyled = doc.text_blocks(0).unwrap().into_iter().find(|x| x.text.contains("Arrêtée la présente")).unwrap();
@@ -564,6 +565,7 @@ fn synthetic_logo_gradient_table_and_image_ops() {
             align: TextAlign::Left,
             line_spacing: 1.1,
             char_spacing: 0.0,
+            spans: Vec::new(),
         })
         .expect("add NOVA");
     builder
@@ -582,6 +584,7 @@ fn synthetic_logo_gradient_table_and_image_ops() {
             align: TextAlign::Left,
             line_spacing: 1.1,
             char_spacing: 0.0,
+            spans: Vec::new(),
         })
         .expect("add LAB");
 
@@ -618,6 +621,7 @@ fn synthetic_logo_gradient_table_and_image_ops() {
             align: TextAlign::Center,
             line_spacing: 1.1,
             char_spacing: 0.0,
+            spans: Vec::new(),
         })
         .expect("add text on gradient");
 
@@ -680,6 +684,7 @@ fn synthetic_logo_gradient_table_and_image_ops() {
             align: TextAlign::Center,
             line_spacing: 1.1,
             char_spacing: 0.0,
+            spans: Vec::new(),
         })
         .expect("add total text");
     builder
@@ -698,6 +703,7 @@ fn synthetic_logo_gradient_table_and_image_ops() {
             align: TextAlign::Left,
             line_spacing: 1.2,
             char_spacing: 0.0,
+            spans: Vec::new(),
         })
         .expect("add footer note");
 

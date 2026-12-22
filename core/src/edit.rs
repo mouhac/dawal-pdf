@@ -25,8 +25,8 @@ use hayro::kurbo::{Affine, Point, Rect, Vec2};
 use lopdf::{Document, IncrementalDocument, Object};
 
 use crate::annotate::{
-    DawalTextSpan, TextAlign, find_dawal_hf_spans, find_dawal_obj_spans, find_dawal_text_spans, page_rotation_deg,
-    remove_op_range_from_page, replace_dawal_text_box,
+    DawalTextSpan, TextAlign, TextSpanRun, find_dawal_hf_spans, find_dawal_obj_spans, find_dawal_text_spans,
+    page_rotation_deg, remove_op_range_from_page, replace_dawal_text_box,
 };
 use crate::error::{DawalError, Result};
 use crate::replace::{Edit, NewText, ReplaceReport, Segment, Unit, apply_edits, apply_page_change, prepare_page};
@@ -677,6 +677,8 @@ pub struct TextBlock {
     /// `true` si la zone a été créée ou restylée par Dawal (`/DawalText`), donc rééditable sans perte.
     pub is_dawal_box: bool,
     pub angle: f32,
+    /// Fragments riches individuels si le bloc utilise une mise en forme partielle.
+    pub spans: Vec<TextSpanRun>,
 }
 
 /// Remonte les balises inline (`Span`, `Link`, `Code`…) jusqu'à l'élément bloc parent,
@@ -978,7 +980,7 @@ pub fn text_blocks(data: &[u8], page: usize) -> Result<Vec<TextBlock>> {
                 index,
                 text: spec.text.clone(),
                 rect: spec.rect,
-                line_count: block.len(),
+                line_count: block.len().max(spec.text.split('\n').count()),
                 leading: spec.font_size * ls,
                 font_size: spec.font_size,
                 font_name: spec.font_family.clone(),
@@ -994,6 +996,7 @@ pub fn text_blocks(data: &[u8], page: usize) -> Result<Vec<TextBlock>> {
                 char_spacing: spec.char_spacing,
                 is_dawal_box: true,
                 angle,
+                spans: spec.spans.clone(),
             });
             continue;
         }
@@ -1032,6 +1035,7 @@ pub fn text_blocks(data: &[u8], page: usize) -> Result<Vec<TextBlock>> {
             char_spacing: (seg.tc * scale) as f32,
             is_dawal_box: false,
             angle,
+            spans: Vec::new(),
         });
     }
     Ok(out)
@@ -1131,7 +1135,7 @@ pub fn replace_block_in_box(
         })
         .ok_or_else(|| DawalError::Edit("le paragraphe a changé depuis la sélection : réessayez".into()))?
         .clone();
-    let new_text = new_text.replace("\r\n", "\n").replace(['\r', '\t'], " ");
+    let new_text = new_text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
     let shifted_left = dx_pt.abs() >= 0.5;
     if let Some(si) = dawal_span_of_block(&block, &lines, &prep.segs, &dawal_spans) {
         let span = &dawal_spans[si];
@@ -1140,12 +1144,15 @@ pub fn replace_block_in_box(
             return Ok((data.to_vec(), ReplaceReport::default()));
         }
         let mut updated = span.spec.clone();
+        if new_text != span.spec.text && !updated.spans.is_empty() {
+            remap_spans_text(&mut updated.spans, &span.spec.text, &new_text);
+        }
         updated.text = new_text;
         if shifted_left {
             updated.rect.x += dx_pt;
         }
         if let Some(w) = max_width_pt {
-            updated.rect.width = w.max(updated.font_size * 3.0);
+            updated.rect.width = w.max(updated.font_size * 2.5);
         }
         updated.rect.height = 0.0;
         let out = replace_dawal_text_box(data, page, span.start_op, span.end_op, &updated)?;
@@ -1484,14 +1491,148 @@ pub fn restyle_block(
         }) && let Some(si) = dawal_span_of_block(block, &lines, &prep.segs, &dawal_spans)
         {
             let span = &dawal_spans[si];
+            if is_noop_restyle(&span.spec, &normalized) {
+                return Ok(data.to_vec());
+            }
             return replace_dawal_text_box(data, page, span.start_op, span.end_op, &normalized);
         }
     }
     let erased = delete_block(data, page, index, expected)?;
-    if normalized.text.trim().is_empty() {
+    if normalized.text.trim().is_empty() && normalized.spans.iter().all(|s| s.text.trim().is_empty()) {
         return Ok(erased);
     }
     crate::annotate::add_text_box(&erased, &normalized)
+}
+
+fn effective_spans_for_compare(spec: &crate::annotate::RichTextBox) -> Vec<TextSpanRun> {
+    if !spec.spans.is_empty() {
+        spec.spans.iter().filter(|s| !s.text.is_empty()).cloned().collect()
+    } else if !spec.text.is_empty() {
+        vec![TextSpanRun {
+            text: spec.text.clone(),
+            font_family: spec.font_family.clone(),
+            font_size: spec.font_size,
+            bold: spec.bold,
+            italic: spec.italic,
+            underline: spec.underline,
+            strikethrough: spec.strikethrough,
+            color: spec.color,
+            background_color: None,
+            char_spacing: spec.char_spacing,
+        }]
+    } else {
+        Vec::new()
+    }
+}
+
+fn spans_approx_eq(a: &[TextSpanRun], b: &[TextSpanRun]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).all(|(x, y)| {
+        x.text == y.text
+            && x.font_family == y.font_family
+            && (x.font_size - y.font_size).abs() < 0.01
+            && x.bold == y.bold
+            && x.italic == y.italic
+            && x.underline == y.underline
+            && x.strikethrough == y.strikethrough
+            && x.color == y.color
+            && x.background_color == y.background_color
+            && (x.char_spacing - y.char_spacing).abs() < 0.01
+    })
+}
+
+fn is_noop_restyle(old: &crate::annotate::RichTextBox, new: &crate::annotate::RichTextBox) -> bool {
+    let old_spans = effective_spans_for_compare(old);
+    let new_spans = effective_spans_for_compare(new);
+    old.text == new.text
+        && old.font_family == new.font_family
+        && (old.font_size - new.font_size).abs() < 0.01
+        && old.bold == new.bold
+        && old.italic == new.italic
+        && old.underline == new.underline
+        && old.strikethrough == new.strikethrough
+        && old.color == new.color
+        && old.background_color == new.background_color
+        && old.align == new.align
+        && (old.line_spacing - new.line_spacing).abs() < 0.01
+        && (old.char_spacing - new.char_spacing).abs() < 0.01
+        && (old.rect.x - new.rect.x).abs() < 0.25
+        && (old.rect.y - new.rect.y).abs() < 0.25
+        && (old.rect.width - new.rect.width).abs() < 0.5
+        && spans_approx_eq(&old_spans, &new_spans)
+}
+
+/// Adapte `spans` après une modification de texte brut (préfixe/suffixe commun),
+/// en conservant le style de chaque caractère inchangé.
+fn remap_spans_text(spans: &mut Vec<TextSpanRun>, old_text: &str, new_text: &str) {
+    let old_chars: Vec<char> = old_text.chars().collect();
+    let new_chars: Vec<char> = new_text.chars().collect();
+    let span_chars_total: usize = spans.iter().map(|s| s.text.chars().count()).sum();
+    if span_chars_total != old_chars.len() {
+        spans.clear();
+        return;
+    }
+    let prefix = old_chars.iter().zip(&new_chars).take_while(|(a, b)| a == b).count();
+    let max_suffix = old_chars.len().min(new_chars.len()) - prefix;
+    let suffix = old_chars
+        .iter()
+        .rev()
+        .zip(new_chars.iter().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let del_start = prefix;
+    let del_end = old_chars.len() - suffix;
+    let ins_text: String = new_chars[prefix..new_chars.len() - suffix].iter().collect();
+
+    // Déroule caractère par caractère avec son style d'origine.
+    let mut styled: Vec<(char, usize)> = Vec::with_capacity(old_chars.len());
+    for (si, s) in spans.iter().enumerate() {
+        for ch in s.text.chars() {
+            styled.push((ch, si));
+        }
+    }
+    if spans.is_empty() || styled.is_empty() {
+        spans.clear();
+        return;
+    }
+    let ins_style = if del_start < styled.len() {
+        styled[del_start].1
+    } else if del_start > 0 {
+        styled[del_start - 1].1
+    } else {
+        0
+    };
+    let mut rebuilt: Vec<(char, usize)> = Vec::with_capacity(new_chars.len());
+    rebuilt.extend_from_slice(&styled[..del_start]);
+    for ch in ins_text.chars() {
+        rebuilt.push((ch, ins_style));
+    }
+    rebuilt.extend_from_slice(&styled[del_end..]);
+
+    let templates = spans.clone();
+    spans.clear();
+    for (ch, si) in rebuilt {
+        if let Some(last) = spans.last_mut()
+            && last.font_family == templates[si].font_family
+            && (last.font_size - templates[si].font_size).abs() < 0.01
+            && last.bold == templates[si].bold
+            && last.italic == templates[si].italic
+            && last.underline == templates[si].underline
+            && last.strikethrough == templates[si].strikethrough
+            && last.color == templates[si].color
+            && last.background_color == templates[si].background_color
+            && (last.char_spacing - templates[si].char_spacing).abs() < 0.01
+        {
+            last.text.push(ch);
+        } else {
+            let mut run = templates[si].clone();
+            run.text = ch.to_string();
+            spans.push(run);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -173,6 +173,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RecentFileDto> dco_decode_list_recent_file_dto(dynamic raw);
 
   @protected
+  List<RichTextSpanDto> dco_decode_list_rich_text_span_dto(dynamic raw);
+
+  @protected
   List<SearchHitDto> dco_decode_list_search_hit_dto(dynamic raw);
 
   @protected
@@ -257,6 +260,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RichTextBoxDto dco_decode_rich_text_box_dto(dynamic raw);
+
+  @protected
+  RichTextSpanDto dco_decode_rich_text_span_dto(dynamic raw);
 
   @protected
   ScannedPageModeDto dco_decode_scanned_page_mode_dto(dynamic raw);
@@ -494,6 +500,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RichTextSpanDto> sse_decode_list_rich_text_span_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SearchHitDto> sse_decode_list_search_hit_dto(
     SseDeserializer deserializer,
   );
@@ -602,6 +613,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RichTextBoxDto sse_decode_rich_text_box_dto(SseDeserializer deserializer);
+
+  @protected
+  RichTextSpanDto sse_decode_rich_text_span_dto(SseDeserializer deserializer);
 
   @protected
   ScannedPageModeDto sse_decode_scanned_page_mode_dto(
@@ -895,6 +909,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_rich_text_span_dto(
+    List<RichTextSpanDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_search_hit_dto(
     List<SearchHitDto> self,
     SseSerializer serializer,
@@ -1035,6 +1055,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_rich_text_box_dto(
     RichTextBoxDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rich_text_span_dto(
+    RichTextSpanDto self,
     SseSerializer serializer,
   );
 

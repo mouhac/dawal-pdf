@@ -123,6 +123,51 @@ pub struct TextLineDto {
     pub angle: f64,
 }
 
+/// Fragment de texte avec son propre style à l'intérieur d'un bloc de texte riche.
+#[derive(Debug, Clone)]
+pub struct RichTextSpanDto {
+    pub text: String,
+    pub font_family: String,
+    pub font_size: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub color: u32,
+    pub background_color: Option<u32>,
+    pub char_spacing: f64,
+}
+
+fn span_to_core(s: RichTextSpanDto) -> dawal_core::TextSpanRun {
+    dawal_core::TextSpanRun {
+        text: s.text,
+        font_family: s.font_family,
+        font_size: s.font_size as f32,
+        bold: s.bold,
+        italic: s.italic,
+        underline: s.underline,
+        strikethrough: s.strikethrough,
+        color: s.color,
+        background_color: s.background_color,
+        char_spacing: s.char_spacing as f32,
+    }
+}
+
+fn span_from_core(s: dawal_core::TextSpanRun) -> RichTextSpanDto {
+    RichTextSpanDto {
+        text: s.text,
+        font_family: s.font_family,
+        font_size: s.font_size as f64,
+        bold: s.bold,
+        italic: s.italic,
+        underline: s.underline,
+        strikethrough: s.strikethrough,
+        color: s.color,
+        background_color: s.background_color,
+        char_spacing: s.char_spacing as f64,
+    }
+}
+
 /// Paragraphe éditable (outil « Modifier le texte ») : une ou plusieurs lignes.
 #[derive(Debug, Clone)]
 pub struct TextBlockDto {
@@ -150,6 +195,7 @@ pub struct TextBlockDto {
     pub char_spacing: f64,
     pub is_dawal_box: bool,
     pub angle: f64,
+    pub spans: Vec<RichTextSpanDto>,
 }
 
 /// Annotation graphique ou tableau ajouté dans l'éditeur (sélectionnable, déplaçable, supprimable).
@@ -414,6 +460,7 @@ pub struct RichTextBoxDto {
     pub align: TextAlignDto,
     pub line_spacing: f64,
     pub char_spacing: f64,
+    pub spans: Vec<RichTextSpanDto>,
 }
 
 /// Type de forme, annotation ou tracé à main levée.
@@ -855,6 +902,7 @@ impl DawalDocument {
                 char_spacing: b.char_spacing as f64,
                 is_dawal_box: b.is_dawal_box,
                 angle: b.angle as f64,
+                spans: b.spans.into_iter().map(span_from_core).collect(),
             })
             .collect())
     }
@@ -926,6 +974,7 @@ impl DawalDocument {
             align: spec.align.into(),
             line_spacing: spec.line_spacing as f32,
             char_spacing: spec.char_spacing as f32,
+            spans: spec.spans.into_iter().map(span_to_core).collect(),
         };
         Ok(self.inner.restyle_block(page as usize, index as usize, &expected, &core_spec)?)
     }
@@ -940,6 +989,17 @@ impl DawalDocument {
             height: r.height as f32,
         });
         Ok(self.inner.transform_image(page as usize, placement as usize, &name, target)?)
+    }
+
+    /// Duplique une image sur la page à un nouvel emplacement (réutilise les mêmes pixels).
+    pub fn duplicate_image(&mut self, page: u32, placement: u32, name: String, target: TextRectDto) -> anyhow::Result<()> {
+        let r = dawal_core::TextRect {
+            x: target.x as f32,
+            y: target.y as f32,
+            width: target.width as f32,
+            height: target.height as f32,
+        };
+        Ok(self.inner.duplicate_image(page as usize, placement as usize, &name, r)?)
     }
 
     /// Ajoute une zone de texte formaté sur une page (gras, italique, souligné, police, couleur…).
@@ -964,6 +1024,7 @@ impl DawalDocument {
             align: spec.align.into(),
             line_spacing: spec.line_spacing as f32,
             char_spacing: spec.char_spacing as f32,
+            spans: spec.spans.into_iter().map(span_to_core).collect(),
         };
         Ok(self.inner.add_text_box(&core_spec)?)
     }
@@ -1053,6 +1114,11 @@ impl DawalDocument {
     /// Supprime une annotation graphique ou tableau ajouté sur la page `page`.
     pub fn delete_annotation(&mut self, page: u32, index: u32) -> anyhow::Result<()> {
         Ok(self.inner.delete_annotation(page as usize, index as usize)?)
+    }
+
+    /// Duplique une annotation graphique ou tableau ajouté sur la page `page`.
+    pub fn duplicate_annotation(&mut self, page: u32, index: u32, dx_pt: f64, dy_pt: f64) -> anyhow::Result<()> {
+        Ok(self.inner.duplicate_annotation(page as usize, index as usize, dx_pt as f32, dy_pt as f32)?)
     }
 
     /// Insère une image (ou signature image) depuis un fichier sur une page.
