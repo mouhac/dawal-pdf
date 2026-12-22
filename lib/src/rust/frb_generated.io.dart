@@ -61,6 +61,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  ExportOptionsDto dco_decode_box_autoadd_export_options_dto(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
@@ -98,6 +101,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EngineChoice dco_decode_engine_choice(dynamic raw);
+
+  @protected
+  ExportFormatDto dco_decode_export_format_dto(dynamic raw);
+
+  @protected
+  ExportOptionsDto dco_decode_export_options_dto(dynamic raw);
+
+  @protected
+  ExportReportDto dco_decode_export_report_dto(dynamic raw);
 
   @protected
   double dco_decode_f_32(dynamic raw);
@@ -226,6 +238,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RichTextBoxDto dco_decode_rich_text_box_dto(dynamic raw);
 
   @protected
+  ScannedPageModeDto dco_decode_scanned_page_mode_dto(dynamic raw);
+
+  @protected
   SearchHitDto dco_decode_search_hit_dto(dynamic raw);
 
   @protected
@@ -316,6 +331,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  ExportOptionsDto sse_decode_box_autoadd_export_options_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
@@ -371,6 +391,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EngineChoice sse_decode_engine_choice(SseDeserializer deserializer);
+
+  @protected
+  ExportFormatDto sse_decode_export_format_dto(SseDeserializer deserializer);
+
+  @protected
+  ExportOptionsDto sse_decode_export_options_dto(SseDeserializer deserializer);
+
+  @protected
+  ExportReportDto sse_decode_export_report_dto(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_32(SseDeserializer deserializer);
@@ -529,6 +558,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RichTextBoxDto sse_decode_rich_text_box_dto(SseDeserializer deserializer);
 
   @protected
+  ScannedPageModeDto sse_decode_scanned_page_mode_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SearchHitDto sse_decode_search_hit_dto(SseDeserializer deserializer);
 
   @protected
@@ -626,6 +660,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_export_options_dto(
+    ExportOptionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
@@ -693,6 +733,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_engine_choice(EngineChoice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_format_dto(
+    ExportFormatDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_export_options_dto(
+    ExportOptionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_export_report_dto(
+    ExportReportDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
@@ -901,6 +959,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_rich_text_box_dto(
     RichTextBoxDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_scanned_page_mode_dto(
+    ScannedPageModeDto self,
     SseSerializer serializer,
   );
 

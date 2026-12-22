@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -259,12 +260,13 @@ class _ToolsLayout {
   final bool showOpenCard;
 
   factory _ToolsLayout.forWidth(double innerWidth) {
-    final showOpen = innerWidth > 760;
-    final grid = innerWidth - (showOpen ? openCardWidth + 16 : 0);
-    return _ToolsLayout(innerWidth: innerWidth, cols: grid > 780 ? 3 : 2, showOpenCard: showOpen);
+    final safe = math.max(120.0, innerWidth);
+    final showOpen = safe > 760;
+    final grid = math.max(120.0, safe - (showOpen ? openCardWidth + 16 : 0));
+    return _ToolsLayout(innerWidth: safe, cols: grid > 780 ? 3 : 2, showOpenCard: showOpen);
   }
 
-  double get gridWidth => innerWidth - (showOpenCard ? openCardWidth + 16 : 0);
+  double get gridWidth => math.max(120.0, innerWidth - (showOpenCard ? openCardWidth + 16 : 0));
   double get tileWidth => (gridWidth - (cols - 1) * gap) / cols;
   int get rows => (recommendedTools.length / cols).ceil();
   double get gridHeight => rows * tileHeight + (rows - 1) * gap;
@@ -293,6 +295,8 @@ class _RecommendedCard extends StatelessWidget {
                   const Expanded(
                     child: Text(
                       'Outils recommandés pour vous',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                     ),
                   ),
@@ -466,12 +470,19 @@ class _DefaultAppCardState extends State<_DefaultAppCard> {
                     child: const Text('Définir par défaut'),
                   )
                 else if (done)
-                  Row(
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      const Icon(LucideIcons.circleCheck, color: Color(0xFF6CC24A), size: 20),
-                      const SizedBox(width: 8),
-                      const Text('Activé', style: TextStyle(fontWeight: FontWeight.w600)),
-                      const SizedBox(width: 16),
+                      const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(LucideIcons.circleCheck, color: Color(0xFF6CC24A), size: 20),
+                          SizedBox(width: 8),
+                          Text('Activé', style: TextStyle(fontWeight: FontWeight.w600)),
+                        ],
+                      ),
                       TextButton(
                         onPressed: () async {
                           try {
@@ -480,6 +491,7 @@ class _DefaultAppCardState extends State<_DefaultAppCard> {
                             if (context.mounted) showError(context, e);
                           }
                         },
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                         child: Text(Platform.isLinux ? 'Réappliquer' : 'Gérer dans Windows'),
                       ),
                     ],
@@ -599,7 +611,14 @@ class _RecentsTableState extends State<_RecentsTable> {
       children: [
         Row(
           children: [
-            Text(widget.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+            Flexible(
+              child: Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+            ),
             const Spacer(),
             SegmentedButton<bool>(
               showSelectedIcon: false,
@@ -641,10 +660,10 @@ class _RecentsTableState extends State<_RecentsTable> {
             child: Row(
               children: [
                 const SizedBox(width: 72),
-                Expanded(flex: 5, child: Text('NOM', style: head)),
-                Expanded(flex: 2, child: Text('PAGES', style: head)),
-                Expanded(flex: 3, child: Text('OUVERT', style: head)),
-                Expanded(flex: 2, child: Text('TAILLE', style: head)),
+                Expanded(flex: 5, child: Text('NOM', maxLines: 1, overflow: TextOverflow.ellipsis, style: head)),
+                Expanded(flex: 2, child: Text('PAGES', maxLines: 1, overflow: TextOverflow.ellipsis, style: head)),
+                Expanded(flex: 3, child: Text('OUVERT', maxLines: 1, overflow: TextOverflow.ellipsis, style: head)),
+                Expanded(flex: 2, child: Text('TAILLE', maxLines: 1, overflow: TextOverflow.ellipsis, style: head)),
                 const SizedBox(width: 96),
               ],
             ),
@@ -697,9 +716,15 @@ class _RecentRow extends StatelessWidget {
                       ],
                     ),
                   ),
-                  Expanded(flex: 2, child: Text('${r.pageCount}')),
-                  Expanded(flex: 3, child: Text(formatOpened(r.lastOpened.toInt()))),
-                  Expanded(flex: 2, child: Text(formatSize(r.sizeBytes.toInt()))),
+                  Expanded(flex: 2, child: Text('${r.pageCount}', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  Expanded(
+                    flex: 3,
+                    child: Text(formatOpened(r.lastOpened.toInt()), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: Text(formatSize(r.sizeBytes.toInt()), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
                   SizedBox(
                     width: 96,
                     child: Row(
@@ -791,12 +816,14 @@ class _RecentMenu extends StatelessWidget {
       icon: const Icon(LucideIcons.ellipsis),
       onSelected: (v) => switch (v) {
         'open' => app.openDocument(r.path),
+        'export' => app.openTool(ToolKind.export, initialFile: r.path),
         'split' => app.openTool(ToolKind.split, initialFile: r.path),
         'fav' => app.toggleFavorite(r),
         _ => app.forget(r),
       },
       itemBuilder: (_) => [
         if (r.exists) const PopupMenuItem(value: 'open', child: Text('Ouvrir')),
+        if (r.exists) const PopupMenuItem(value: 'export', child: Text('Exporter…')),
         if (r.exists) const PopupMenuItem(value: 'split', child: Text('Diviser…')),
         PopupMenuItem(value: 'fav', child: Text(r.favorite ? 'Retirer des favoris' : 'Ajouter aux favoris')),
         const PopupMenuItem(value: 'forget', child: Text('Retirer de la liste')),

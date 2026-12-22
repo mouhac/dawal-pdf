@@ -94,6 +94,13 @@ abstract class DawalDocument implements RustOpaqueInterface {
   /// Nom lisible du moteur réellement utilisé, ex. « hayro (Rust) ».
   String get engineLabel;
 
+  /// Exporte le document ouvert (y compris ses modifications en mémoire) vers Word, Excel,
+  /// Images (PNG/JPEG), HTML autonome, Markdown ou Texte brut.
+  Future<ExportReportDto> exportTo({
+    required String output,
+    required ExportOptionsDto options,
+  });
+
   /// Toutes les images du document avec leur position.
   Future<List<PageImageDto>> images();
 

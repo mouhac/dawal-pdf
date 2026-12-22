@@ -9,6 +9,7 @@ import '../app/app_state.dart';
 import '../app/theme.dart';
 import '../app/tools.dart';
 import 'compress_page.dart';
+import 'export_page.dart';
 import 'home_page.dart';
 import 'merge_page.dart';
 import 'organize_page.dart';
@@ -128,6 +129,7 @@ class _ShellState extends State<Shell> {
     ToolTab(kind: ToolKind.split, :final initialFile) => SplitPage(initialFile: initialFile),
     ToolTab(kind: ToolKind.organize, :final initialFile) => OrganizePage(initialFile: initialFile),
     ToolTab(kind: ToolKind.compress, :final initialFile) => CompressPage(initialFile: initialFile),
+    ToolTab(kind: ToolKind.export, :final initialFile) => ExportPage(initialFile: initialFile),
     ToolTab() => const Center(child: Text('Outil bientôt disponible')),
   };
 }

@@ -1052,4 +1052,15 @@ impl DawalDocument {
             millis: start.elapsed().as_millis() as u64,
         })
     }
+
+    /// Exporte le document ouvert (y compris ses modifications en mémoire) vers Word, Excel,
+    /// Images (PNG/JPEG), HTML autonome, Markdown ou Texte brut.
+    pub fn export_to(
+        &self,
+        output: String,
+        options: crate::api::tools::ExportOptionsDto,
+    ) -> anyhow::Result<crate::api::tools::ExportReportDto> {
+        let opts = crate::api::tools::build_export_options(self.inner.page_count() as u32, &options)?;
+        Ok(crate::api::tools::export_report_dto(dawal_core::export_document(&self.inner, &output, &opts)?))
+    }
 }

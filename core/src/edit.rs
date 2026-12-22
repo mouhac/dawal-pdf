@@ -59,18 +59,18 @@ pub struct TextLine {
 }
 
 /// Ligne en cours de construction (espace utilisateur PDF).
-struct RawLine {
-    chars: Vec<char>,
-    map: Vec<Option<(usize, usize)>>,
-    corners: Vec<Point>,
-    first_seg: usize,
-    dir: Vec2,
+pub(crate) struct RawLine {
+    pub(crate) chars: Vec<char>,
+    pub(crate) map: Vec<Option<(usize, usize)>>,
+    pub(crate) corners: Vec<Point>,
+    pub(crate) first_seg: usize,
+    pub(crate) dir: Vec2,
     /// Origine du premier glyphe et fin du dernier glyphe visible (ligne de base).
-    origin: Point,
-    end: Point,
+    pub(crate) origin: Point,
+    pub(crate) end: Point,
     /// Taille du texte (espace utilisateur).
-    size: f64,
-    mcid: Option<i64>,
+    pub(crate) size: f64,
+    pub(crate) mcid: Option<i64>,
 }
 
 impl RawLine {
@@ -84,25 +84,25 @@ impl RawLine {
 
 /// Filet vertical (bordure de cellule, séparateur de colonnes), espace utilisateur PDF.
 #[derive(Debug, Clone, Copy)]
-struct VRule {
-    x: f64,
-    y0: f64,
-    y1: f64,
+pub(crate) struct VRule {
+    pub(crate) x: f64,
+    pub(crate) y0: f64,
+    pub(crate) y1: f64,
 }
 
 /// Filet horizontal (bordure de ligne de tableau, soulignement de séparation).
 #[derive(Debug, Clone, Copy)]
-struct HRule {
-    y: f64,
-    x0: f64,
-    x1: f64,
+pub(crate) struct HRule {
+    pub(crate) y: f64,
+    pub(crate) x0: f64,
+    pub(crate) x1: f64,
 }
 
 /// Filets de la page.
 #[derive(Default)]
-struct Rules {
-    v: Vec<VRule>,
-    h: Vec<HRule>,
+pub(crate) struct Rules {
+    pub(crate) v: Vec<VRule>,
+    pub(crate) h: Vec<HRule>,
 }
 
 impl Rules {
@@ -121,7 +121,7 @@ impl Rules {
 /// ignorées **sous-tracé par sous-tracé** : un tracé composé de plusieurs `re` fins
 /// (bordures de tableau) reste reconnu comme filets, tandis qu'une pilule arrondie pleine
 /// (> 2,5 pt × 2,5 pt) est ignorée.
-fn page_rules(ops: &[lopdf::content::Operation]) -> Rules {
+pub(crate) fn page_rules(ops: &[lopdf::content::Operation]) -> Rules {
     let num = |o: &Object| o.as_float().ok().map(f64::from).or_else(|| o.as_i64().ok().map(|i| i as f64));
     let mut ctm = Affine::IDENTITY;
     let mut stack = Vec::new();
@@ -224,7 +224,7 @@ fn page_rules(ops: &[lopdf::content::Operation]) -> Rules {
 
 /// Numéro de contenu balisé (`/MCID`) actif pour chaque opérateur de texte. Dans un PDF
 /// balisé (Word, LibreOffice), chaque cellule de tableau a le sien.
-fn marked_ids(ops: &[lopdf::content::Operation]) -> HashMap<usize, i64> {
+pub(crate) fn marked_ids(ops: &[lopdf::content::Operation]) -> HashMap<usize, i64> {
     let mut stack: Vec<Option<i64>> = Vec::new();
     let mut out = HashMap::new();
     for (i, op) in ops.iter().enumerate() {
@@ -256,7 +256,7 @@ fn rule_between(rules: &[VRule], a: Point, b: Point, size: f64) -> bool {
 }
 
 /// Découpe les segments de texte de la page en lignes.
-fn group_lines(
+pub(crate) fn group_lines(
     segs: &[Segment],
     rules: &[VRule],
     mcids: &HashMap<usize, i64>,
@@ -372,7 +372,7 @@ fn dominant_seg(line: &RawLine, segs: &[Segment]) -> usize {
 }
 
 /// Couleur de remplissage active au moment de chaque opérateur de texte.
-fn fill_colors(ops: &[lopdf::content::Operation]) -> HashMap<usize, u32> {
+pub(crate) fn fill_colors(ops: &[lopdf::content::Operation]) -> HashMap<usize, u32> {
     let num = |o: &Object| o.as_float().ok().map(f64::from).or_else(|| o.as_i64().ok().map(|i| i as f64));
     let to_byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
     let mut color = 0u32;
@@ -400,7 +400,7 @@ fn fill_colors(ops: &[lopdf::content::Operation]) -> HashMap<usize, u32> {
     out
 }
 
-fn base_font_names(doc: &Document, page_id: lopdf::ObjectId) -> HashMap<Vec<u8>, String> {
+pub(crate) fn base_font_names(doc: &Document, page_id: lopdf::ObjectId) -> HashMap<Vec<u8>, String> {
     doc.get_page_fonts(page_id)
         .map(|fonts| {
             fonts
@@ -628,7 +628,7 @@ fn block_ancestor(doc: &Document, mut id: lopdf::ObjectId) -> lopdf::ObjectId {
 
 /// Élément de structure (paragraphe, cellule…) de chaque MCID de la page, d'après
 /// l'arbre de structure d'un PDF balisé (`/StructParents` → `/ParentTree`).
-fn mcid_parents(doc: &Document, page_id: lopdf::ObjectId) -> HashMap<i64, lopdf::ObjectId> {
+pub(crate) fn mcid_parents(doc: &Document, page_id: lopdf::ObjectId) -> HashMap<i64, lopdf::ObjectId> {
     let mut out = HashMap::new();
     let deref = |o: &Object| -> Option<Object> {
         match o {

@@ -37,7 +37,11 @@ class _SplitPageState extends State<SplitPage> {
   void initState() {
     super.initState();
     final f = widget.initialFile;
-    if (f != null) WidgetsBinding.instance.addPostFrameCallback((_) => _load(f));
+    if (f != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load(f);
+      });
+    }
   }
 
   @override
@@ -53,6 +57,7 @@ class _SplitPageState extends State<SplitPage> {
   }
 
   Future<void> _load(String path) async {
+    setState(() => _busy = true);
     DawalDocument? doc;
     try {
       doc = await DawalDocument.open(path: path, engine: EngineChoice.auto);
@@ -69,6 +74,7 @@ class _SplitPageState extends State<SplitPage> {
       if (mounted) showError(context, e);
     } finally {
       doc?.dispose();
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -86,7 +92,7 @@ class _SplitPageState extends State<SplitPage> {
 
   Future<void> _run() async {
     final dir = await getDirectoryPath(confirmButtonText: 'Choisir ce dossier');
-    if (dir == null) return;
+    if (dir == null || !mounted) return;
     setState(() => _busy = true);
     try {
       final outs = _mode == SplitMode.ranges
@@ -117,7 +123,7 @@ class _SplitPageState extends State<SplitPage> {
           ),
         FilledButton.icon(
           onPressed: _canRun ? _run : null,
-          icon: const Icon(LucideIcons.scissors, size: 18, color: Colors.white),
+          icon: const Icon(LucideIcons.scissors, size: 18),
           label: const Text('Diviser et enregistrer'),
         ),
       ],
@@ -127,7 +133,11 @@ class _SplitPageState extends State<SplitPage> {
             child: ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               leading: const Icon(LucideIcons.fileText, size: 36, color: DawalColors.brand),
-              title: Text(_input == null ? 'Aucun fichier choisi' : baseName(_input!)),
+              title: Text(
+                _input == null ? 'Aucun fichier choisi' : baseName(_input!),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
               subtitle: Text(
                 _input == null ? 'Choisissez le PDF à découper' : '$_pageCount pages',
                 style: TextStyle(color: palette.muted),
@@ -153,13 +163,13 @@ class _SplitPageState extends State<SplitPage> {
               ),
             ],
             selected: {_mode},
-            onSelectionChanged: (s) => setState(() => _mode = s.first),
+            onSelectionChanged: _busy ? null : (s) => setState(() => _mode = s.first),
           ),
           const SizedBox(height: 20),
           if (_mode == SplitMode.ranges)
             TextField(
               controller: _ranges,
-              enabled: _input != null,
+              enabled: !_busy && _input != null,
               decoration: InputDecoration(
                 labelText: 'Plages de pages',
                 helperText: 'Exemple : 1-3, 5, 8-   (un fichier par plage ; « 8- » = de la page 8 à la fin)',
@@ -171,7 +181,7 @@ class _SplitPageState extends State<SplitPage> {
           else
             TextField(
               controller: _every,
-              enabled: _input != null,
+              enabled: !_busy && _input != null,
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
                 labelText: 'Nombre de pages par fichier',
@@ -191,9 +201,14 @@ class _SplitPageState extends State<SplitPage> {
                     ListTile(
                       dense: true,
                       leading: const Icon(LucideIcons.fileText, color: DawalColors.brand),
-                      title: Text(baseName(o)),
-                      subtitle: Text(o, style: TextStyle(color: palette.muted)),
-                      trailing: TextButton(onPressed: () => app.openDocument(o), child: const Text('Ouvrir')),
+                      title: Text(baseName(o), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        o,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: palette.muted),
+                      ),
+                      trailing: TextButton(onPressed: _busy ? null : () => app.openDocument(o), child: const Text('Ouvrir')),
                     ),
                 ],
               ),

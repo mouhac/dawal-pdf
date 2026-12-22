@@ -196,10 +196,14 @@ pub fn compress_pdf_bytes(data: &[u8], options: &CompressOptions) -> Result<(Vec
     // 6. Suppression des objets non référencés.
     doc.prune_objects();
 
-    // 7. Renumérotation et écriture propre (supprime l'historique des révisions incrémentales).
+    // 7. Renumérotation et écriture propre (flux d'objets compressés PDF 1.5+ type Acrobat Pro,
+    //    supprime l'historique des révisions incrémentales et évite de gonfler les PDF modernes).
     doc.renumber_objects();
     let mut out = Vec::with_capacity(data.len());
-    doc.save_to(&mut out).map_err(|e| DawalError::Edit(format!("enregistrement impossible : {e}")))?;
+    if doc.save_modern(&mut out).is_err() {
+        out.clear();
+        doc.save_to(&mut out).map_err(|e| DawalError::Edit(format!("enregistrement impossible : {e}")))?;
+    }
 
     // Ne jamais grossir un fichier déjà optimal (sauf si l'utilisateur a explicitement
     // demandé le retrait des métadonnées).

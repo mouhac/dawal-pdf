@@ -1496,6 +1496,12 @@ class _ViewerPageState extends State<ViewerPage> {
                         compact: compact,
                         onTap: () => _openDiskTool(ToolKind.compress),
                       ),
+                      _ToolbarAction(
+                        tool: toolInfo(ToolKind.export),
+                        label: 'Exporter',
+                        compact: compact,
+                        onTap: () => _openDiskTool(ToolKind.export),
+                      ),
                       _ToolbarAction(tool: toolInfo(ToolKind.protect), label: 'Protéger', onTap: _protect, compact: compact),
                       sep(),
                       modeBtn(
@@ -1603,7 +1609,7 @@ class _ViewerPageState extends State<ViewerPage> {
                         IconButton(
                           tooltip: 'Revenir où vous étiez (Alt+←)',
                           onPressed: _goBack,
-                          icon: const Icon(LucideIcons.undo2),
+                          icon: const Icon(LucideIcons.arrowLeft),
                         ),
                       IconButton(
                         tooltip: 'Page précédente',
@@ -1733,10 +1739,16 @@ class _ViewerPageState extends State<ViewerPage> {
       child: TextButton.icon(
         onPressed: onTap,
         icon: Icon(icon, size: 16),
-        label: Text(label),
+        label: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+        ),
         style: TextButton.styleFrom(
           foregroundColor: selected ? Theme.of(context).colorScheme.primary : palette.muted,
           backgroundColor: selected ? palette.surfaceHigh : null,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
           visualDensity: VisualDensity.compact,
         ),
@@ -1830,23 +1842,21 @@ class _ViewerPageState extends State<ViewerPage> {
                     color: DawalColors.brand.withValues(alpha: 0.12),
                     border: Border(bottom: BorderSide(color: DawalColors.brand.withValues(alpha: 0.35))),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
                     children: [
                       const Icon(LucideIcons.scanText, size: 16, color: DawalColors.brand),
-                      const SizedBox(width: 8),
-                      const Flexible(
-                        child: Text(
-                          'Page scannée (texte non encore modifiable) : lancez l\'OCR pour éditer chaque ligne.',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
-                        ),
+                      const Text(
+                        'Page scannée (texte non encore modifiable) : lancez l\'OCR pour éditer chaque ligne.',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
                       ),
-                      const SizedBox(width: 10),
                       FilledButton.icon(
                         onPressed: () => _runOcr(overridePages: [_currentPage], forceEditable: true),
                         icon: const Icon(LucideIcons.wandSparkles, size: 14),
-                        label: const Text('Rendre le texte modifiable (OCR)'),
+                        label: const Text('Rendre modifiable (OCR)', maxLines: 1, overflow: TextOverflow.ellipsis),
                         style: FilledButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                           visualDensity: VisualDensity.compact,
@@ -2020,6 +2030,7 @@ class _ViewerPageState extends State<ViewerPage> {
                         replaceOpen: _replaceOpen,
                         resultsOpen: _resultsOpen,
                         replacing: _replacing,
+                        maxWidth: math.max(280.0, math.min(FindPanel.width, constraints.maxWidth - 36)),
                         onToggleReplace: () => setState(() => _replaceOpen = !_replaceOpen),
                         onToggleResults: () => setState(() => _resultsOpen = !_resultsOpen),
                         onClose: _closeSearch,
@@ -2035,11 +2046,12 @@ class _ViewerPageState extends State<ViewerPage> {
             ],
           ),
         ),
-        // Vue des pages (Miniatures / Signets) à DROITE de la page
+        // Vue des pages (Miniatures / Signets) à DROITE de la page — largeur fixe
+        // identique entre les onglets Pages et Signets (aucun rétrécissement ni mot coupé).
         if (_showThumbnails) ...[
           const VerticalDivider(width: 1),
           SizedBox(
-            width: _showOutline && _outline.isNotEmpty ? 250 : 172,
+            width: 250,
             child: Column(
               children: [
                 if (_outline.isNotEmpty) _sidebarTabs(context),
@@ -2134,7 +2146,12 @@ class _PageTileState extends State<_PageTile> {
         boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 6, offset: Offset(0, 2))],
       ),
       child: _error != null
-          ? Center(child: Text('Erreur de rendu : ${errorText(_error!)}', textAlign: TextAlign.center))
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text('Erreur de rendu : ${errorText(_error!)}', textAlign: TextAlign.center),
+              ),
+            )
           : _png == null
           ? const Center(child: SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 2)))
           : Image.memory(_png!, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium),
@@ -2150,7 +2167,7 @@ class _Thumbnails extends StatelessWidget {
   final int current;
   final ValueChanged<int> onTap;
 
-  static const double _thumbWidth = 140;
+  static const double _thumbWidth = 172;
 
   @override
   Widget build(BuildContext context) {

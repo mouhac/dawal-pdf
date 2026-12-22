@@ -23,7 +23,7 @@ void showError(BuildContext context, Object e) {
         children: [
           const Icon(LucideIcons.circleAlert, color: Colors.white),
           const SizedBox(width: 12),
-          Expanded(child: Text(errorText(e))),
+          Expanded(child: Text(errorText(e), maxLines: 5, overflow: TextOverflow.ellipsis)),
         ],
       ),
       backgroundColor: const Color(0xFFB3261E),
@@ -205,7 +205,12 @@ class ToolPage extends StatelessWidget {
                       children: [
                         Text(tool.title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                         const SizedBox(height: 2),
-                        Text(tool.description, style: TextStyle(color: palette.muted)),
+                        Text(
+                          tool.description,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: palette.muted),
+                        ),
                       ],
                     ),
                   ),

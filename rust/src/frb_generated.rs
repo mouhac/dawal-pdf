@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1300636163;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1925312669;
 
 // Section: executor
 
@@ -603,6 +603,63 @@ fn wire__crate__api__document__DawalDocument_engine_label_impl(
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__document__DawalDocument_export_to_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "DawalDocument_export_to",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DawalDocument>,
+            >>::sse_decode(&mut deserializer);
+            let api_output = <String>::sse_decode(&mut deserializer);
+            let api_options = <crate::api::tools::ExportOptionsDto>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::document::DawalDocument::export_to(
+                            &*api_that_guard,
+                            api_output,
+                            api_options,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
         },
     )
 }
@@ -2968,6 +3025,44 @@ fn wire__crate__api__document__download_ocr_models_impl(
         },
     )
 }
+fn wire__crate__api__tools__export_pdf_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "export_pdf",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_input = <String>::sse_decode(&mut deserializer);
+            let api_output = <String>::sse_decode(&mut deserializer);
+            let api_options = <crate::api::tools::ExportOptionsDto>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok =
+                            crate::api::tools::export_pdf(api_input, api_output, api_options)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__app__file_thumbnail_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3809,6 +3904,65 @@ impl SseDecode for crate::api::document::EngineChoice {
     }
 }
 
+impl SseDecode for crate::api::tools::ExportFormatDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::tools::ExportFormatDto::Docx,
+            1 => crate::api::tools::ExportFormatDto::Xlsx,
+            2 => crate::api::tools::ExportFormatDto::Png,
+            3 => crate::api::tools::ExportFormatDto::Jpeg,
+            4 => crate::api::tools::ExportFormatDto::Html,
+            5 => crate::api::tools::ExportFormatDto::Markdown,
+            6 => crate::api::tools::ExportFormatDto::Text,
+            _ => unreachable!("Invalid variant for ExportFormatDto: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::tools::ExportOptionsDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_format = <crate::api::tools::ExportFormatDto>::sse_decode(deserializer);
+        let mut var_ranges = <Option<String>>::sse_decode(deserializer);
+        let mut var_dpi = <u32>::sse_decode(deserializer);
+        let mut var_jpegQuality = <u8>::sse_decode(deserializer);
+        let mut var_scannedMode = <crate::api::tools::ScannedPageModeDto>::sse_decode(deserializer);
+        let mut var_includeImages = <bool>::sse_decode(deserializer);
+        let mut var_detectTables = <bool>::sse_decode(deserializer);
+        return crate::api::tools::ExportOptionsDto {
+            format: var_format,
+            ranges: var_ranges,
+            dpi: var_dpi,
+            jpeg_quality: var_jpegQuality,
+            scanned_mode: var_scannedMode,
+            include_images: var_includeImages,
+            detect_tables: var_detectTables,
+        };
+    }
+}
+
+impl SseDecode for crate::api::tools::ExportReportDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_files = <Vec<String>>::sse_decode(deserializer);
+        let mut var_pagesExported = <u32>::sse_decode(deserializer);
+        let mut var_imagesExported = <u32>::sse_decode(deserializer);
+        let mut var_tablesExported = <u32>::sse_decode(deserializer);
+        let mut var_scannedPages = <u32>::sse_decode(deserializer);
+        let mut var_totalBytes = <u64>::sse_decode(deserializer);
+        return crate::api::tools::ExportReportDto {
+            files: var_files,
+            pages_exported: var_pagesExported,
+            images_exported: var_imagesExported,
+            tables_exported: var_tablesExported,
+            scanned_pages: var_scannedPages,
+            total_bytes: var_totalBytes,
+        };
+    }
+}
+
 impl SseDecode for f32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4406,6 +4560,19 @@ impl SseDecode for crate::api::document::RichTextBoxDto {
     }
 }
 
+impl SseDecode for crate::api::tools::ScannedPageModeDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::tools::ScannedPageModeDto::ImageAndOcr,
+            1 => crate::api::tools::ScannedPageModeDto::ImageOnly,
+            2 => crate::api::tools::ScannedPageModeDto::TextOnly,
+            _ => unreachable!("Invalid variant for ScannedPageModeDto: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::document::SearchHitDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4775,191 +4942,198 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        11 => {
+        11 => wire__crate__api__document__DawalDocument_export_to_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        12 => {
             wire__crate__api__document__DawalDocument_images_impl(port, ptr, rust_vec_len, data_len)
         }
-        12 => wire__crate__api__document__DawalDocument_insert_blank_page_impl(
+        13 => wire__crate__api__document__DawalDocument_insert_blank_page_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        14 => {
+        15 => {
             wire__crate__api__document__DawalDocument_links_impl(port, ptr, rust_vec_len, data_len)
         }
-        15 => wire__crate__api__document__DawalDocument_move_block_impl(
+        16 => wire__crate__api__document__DawalDocument_move_block_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        16 => wire__crate__api__document__DawalDocument_new_blank_impl(
+        17 => wire__crate__api__document__DawalDocument_new_blank_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        17 => {
+        18 => {
             wire__crate__api__document__DawalDocument_open_impl(port, ptr, rust_vec_len, data_len)
         }
-        18 => wire__crate__api__document__DawalDocument_open_with_password_impl(
+        19 => wire__crate__api__document__DawalDocument_open_with_password_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        19 => wire__crate__api__document__DawalDocument_outline_impl(
+        20 => wire__crate__api__document__DawalDocument_outline_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        22 => wire__crate__api__document__DawalDocument_pages_without_text_impl(
+        23 => wire__crate__api__document__DawalDocument_pages_without_text_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        25 => {
+        26 => {
             wire__crate__api__document__DawalDocument_redo_impl(port, ptr, rust_vec_len, data_len)
         }
-        28 => wire__crate__api__document__DawalDocument_render_page_impl(
+        29 => wire__crate__api__document__DawalDocument_render_page_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => wire__crate__api__document__DawalDocument_render_thumbnail_impl(
+        30 => wire__crate__api__document__DawalDocument_render_thumbnail_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__document__DawalDocument_replace_impl(
+        31 => wire__crate__api__document__DawalDocument_replace_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        31 => wire__crate__api__document__DawalDocument_replace_block_impl(
+        32 => wire__crate__api__document__DawalDocument_replace_block_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__document__DawalDocument_replace_image_impl(
+        33 => wire__crate__api__document__DawalDocument_replace_image_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__document__DawalDocument_replace_line_impl(
+        34 => wire__crate__api__document__DawalDocument_replace_line_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__document__DawalDocument_restyle_block_impl(
+        35 => wire__crate__api__document__DawalDocument_restyle_block_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        35 => wire__crate__api__document__DawalDocument_rotate_page_impl(
+        36 => wire__crate__api__document__DawalDocument_rotate_page_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        36 => wire__crate__api__document__DawalDocument_run_ocr_impl(
+        37 => wire__crate__api__document__DawalDocument_run_ocr_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => wire__crate__api__document__DawalDocument_run_ocr_mode_impl(
+        38 => wire__crate__api__document__DawalDocument_run_ocr_mode_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        38 => wire__crate__api__document__DawalDocument_save_as_impl(
+        39 => wire__crate__api__document__DawalDocument_save_as_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => {
+        40 => {
             wire__crate__api__document__DawalDocument_search_impl(port, ptr, rust_vec_len, data_len)
         }
-        42 => wire__crate__api__document__DawalDocument_switch_engine_impl(
+        43 => wire__crate__api__document__DawalDocument_switch_engine_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        43 => wire__crate__api__document__DawalDocument_text_blocks_impl(
+        44 => wire__crate__api__document__DawalDocument_text_blocks_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        44 => wire__crate__api__document__DawalDocument_text_lines_impl(
+        45 => wire__crate__api__document__DawalDocument_text_lines_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        45 => wire__crate__api__document__DawalDocument_transform_image_impl(
+        46 => wire__crate__api__document__DawalDocument_transform_image_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        46 => {
+        47 => {
             wire__crate__api__document__DawalDocument_undo_impl(port, ptr, rust_vec_len, data_len)
         }
-        48 => wire__crate__api__document__DawalDocument_unlock_permissions_impl(
+        49 => wire__crate__api__document__DawalDocument_unlock_permissions_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        51 => wire__crate__api__tools__compress_pdf_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__tools__create_blank_pdf_impl(port, ptr, rust_vec_len, data_len),
-        53 => {
+        52 => wire__crate__api__tools__compress_pdf_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__tools__create_blank_pdf_impl(port, ptr, rust_vec_len, data_len),
+        54 => {
             wire__crate__api__tools__create_pdf_from_images_impl(port, ptr, rust_vec_len, data_len)
         }
-        54 => wire__crate__api__tools__create_pdf_from_text_impl(port, ptr, rust_vec_len, data_len),
-        55 => {
+        55 => wire__crate__api__tools__create_pdf_from_text_impl(port, ptr, rust_vec_len, data_len),
+        56 => {
             wire__crate__api__document__download_ocr_arabic_impl(port, ptr, rust_vec_len, data_len)
         }
-        56 => {
+        57 => {
             wire__crate__api__document__download_ocr_models_impl(port, ptr, rust_vec_len, data_len)
         }
-        57 => wire__crate__api__app__file_thumbnail_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__app__make_default_pdf_app_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__tools__merge_pdfs_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__document__open_link_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__tools__organize_pdf_impl(port, ptr, rust_vec_len, data_len),
-        66 => {
+        58 => wire__crate__api__tools__export_pdf_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__app__file_thumbnail_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__app__make_default_pdf_app_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__tools__merge_pdfs_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__document__open_link_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__tools__organize_pdf_impl(port, ptr, rust_vec_len, data_len),
+        68 => {
             wire__crate__api__document__pdf_needs_password_impl(port, ptr, rust_vec_len, data_len)
         }
-        68 => wire__crate__api__app__recent_clear_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__app__recent_files_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__app__recent_remove_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__app__recent_set_favorite_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__app__recent_touch_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__app__remove_pdf_association_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__document__search_options_dto_default_impl(
+        70 => wire__crate__api__app__recent_clear_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__app__recent_files_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__app__recent_remove_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__app__recent_set_favorite_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__app__recent_touch_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__app__remove_pdf_association_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__document__search_options_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        75 => wire__crate__api__tools__split_pdf_by_ranges_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__tools__split_pdf_every_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__tools__split_pdf_by_ranges_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__tools__split_pdf_every_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4976,43 +5150,43 @@ fn pde_ffi_dispatcher_sync_impl(
         10 => {
             wire__crate__api__document__DawalDocument_engine_label_impl(ptr, rust_vec_len, data_len)
         }
-        13 => {
+        14 => {
             wire__crate__api__document__DawalDocument_is_modified_impl(ptr, rust_vec_len, data_len)
         }
-        20 => {
+        21 => {
             wire__crate__api__document__DawalDocument_page_count_impl(ptr, rust_vec_len, data_len)
         }
-        21 => {
+        22 => {
             wire__crate__api__document__DawalDocument_page_sizes_impl(ptr, rust_vec_len, data_len)
         }
-        23 => wire__crate__api__document__DawalDocument_path_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__document__DawalDocument_protect_impl(ptr, rust_vec_len, data_len),
-        26 => {
+        24 => wire__crate__api__document__DawalDocument_path_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__document__DawalDocument_protect_impl(ptr, rust_vec_len, data_len),
+        27 => {
             wire__crate__api__document__DawalDocument_redo_label_impl(ptr, rust_vec_len, data_len)
         }
-        27 => wire__crate__api__document__DawalDocument_remove_protection_impl(
+        28 => wire__crate__api__document__DawalDocument_remove_protection_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        40 => wire__crate__api__document__DawalDocument_security_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__document__DawalDocument_signature_info_impl(
+        41 => wire__crate__api__document__DawalDocument_security_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__document__DawalDocument_signature_info_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => {
+        48 => {
             wire__crate__api__document__DawalDocument_undo_label_impl(ptr, rust_vec_len, data_len)
         }
-        49 => {
+        50 => {
             wire__crate__api__document__DawalDocument_uses_pdfium_impl(ptr, rust_vec_len, data_len)
         }
-        50 => wire__crate__api__document__available_fonts_impl(ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__document__ocr_available_impl(ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__document__ocr_models_info_impl(ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__app__pdf_handler_state_impl(ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__document__pdfium_available_impl(ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__tools__validate_ranges_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__document__available_fonts_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__document__ocr_available_impl(ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__document__ocr_models_info_impl(ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__app__pdf_handler_state_impl(ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__document__pdfium_available_impl(ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__tools__validate_ranges_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5144,6 +5318,83 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::document::EngineChoice>
     for crate::api::document::EngineChoice
 {
     fn into_into_dart(self) -> crate::api::document::EngineChoice {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::tools::ExportFormatDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Docx => 0.into_dart(),
+            Self::Xlsx => 1.into_dart(),
+            Self::Png => 2.into_dart(),
+            Self::Jpeg => 3.into_dart(),
+            Self::Html => 4.into_dart(),
+            Self::Markdown => 5.into_dart(),
+            Self::Text => 6.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::tools::ExportFormatDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::tools::ExportFormatDto>
+    for crate::api::tools::ExportFormatDto
+{
+    fn into_into_dart(self) -> crate::api::tools::ExportFormatDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::tools::ExportOptionsDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.format.into_into_dart().into_dart(),
+            self.ranges.into_into_dart().into_dart(),
+            self.dpi.into_into_dart().into_dart(),
+            self.jpeg_quality.into_into_dart().into_dart(),
+            self.scanned_mode.into_into_dart().into_dart(),
+            self.include_images.into_into_dart().into_dart(),
+            self.detect_tables.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::tools::ExportOptionsDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::tools::ExportOptionsDto>
+    for crate::api::tools::ExportOptionsDto
+{
+    fn into_into_dart(self) -> crate::api::tools::ExportOptionsDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::tools::ExportReportDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.files.into_into_dart().into_dart(),
+            self.pages_exported.into_into_dart().into_dart(),
+            self.images_exported.into_into_dart().into_dart(),
+            self.tables_exported.into_into_dart().into_dart(),
+            self.scanned_pages.into_into_dart().into_dart(),
+            self.total_bytes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::tools::ExportReportDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::tools::ExportReportDto>
+    for crate::api::tools::ExportReportDto
+{
+    fn into_into_dart(self) -> crate::api::tools::ExportReportDto {
         self
     }
 }
@@ -5490,6 +5741,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::document::RichTextBoxDto>
     for crate::api::document::RichTextBoxDto
 {
     fn into_into_dart(self) -> crate::api::document::RichTextBoxDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::tools::ScannedPageModeDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::ImageAndOcr => 0.into_dart(),
+            Self::ImageOnly => 1.into_dart(),
+            Self::TextOnly => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::tools::ScannedPageModeDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::tools::ScannedPageModeDto>
+    for crate::api::tools::ScannedPageModeDto
+{
+    fn into_into_dart(self) -> crate::api::tools::ScannedPageModeDto {
         self
     }
 }
@@ -5946,6 +6219,52 @@ impl SseEncode for crate::api::document::EngineChoice {
     }
 }
 
+impl SseEncode for crate::api::tools::ExportFormatDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::tools::ExportFormatDto::Docx => 0,
+                crate::api::tools::ExportFormatDto::Xlsx => 1,
+                crate::api::tools::ExportFormatDto::Png => 2,
+                crate::api::tools::ExportFormatDto::Jpeg => 3,
+                crate::api::tools::ExportFormatDto::Html => 4,
+                crate::api::tools::ExportFormatDto::Markdown => 5,
+                crate::api::tools::ExportFormatDto::Text => 6,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::tools::ExportOptionsDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::tools::ExportFormatDto>::sse_encode(self.format, serializer);
+        <Option<String>>::sse_encode(self.ranges, serializer);
+        <u32>::sse_encode(self.dpi, serializer);
+        <u8>::sse_encode(self.jpeg_quality, serializer);
+        <crate::api::tools::ScannedPageModeDto>::sse_encode(self.scanned_mode, serializer);
+        <bool>::sse_encode(self.include_images, serializer);
+        <bool>::sse_encode(self.detect_tables, serializer);
+    }
+}
+
+impl SseEncode for crate::api::tools::ExportReportDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<String>>::sse_encode(self.files, serializer);
+        <u32>::sse_encode(self.pages_exported, serializer);
+        <u32>::sse_encode(self.images_exported, serializer);
+        <u32>::sse_encode(self.tables_exported, serializer);
+        <u32>::sse_encode(self.scanned_pages, serializer);
+        <u64>::sse_encode(self.total_bytes, serializer);
+    }
+}
+
 impl SseEncode for f32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6365,6 +6684,23 @@ impl SseEncode for crate::api::document::RichTextBoxDto {
         <crate::api::document::TextAlignDto>::sse_encode(self.align, serializer);
         <f64>::sse_encode(self.line_spacing, serializer);
         <f64>::sse_encode(self.char_spacing, serializer);
+    }
+}
+
+impl SseEncode for crate::api::tools::ScannedPageModeDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::tools::ScannedPageModeDto::ImageAndOcr => 0,
+                crate::api::tools::ScannedPageModeDto::ImageOnly => 1,
+                crate::api::tools::ScannedPageModeDto::TextOnly => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

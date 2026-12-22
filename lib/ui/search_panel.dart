@@ -275,6 +275,7 @@ class FindPanel extends StatelessWidget {
     required this.onClose,
     required this.onReplace,
     required this.onReplaceAll,
+    this.maxWidth = width,
   });
 
   final DocumentSearch search;
@@ -290,6 +291,7 @@ class FindPanel extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback onReplace;
   final VoidCallback onReplaceAll;
+  final double maxWidth;
 
   static const width = 540.0;
 
@@ -311,7 +313,7 @@ class FindPanel extends StatelessWidget {
           side: BorderSide(color: palette.border),
         ),
         child: SizedBox(
-          width: width,
+          width: maxWidth,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(6, 8, 8, 8),
             child: Column(
@@ -341,40 +343,42 @@ class FindPanel extends StatelessWidget {
                           icon: LucideIcons.search,
                           error: search.error != null,
                           onChanged: search.setQuery,
-                          trailing: [
-                            _OptionToggle(
-                              tooltip: 'Respecter la casse',
-                              selected: search.caseSensitive,
-                              onTap: search.toggleCaseSensitive,
-                              child: const Icon(LucideIcons.caseSensitive, size: 17),
-                            ),
-                            _OptionToggle(
-                              tooltip: 'Mot entier',
-                              selected: search.wholeWord,
-                              onTap: search.toggleWholeWord,
-                              child: const Icon(LucideIcons.wholeWord, size: 17),
-                            ),
-                            _OptionToggle(
-                              tooltip: 'Respecter les accents',
-                              selected: search.matchAccents,
-                              onTap: search.toggleMatchAccents,
-                              child: const Text(
-                                'É',
-                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1),
-                              ),
-                            ),
-                            _OptionToggle(
-                              tooltip: 'Expression régulière',
-                              selected: search.regex,
-                              onTap: search.toggleRegex,
-                              child: const Icon(LucideIcons.regex, size: 17),
-                            ),
-                          ],
+                          trailing: maxWidth >= 430
+                              ? [
+                                  _OptionToggle(
+                                    tooltip: 'Respecter la casse',
+                                    selected: search.caseSensitive,
+                                    onTap: search.toggleCaseSensitive,
+                                    child: const Icon(LucideIcons.caseSensitive, size: 17),
+                                  ),
+                                  _OptionToggle(
+                                    tooltip: 'Mot entier',
+                                    selected: search.wholeWord,
+                                    onTap: search.toggleWholeWord,
+                                    child: const Icon(LucideIcons.wholeWord, size: 17),
+                                  ),
+                                  _OptionToggle(
+                                    tooltip: 'Respecter les accents',
+                                    selected: search.matchAccents,
+                                    onTap: search.toggleMatchAccents,
+                                    child: const Text(
+                                      'É',
+                                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1),
+                                    ),
+                                  ),
+                                  _OptionToggle(
+                                    tooltip: 'Expression régulière',
+                                    selected: search.regex,
+                                    onTap: search.toggleRegex,
+                                    child: const Icon(LucideIcons.regex, size: 17),
+                                  ),
+                                ]
+                              : const [],
                         ),
                       ),
                     ),
                     const SizedBox(width: 6),
-                    SizedBox(width: 112, child: _CountLabel(search: search)),
+                    if (maxWidth >= 460) SizedBox(width: 108, child: _CountLabel(search: search)),
                     _SmallIconButton(
                       tooltip: 'Occurrence précédente (Maj+Entrée)',
                       icon: LucideIcons.chevronUp,
@@ -396,6 +400,48 @@ class FindPanel extends StatelessWidget {
                     _SmallIconButton(tooltip: 'Fermer (Échap)', icon: LucideIcons.x, onPressed: onClose),
                   ],
                 ),
+                if (maxWidth < 460)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(36, 4, 4, 0),
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (maxWidth < 430) ...[
+                          _OptionToggle(
+                            tooltip: 'Respecter la casse',
+                            selected: search.caseSensitive,
+                            onTap: search.toggleCaseSensitive,
+                            child: const Icon(LucideIcons.caseSensitive, size: 17),
+                          ),
+                          _OptionToggle(
+                            tooltip: 'Mot entier',
+                            selected: search.wholeWord,
+                            onTap: search.toggleWholeWord,
+                            child: const Icon(LucideIcons.wholeWord, size: 17),
+                          ),
+                          _OptionToggle(
+                            tooltip: 'Respecter les accents',
+                            selected: search.matchAccents,
+                            onTap: search.toggleMatchAccents,
+                            child: const Text(
+                              'É',
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1),
+                            ),
+                          ),
+                          _OptionToggle(
+                            tooltip: 'Expression régulière',
+                            selected: search.regex,
+                            onTap: search.toggleRegex,
+                            child: const Icon(LucideIcons.regex, size: 17),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        _CountLabel(search: search),
+                      ],
+                    ),
+                  ),
                 if (search.error != null)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(36, 6, 4, 0),
@@ -419,7 +465,7 @@ class FindPanel extends StatelessWidget {
                   const SizedBox(height: 6),
                   Row(
                     children: [
-                      const SizedBox(width: 32),
+                      SizedBox(width: maxWidth >= 420 ? 32 : 4),
                       Expanded(
                         child: CallbackShortcuts(
                           bindings: {
@@ -438,21 +484,45 @@ class FindPanel extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      _ActionButton(
-                        label: 'Remplacer',
-                        tooltip: 'Remplacer l\'occurrence sélectionnée puis passer à la suivante (Entrée)',
-                        onPressed: canReplace ? onReplace : null,
-                      ),
                       const SizedBox(width: 6),
-                      _ActionButton(
-                        label: 'Tout remplacer',
-                        tooltip: 'Remplacer toutes les occurrences du document (Ctrl+Alt+Entrée)',
-                        primary: true,
-                        onPressed: canReplace ? onReplaceAll : null,
-                      ),
+                      if (maxWidth >= 440) ...[
+                        _ActionButton(
+                          label: 'Remplacer',
+                          tooltip: 'Remplacer l\'occurrence sélectionnée puis passer à la suivante (Entrée)',
+                          onPressed: canReplace ? onReplace : null,
+                        ),
+                        const SizedBox(width: 6),
+                        _ActionButton(
+                          label: 'Tout remplacer',
+                          tooltip: 'Remplacer toutes les occurrences du document (Ctrl+Alt+Entrée)',
+                          primary: true,
+                          onPressed: canReplace ? onReplaceAll : null,
+                        ),
+                      ],
                     ],
                   ),
+                  if (maxWidth < 440)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.end,
+                        children: [
+                          _ActionButton(
+                            label: 'Remplacer',
+                            tooltip: 'Remplacer l\'occurrence sélectionnée puis passer à la suivante (Entrée)',
+                            onPressed: canReplace ? onReplace : null,
+                          ),
+                          _ActionButton(
+                            label: 'Tout remplacer',
+                            tooltip: 'Remplacer toutes les occurrences du document (Ctrl+Alt+Entrée)',
+                            primary: true,
+                            onPressed: canReplace ? onReplaceAll : null,
+                          ),
+                        ],
+                      ),
+                    ),
                   Padding(
                     padding: const EdgeInsets.only(left: 26, top: 2),
                     child: Row(
@@ -516,7 +586,14 @@ class _CountLabel extends StatelessWidget {
         children: [
           const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
           const SizedBox(width: 8),
-          Text('Recherche…', style: TextStyle(color: palette.muted, fontSize: 12.5)),
+          Flexible(
+            child: Text(
+              'Recherche…',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: palette.muted, fontSize: 12.5),
+            ),
+          ),
         ],
       );
     }
@@ -524,6 +601,8 @@ class _CountLabel extends StatelessWidget {
       return Text(
         'Invalide',
         textAlign: TextAlign.center,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(color: scheme.error, fontSize: 12.5, fontWeight: FontWeight.w600),
       );
     }
@@ -532,6 +611,7 @@ class _CountLabel extends StatelessWidget {
         'Aucun résultat',
         textAlign: TextAlign.center,
         maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(color: scheme.error, fontSize: 12.5, fontWeight: FontWeight.w600),
       );
     }
@@ -808,6 +888,7 @@ class _SearchResultsPanelState extends State<SearchResultsPanel> {
     final s = widget.search;
     if (identical(_builtFor, s.hits)) return;
     _builtFor = s.hits;
+    _lastCurrent = -1;
     final entries = <_Entry>[];
     var lastPage = -1;
     for (var i = 0; i < s.hits.length; i++) {

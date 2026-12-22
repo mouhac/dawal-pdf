@@ -36,7 +36,11 @@ class _CompressPageState extends State<CompressPage> {
   void initState() {
     super.initState();
     final f = widget.initialFile;
-    if (f != null) WidgetsBinding.instance.addPostFrameCallback((_) => _load(f));
+    if (f != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load(f);
+      });
+    }
   }
 
   Future<void> _pickInput() async {
@@ -45,6 +49,7 @@ class _CompressPageState extends State<CompressPage> {
   }
 
   Future<void> _load(String path) async {
+    setState(() => _busy = true);
     DawalDocument? doc;
     try {
       doc = await DawalDocument.open(path: path, engine: EngineChoice.auto);
@@ -62,6 +67,7 @@ class _CompressPageState extends State<CompressPage> {
       if (mounted) showError(context, e);
     } finally {
       doc?.dispose();
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -130,7 +136,7 @@ class _CompressPageState extends State<CompressPage> {
           ),
         FilledButton.icon(
           onPressed: _busy || _input == null ? null : _run,
-          icon: const Icon(LucideIcons.fileArchive, size: 18, color: Colors.white),
+          icon: const Icon(LucideIcons.fileArchive, size: 18),
           label: const Text('Compresser et enregistrer'),
         ),
       ],
@@ -140,7 +146,11 @@ class _CompressPageState extends State<CompressPage> {
             child: ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               leading: const Icon(LucideIcons.fileText, size: 36, color: DawalColors.brand),
-              title: Text(_input == null ? 'Aucun fichier choisi' : baseName(_input!)),
+              title: Text(
+                _input == null ? 'Aucun fichier choisi' : baseName(_input!),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
               subtitle: Text(
                 _input == null
                     ? 'Choisissez le PDF à alléger'
@@ -299,6 +309,7 @@ class _ResultCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                const SizedBox(width: 10),
                 FilledButton.tonalIcon(
                   onPressed: onOpen,
                   icon: const Icon(LucideIcons.externalLink, size: 16),

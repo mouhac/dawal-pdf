@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `paths`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `build_export_options`, `export_report_dto`, `paths`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
 
 /// Compresse `input` vers `output` selon `level` et `strip_metadata`.
 Future<CompressReportDto> compressPdf({
@@ -115,6 +115,17 @@ String? validateRanges({required String ranges, required int pageCount}) =>
       pageCount: pageCount,
     );
 
+/// Exporte un PDF depuis le disque vers `output` (fichier ou dossier pour multi-images).
+Future<ExportReportDto> exportPdf({
+  required String input,
+  required String output,
+  required ExportOptionsDto options,
+}) => RustLib.instance.api.crateApiToolsExportPdf(
+  input: input,
+  output: output,
+  options: options,
+);
+
 /// Niveau de compression PDF.
 enum CompressPreset {
   /// Sans perte : aucune altération des images ni du texte.
@@ -169,6 +180,95 @@ enum CreateOrientationDto { auto, portrait, landscape }
 /// Format de page pour la création d'un nouveau PDF.
 enum CreatePageFormatDto { a4, letter, a3, fitImage }
 
+/// Format d'export PDF.
+enum ExportFormatDto { docx, xlsx, png, jpeg, html, markdown, text }
+
+/// Options d'export PDF.
+class ExportOptionsDto {
+  final ExportFormatDto format;
+
+  /// Plages de pages 1-indexées (vide ou `None` = toutes les pages).
+  final String? ranges;
+  final int dpi;
+  final int jpegQuality;
+  final ScannedPageModeDto scannedMode;
+  final bool includeImages;
+  final bool detectTables;
+
+  const ExportOptionsDto({
+    required this.format,
+    this.ranges,
+    required this.dpi,
+    required this.jpegQuality,
+    required this.scannedMode,
+    required this.includeImages,
+    required this.detectTables,
+  });
+
+  @override
+  int get hashCode =>
+      format.hashCode ^
+      ranges.hashCode ^
+      dpi.hashCode ^
+      jpegQuality.hashCode ^
+      scannedMode.hashCode ^
+      includeImages.hashCode ^
+      detectTables.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExportOptionsDto &&
+          runtimeType == other.runtimeType &&
+          format == other.format &&
+          ranges == other.ranges &&
+          dpi == other.dpi &&
+          jpegQuality == other.jpegQuality &&
+          scannedMode == other.scannedMode &&
+          includeImages == other.includeImages &&
+          detectTables == other.detectTables;
+}
+
+/// Bilan d'un export PDF.
+class ExportReportDto {
+  final List<String> files;
+  final int pagesExported;
+  final int imagesExported;
+  final int tablesExported;
+  final int scannedPages;
+  final BigInt totalBytes;
+
+  const ExportReportDto({
+    required this.files,
+    required this.pagesExported,
+    required this.imagesExported,
+    required this.tablesExported,
+    required this.scannedPages,
+    required this.totalBytes,
+  });
+
+  @override
+  int get hashCode =>
+      files.hashCode ^
+      pagesExported.hashCode ^
+      imagesExported.hashCode ^
+      tablesExported.hashCode ^
+      scannedPages.hashCode ^
+      totalBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExportReportDto &&
+          runtimeType == other.runtimeType &&
+          files == other.files &&
+          pagesExported == other.pagesExported &&
+          imagesExported == other.imagesExported &&
+          tablesExported == other.tablesExported &&
+          scannedPages == other.scannedPages &&
+          totalBytes == other.totalBytes;
+}
+
 /// Élément d'un plan de réorganisation de pages.
 class OrganizePageItemDto {
   /// Indice dans `sources` (ignoré si `blank == true`).
@@ -215,3 +315,6 @@ class OrganizePageItemDto {
           blankWidth == other.blankWidth &&
           blankHeight == other.blankHeight;
 }
+
+/// Comportement sur les pages scannées lors d'un export DOCX / HTML.
+enum ScannedPageModeDto { imageAndOcr, imageOnly, textOnly }

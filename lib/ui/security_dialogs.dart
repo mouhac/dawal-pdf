@@ -294,7 +294,7 @@ class _ProtectDialogState extends State<_ProtectDialog> {
               ],
               if (_error != null) ...[
                 const SizedBox(height: 10),
-                Text(_error!, style: const TextStyle(color: Color(0xFFB3261E))),
+                Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ],
             ],
           ),
@@ -382,49 +382,51 @@ class _OcrDialogState extends State<_OcrDialog> {
       title: Text('Reconnaître le texte (${widget.pages} page${widget.pages > 1 ? 's' : ''})'),
       content: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 440, maxWidth: 500),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            RadioGroup<bool>(
-              groupValue: _editable,
-              onChanged: (v) => setState(() => _editable = v ?? false),
-              child: Column(
-                children: [
-                  option(
-                    false,
-                    LucideIcons.search,
-                    'Rendre le document consultable',
-                    'L\'image du scan ne change pas ; le texte devient recherchable et copiable.',
-                  ),
-                  option(
-                    true,
-                    LucideIcons.pencilLine,
-                    'Rendre le texte modifiable',
-                    'Les mots sont réécrits en vrai texte, à la même place, pour les corriger avec '
-                        '« Modifier ». Jamais sur une pièce d\'identité.',
-                  ),
-                ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              RadioGroup<bool>(
+                groupValue: _editable,
+                onChanged: (v) => setState(() => _editable = v ?? false),
+                child: Column(
+                  children: [
+                    option(
+                      false,
+                      LucideIcons.search,
+                      'Rendre le document consultable',
+                      'L\'image du scan ne change pas ; le texte devient recherchable et copiable.',
+                    ),
+                    option(
+                      true,
+                      LucideIcons.pencilLine,
+                      'Rendre le texte modifiable',
+                      'Les mots sont réécrits en vrai texte, à la même place, pour les corriger avec '
+                          '« Modifier ». Jamais sur une pièce d\'identité.',
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const Divider(height: 20),
-            const Text('Français, anglais et langues latines (accents compris) : toujours reconnus.'),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: m.arabicAvailable || _arabic,
-              onChanged: m.arabicAvailable ? null : (v) => setState(() => _arabic = v ?? false),
-              title: Text(
-                m.arabicAvailable ? 'Arabe (installé)' : 'Ajouter l\'arabe (${mo(m.arabicBytes.toInt())} Mo)',
+              const Divider(height: 20),
+              const Text('Français, anglais et langues latines (accents compris) : toujours reconnus.'),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: m.arabicAvailable || _arabic,
+                onChanged: m.arabicAvailable ? null : (v) => setState(() => _arabic = v ?? false),
+                title: Text(
+                  m.arabicAvailable ? 'Arabe (installé)' : 'Ajouter l\'arabe (${mo(m.arabicBytes.toInt())} Mo)',
+                ),
               ),
-            ),
-            if (download > 0)
-              Text(
-                'Téléchargement unique de ${mo(download)} Mo, puis tout fonctionne hors ligne, sur votre '
-                'ordinateur. Si la connexion coupe, relancez : les fichiers déjà reçus sont gardés.',
-                style: TextStyle(color: palette.muted, fontSize: 12),
-              ),
-          ],
+              if (download > 0)
+                Text(
+                  'Téléchargement unique de ${mo(download)} Mo, puis tout fonctionne hors ligne, sur votre '
+                  'ordinateur. Si la connexion coupe, relancez : les fichiers déjà reçus sont gardés.',
+                  style: TextStyle(color: palette.muted, fontSize: 12),
+                ),
+            ],
+          ),
         ),
       ),
       actions: [

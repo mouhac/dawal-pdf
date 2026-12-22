@@ -97,9 +97,10 @@ const tools = <ToolInfo>[
   ToolInfo(
     kind: ToolKind.export,
     title: 'Exporter un PDF',
-    description: 'Convertir en images, en texte ou en document Word.',
+    description: 'Convertir en Word (.docx), Excel (.xlsx), images (PNG/JPEG), HTML, Markdown ou texte.',
     icon: LucideIcons.fileOutput,
     color: Color(0xFF4EA1FF),
+    available: true,
   ),
   ToolInfo(
     kind: ToolKind.protect,

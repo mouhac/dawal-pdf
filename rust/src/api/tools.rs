@@ -190,6 +190,125 @@ pub fn validate_ranges(ranges: String, page_count: u32) -> Option<String> {
     dawal_core::parse_page_ranges(&ranges, page_count).err().map(|e| e.to_string())
 }
 
+/// Format d'export PDF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormatDto {
+    Docx,
+    Xlsx,
+    Png,
+    Jpeg,
+    Html,
+    Markdown,
+    Text,
+}
+
+impl From<ExportFormatDto> for dawal_core::ExportFormat {
+    fn from(f: ExportFormatDto) -> Self {
+        match f {
+            ExportFormatDto::Docx => Self::Docx,
+            ExportFormatDto::Xlsx => Self::Xlsx,
+            ExportFormatDto::Png => Self::Png,
+            ExportFormatDto::Jpeg => Self::Jpeg,
+            ExportFormatDto::Html => Self::Html,
+            ExportFormatDto::Markdown => Self::Markdown,
+            ExportFormatDto::Text => Self::Text,
+        }
+    }
+}
+
+/// Comportement sur les pages scannées lors d'un export DOCX / HTML.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScannedPageModeDto {
+    ImageAndOcr,
+    ImageOnly,
+    TextOnly,
+}
+
+impl From<ScannedPageModeDto> for dawal_core::ScannedPageMode {
+    fn from(m: ScannedPageModeDto) -> Self {
+        match m {
+            ScannedPageModeDto::ImageAndOcr => Self::ImageAndOcr,
+            ScannedPageModeDto::ImageOnly => Self::ImageOnly,
+            ScannedPageModeDto::TextOnly => Self::TextOnly,
+        }
+    }
+}
+
+/// Options d'export PDF.
+#[derive(Debug, Clone)]
+pub struct ExportOptionsDto {
+    pub format: ExportFormatDto,
+    /// Plages de pages 1-indexées (vide ou `None` = toutes les pages).
+    pub ranges: Option<String>,
+    pub dpi: u32,
+    pub jpeg_quality: u8,
+    pub scanned_mode: ScannedPageModeDto,
+    pub include_images: bool,
+    pub detect_tables: bool,
+}
+
+/// Bilan d'un export PDF.
+#[derive(Debug, Clone)]
+pub struct ExportReportDto {
+    pub files: Vec<String>,
+    pub pages_exported: u32,
+    pub images_exported: u32,
+    pub tables_exported: u32,
+    pub scanned_pages: u32,
+    pub total_bytes: u64,
+}
+
+pub(crate) fn build_export_options(
+    page_count: u32,
+    options: &ExportOptionsDto,
+) -> anyhow::Result<dawal_core::ExportOptions> {
+    let ranges = match options.ranges.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(spec) => Some(dawal_core::parse_page_ranges(spec, page_count)?),
+        None => None,
+    };
+    Ok(dawal_core::ExportOptions {
+        format: options.format.into(),
+        ranges,
+        dpi: options.dpi,
+        jpeg_quality: options.jpeg_quality,
+        scanned_mode: options.scanned_mode.into(),
+        include_images: options.include_images,
+        detect_tables: options.detect_tables,
+    })
+}
+
+pub(crate) fn export_report_dto(r: dawal_core::ExportReport) -> ExportReportDto {
+    ExportReportDto {
+        files: paths(r.files),
+        pages_exported: r.pages_exported as u32,
+        images_exported: r.images_exported as u32,
+        tables_exported: r.tables_exported as u32,
+        scanned_pages: r.scanned_pages as u32,
+        total_bytes: r.total_bytes,
+    }
+}
+
+/// Exporte un PDF depuis le disque vers `output` (fichier ou dossier pour multi-images).
+pub fn export_pdf(
+    input: String,
+    output: String,
+    options: ExportOptionsDto,
+) -> anyhow::Result<ExportReportDto> {
+    if output.trim().is_empty() {
+        anyhow::bail!("chemin de destination vide");
+    }
+    let in_path = std::fs::canonicalize(&input).ok();
+    let out_path = std::fs::canonicalize(&output).ok();
+    if let (Some(a), Some(b)) = (in_path, out_path) {
+        if a == b {
+            anyhow::bail!("le fichier de sortie ne peut pas écraser le PDF source");
+        }
+    }
+    let doc = dawal_core::PdfDocument::open(&input)?;
+    let opts = build_export_options(doc.page_count() as u32, &options)?;
+    Ok(export_report_dto(dawal_core::export_document(&doc, &output, &opts)?))
+}
+
 fn paths(v: Vec<std::path::PathBuf>) -> Vec<String> {
     v.into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }

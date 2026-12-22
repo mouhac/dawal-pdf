@@ -393,7 +393,7 @@ class _OrganizePageState extends State<OrganizePage> {
                 const SizedBox(width: 8),
                 FilledButton.icon(
                   onPressed: _busy ? null : () => _save(onlySelected: false),
-                  icon: const Icon(LucideIcons.save, size: 17, color: Colors.white),
+                  icon: const Icon(LucideIcons.save, size: 17),
                   label: const Text('Enregistrer sous…'),
                 ),
               ],
@@ -482,9 +482,13 @@ class _OrganizePageState extends State<OrganizePage> {
                             const SizedBox(height: 16),
                             const Text('Choisissez un PDF pour organiser ses pages', style: TextStyle(fontSize: 17)),
                             const SizedBox(height: 6),
-                            Text(
-                              'Glissez-déposez les miniatures pour réordonner, pivotez, supprimez, extrayez ou insérez des pages.',
-                              style: TextStyle(color: palette.muted),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 24),
+                              child: Text(
+                                'Glissez-déposez les miniatures pour réordonner, pivotez, supprimez, extrayez ou insérez des pages.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: palette.muted),
+                              ),
                             ),
                             const SizedBox(height: 20),
                             FilledButton(
@@ -640,7 +644,14 @@ class _PageTile extends StatelessWidget {
                   color: selected ? DawalColors.brand : palette.muted,
                 ),
                 const SizedBox(width: 6),
-                Text('Page ${index + 1}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                Flexible(
+                  child: Text(
+                    'Page ${index + 1}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                  ),
+                ),
                 const Spacer(),
                 if (rotDeg != 0)
                   Container(

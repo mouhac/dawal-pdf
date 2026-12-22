@@ -18,6 +18,7 @@ mod document;
 mod edit;
 mod engine;
 mod error;
+mod export;
 mod fonts;
 mod images;
 mod links;
@@ -55,6 +56,9 @@ pub use edit::{
     text_blocks, text_lines,
 };
 pub use error::{DawalError, Result};
+pub use export::{
+    ExportFormat, ExportOptions, ExportReport, ScannedPageMode, export_document, export_document_bytes, export_pdf,
+};
 pub use images::{PageImage, list_images, replace_image, transform_image};
 pub use links::{LinkTarget, OutlineItem, PageLink, normalize_uri, open_url};
 pub use matcher::{CharRange, Matcher, SearchOptions};

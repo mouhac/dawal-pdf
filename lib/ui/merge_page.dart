@@ -17,13 +17,18 @@ class MergePage extends StatefulWidget {
 }
 
 class _MergePageState extends State<MergePage> {
-  final _files = <String>[];
+  final _files = <({int uid, String path})>[];
+  int _nextUid = 1;
   bool _busy = false;
 
   Future<void> _addFiles() async {
     final picked = await openFiles(acceptedTypeGroups: const [pdfTypeGroup]);
     if (picked.isEmpty) return;
-    setState(() => _files.addAll(picked.map((f) => f.path)));
+    setState(() {
+      for (final f in picked) {
+        _files.add((uid: _nextUid++, path: f.path));
+      }
+    });
   }
 
   Future<void> _merge() async {
@@ -32,13 +37,13 @@ class _MergePageState extends State<MergePage> {
       suggestedName: 'fusion.pdf',
       confirmButtonText: 'Enregistrer',
     );
-    if (target == null) return;
+    if (target == null || !mounted) return;
     var output = target.path;
     if (!output.toLowerCase().endsWith('.pdf')) output = '$output.pdf';
 
     setState(() => _busy = true);
     try {
-      final pages = await mergePdfs(inputs: List.of(_files), output: output);
+      final pages = await mergePdfs(inputs: _files.map((e) => e.path).toList(), output: output);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -80,7 +85,7 @@ class _MergePageState extends State<MergePage> {
           ),
         FilledButton.icon(
           onPressed: _busy || _files.length < 2 ? null : _merge,
-          icon: const Icon(LucideIcons.combine, size: 18, color: Colors.white),
+          icon: const Icon(LucideIcons.combine, size: 18),
           label: Text(
             _files.length < 2 ? 'Ajoutez au moins 2 fichiers' : 'Fusionner ${_files.length} fichiers',
           ),
@@ -114,7 +119,7 @@ class _MergePageState extends State<MergePage> {
                 itemCount: _files.length,
                 onReorderItem: (from, to) => setState(() => _files.insert(to, _files.removeAt(from))),
                 itemBuilder: (context, i) => ListTile(
-                  key: ValueKey('${_files[i]}#$i'),
+                  key: ValueKey(_files[i].uid),
                   leading: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -125,9 +130,10 @@ class _MergePageState extends State<MergePage> {
                       const Icon(LucideIcons.fileText, color: DawalColors.brand, size: 28),
                     ],
                   ),
-                  title: Text(baseName(_files[i])),
+                  title: Text(baseName(_files[i].path), maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text(
-                    _files[i],
+                    _files[i].path,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: palette.muted),
                   ),

@@ -316,8 +316,14 @@ class StudioEditPanel extends StatelessWidget {
                 children: [
                   const Icon(LucideIcons.slidersHorizontal, size: 17, color: DawalColors.brand),
                   const SizedBox(width: 8),
-                  const Text('Modifier le PDF', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
-                  const Spacer(),
+                  const Expanded(
+                    child: Text(
+                      'Modifier le PDF',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
                   IconButton(
                     tooltip: 'Fermer le panneau Modifier',
                     visualDensity: VisualDensity.compact,
@@ -758,7 +764,16 @@ class StudioEditPanel extends StatelessWidget {
                         const SizedBox(height: 6),
                         Row(
                           children: [
-                            SizedBox(width: 60, child: Text('Épaisseur', style: TextStyle(fontSize: 12, color: palette.muted))),
+                            SizedBox(
+                              width: 68,
+                              child: Text(
+                                'Épaisseur',
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: palette.muted),
+                              ),
+                            ),
                             Expanded(
                               child: Slider(
                                 value: studio.strokeWidth,
@@ -771,14 +786,28 @@ class StudioEditPanel extends StatelessWidget {
                               ),
                             ),
                             SizedBox(
-                              width: 34,
-                              child: Text('${studio.strokeWidth.toStringAsFixed(0)} pt', style: const TextStyle(fontSize: 12)),
+                              width: 42,
+                              child: Text(
+                                '${studio.strokeWidth.toStringAsFixed(0)} pt',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: const TextStyle(fontSize: 12),
+                              ),
                             ),
                           ],
                         ),
                         Row(
                           children: [
-                            SizedBox(width: 60, child: Text('Opacité', style: TextStyle(fontSize: 12, color: palette.muted))),
+                            SizedBox(
+                              width: 68,
+                              child: Text(
+                                'Opacité',
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: palette.muted),
+                              ),
+                            ),
                             Expanded(
                               child: Slider(
                                 value: studio.opacity,
@@ -791,8 +820,13 @@ class StudioEditPanel extends StatelessWidget {
                               ),
                             ),
                             SizedBox(
-                              width: 34,
-                              child: Text('${(studio.opacity * 100).round()}%', style: const TextStyle(fontSize: 12)),
+                              width: 42,
+                              child: Text(
+                                '${(studio.opacity * 100).round()}%',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: const TextStyle(fontSize: 12),
+                              ),
                             ),
                           ],
                         ),
@@ -848,6 +882,7 @@ class StudioEditPanel extends StatelessWidget {
                         icon: const Icon(LucideIcons.signature, size: 16),
                         label: Text(
                           studio.activeSignature == null ? 'Signer le document…' : 'Changer de signature…',
+                          overflow: TextOverflow.ellipsis,
                         ),
                         style: FilledButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -1376,6 +1411,8 @@ class _PageActionIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DawalPalette.of(context);
     return Container(
+      width: 38,
+      height: 38,
       decoration: BoxDecoration(
         color: palette.surface,
         borderRadius: BorderRadius.circular(8),
@@ -1384,6 +1421,7 @@ class _PageActionIcon extends StatelessWidget {
       child: IconButton(
         tooltip: tooltip,
         onPressed: onTap,
+        padding: EdgeInsets.zero,
         visualDensity: VisualDensity.compact,
         icon: Icon(icon, size: 17),
       ),
@@ -1406,6 +1444,9 @@ class _AddPageMenuButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DawalPalette.of(context);
     return Container(
+      width: 38,
+      height: 38,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: palette.surface,
         borderRadius: BorderRadius.circular(8),
