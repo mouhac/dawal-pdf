@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/theme.dart';
 import '../src/rust/api/document.dart';
+import 'page_guides_layer.dart';
 import 'studio_models.dart';
 import 'studio_panel.dart';
 
@@ -21,6 +22,8 @@ class TextEditLayer extends StatefulWidget {
     super.key,
     required this.document,
     required this.page,
+    required this.pageWidthPt,
+    required this.pageHeightPt,
     required this.pxPerPt,
     required this.revision,
     required this.studio,
@@ -30,11 +33,15 @@ class TextEditLayer extends StatefulWidget {
     required this.onMove,
     required this.onDelete,
     required this.onSelectionChanged,
+    this.siblingRectsPt = const [],
+    this.onSmartGuidesChanged,
     this.onBlocksCountLoaded,
   });
 
   final DawalDocument document;
   final int page;
+  final double pageWidthPt;
+  final double pageHeightPt;
   final double pxPerPt;
   final int revision;
   final StudioState studio;
@@ -50,6 +57,8 @@ class TextEditLayer extends StatefulWidget {
   final Future<void> Function(TextBlockDto block, double dxPt, double dyPt) onMove;
   final Future<void> Function(TextBlockDto block) onDelete;
   final void Function(TextBlockDto? block, String currentText) onSelectionChanged;
+  final List<Rect> siblingRectsPt;
+  final ValueChanged<List<SmartGuideLine>>? onSmartGuidesChanged;
   final void Function(int page, int count)? onBlocksCountLoaded;
 
   @override
@@ -60,6 +69,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
   List<TextBlockDto>? _lines;
   int? _hover;
   TextBlockDto? _editing;
+  Offset? _rawDragDeltaPx;
   Offset? _dragDeltaPx;
   double? _customLeftPx;
   double? _customWidthPx;
@@ -297,7 +307,7 @@ class _TextEditLayerState extends State<TextEditLayer> {
     final f = widget.pxPerPt;
     final dxPt = deltaPx.dx / f;
     final dyPt = deltaPx.dy / f;
-    if (dxPt.abs() < 1.0 && dyPt.abs() < 1.0) {
+    if (dxPt.abs() < 0.25 && dyPt.abs() < 0.25) {
       setState(() => _dragDeltaPx = null);
       return;
     }
@@ -673,12 +683,59 @@ class _TextEditLayerState extends State<TextEditLayer> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Tooltip(
-                  message: 'Glisser pour déplacer ce texte sur la page',
+                  message: 'Glisser pour déplacer ce texte (Alt = sans aimantation)',
                   child: MouseRegion(
                     cursor: SystemMouseCursors.move,
                     child: GestureDetector(
-                      onPanUpdate: (d) => setState(() => _dragDeltaPx = (_dragDeltaPx ?? Offset.zero) + d.delta),
-                      onPanEnd: (_) => _commitMove(line, _dragDeltaPx ?? Offset.zero),
+                      onPanStart: (_) {
+                        _rawDragDeltaPx = Offset.zero;
+                      },
+                      onPanUpdate: (d) {
+                        final raw = (_rawDragDeltaPx ?? Offset.zero) + d.delta;
+                        _rawDragDeltaPx = raw;
+                        final f = widget.pxPerPt;
+                        final curW = (_lastEditorWidthPx - 4.0) / f;
+                        final curX = (_lastUnshiftedLeftPx + 2.0) / f;
+                        final candidatePt = Rect.fromLTWH(
+                          curX + raw.dx / f,
+                          line.rect.y + raw.dy / f,
+                          math.max(12.0, curW),
+                          math.max(12.0, line.rect.height),
+                        );
+                        final siblings = <Rect>[
+                          ...widget.siblingRectsPt,
+                          if (_lines != null)
+                            for (final other in _lines!)
+                              if (other.index != line.index)
+                                Rect.fromLTWH(other.rect.x, other.rect.y, other.rect.width, other.rect.height),
+                        ];
+                        final snap = computeMagneticSnap(
+                          movingPt: candidatePt,
+                          pageWidthPt: widget.pageWidthPt,
+                          pageHeightPt: widget.pageHeightPt,
+                          margins: widget.studio.margins,
+                          siblingRectsPt: siblings,
+                          enabled: widget.studio.magneticSnap && !HardwareKeyboard.instance.isAltPressed,
+                        );
+                        widget.onSmartGuidesChanged?.call(snap.guides);
+                        setState(() {
+                          _dragDeltaPx = Offset(
+                            (snap.rectPt.left - curX) * f,
+                            (snap.rectPt.top - line.rect.y) * f,
+                          );
+                        });
+                      },
+                      onPanEnd: (_) {
+                        final delta = _dragDeltaPx ?? Offset.zero;
+                        _rawDragDeltaPx = null;
+                        widget.onSmartGuidesChanged?.call(const []);
+                        _commitMove(line, delta);
+                      },
+                      onPanCancel: () {
+                        _rawDragDeltaPx = null;
+                        widget.onSmartGuidesChanged?.call(const []);
+                        setState(() => _dragDeltaPx = null);
+                      },
                       child: const Padding(
                         padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                         child: Row(
@@ -734,16 +791,26 @@ class ImageEditLayer extends StatefulWidget {
   const ImageEditLayer({
     super.key,
     required this.images,
+    required this.pageWidthPt,
+    required this.pageHeightPt,
     required this.pxPerPt,
+    required this.studio,
     required this.onTransform,
     required this.onReplace,
+    this.siblingRectsPt = const [],
+    this.onSmartGuidesChanged,
     this.onSelectionActive,
   });
 
   final List<PageImageDto> images;
+  final double pageWidthPt;
+  final double pageHeightPt;
   final double pxPerPt;
+  final StudioState studio;
   final Future<void> Function(PageImageDto image, TextRectDto? target) onTransform;
   final Future<void> Function(PageImageDto image) onReplace;
+  final List<Rect> siblingRectsPt;
+  final ValueChanged<List<SmartGuideLine>>? onSmartGuidesChanged;
 
   /// Notifie le parent lorsqu'une image est sélectionnée (pour l'élever au-dessus du texte — correctif H9).
   final ValueChanged<bool>? onSelectionActive;
@@ -754,6 +821,7 @@ class ImageEditLayer extends StatefulWidget {
 
 class _ImageEditLayerState extends State<ImageEditLayer> {
   int? _selected;
+  Rect? _rawDraft;
   Rect? _draft;
   (String, TextRectDto)? _moved;
   final _focus = FocusNode();
@@ -946,8 +1014,46 @@ class _ImageEditLayerState extends State<ImageEditLayer> {
           cursor: SystemMouseCursors.move,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onPanUpdate: (d) => setState(() => _draft = (_draft ?? base).shift(d.delta)),
-            onPanEnd: (_) => _commit(im, _draft ?? base),
+            onPanStart: (_) => _rawDraft = _draft ?? base,
+            onPanUpdate: (d) {
+              final raw = (_rawDraft ?? base).shift(d.delta);
+              _rawDraft = raw;
+              final f = widget.pxPerPt;
+              final candPt = Rect.fromLTWH(raw.left / f, raw.top / f, raw.width / f, raw.height / f);
+              final siblings = <Rect>[
+                ...widget.siblingRectsPt,
+                for (final other in widget.images)
+                  if (other.placement != im.placement && other.coverage < 0.85)
+                    Rect.fromLTWH(other.rect.x, other.rect.y, other.rect.width, other.rect.height),
+              ];
+              final snap = computeMagneticSnap(
+                movingPt: candPt,
+                pageWidthPt: widget.pageWidthPt,
+                pageHeightPt: widget.pageHeightPt,
+                margins: widget.studio.margins,
+                siblingRectsPt: siblings,
+                enabled: widget.studio.magneticSnap && !HardwareKeyboard.instance.isAltPressed,
+              );
+              widget.onSmartGuidesChanged?.call(snap.guides);
+              setState(() {
+                _draft = Rect.fromLTWH(
+                  snap.rectPt.left * f,
+                  snap.rectPt.top * f,
+                  snap.rectPt.width * f,
+                  snap.rectPt.height * f,
+                );
+              });
+            },
+            onPanEnd: (_) {
+              _rawDraft = null;
+              widget.onSmartGuidesChanged?.call(const []);
+              _commit(im, _draft ?? base);
+            },
+            onPanCancel: () {
+              _rawDraft = null;
+              widget.onSmartGuidesChanged?.call(const []);
+              setState(() => _draft = null);
+            },
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: _draft == null ? null : const Color(0xFF1473E6).withValues(alpha: 0.12),
@@ -1005,19 +1111,31 @@ class AnnotationEditLayer extends StatefulWidget {
   const AnnotationEditLayer({
     super.key,
     required this.annotations,
+    required this.pageWidthPt,
+    required this.pageHeightPt,
     required this.pxPerPt,
+    required this.studio,
     required this.selectedIndex,
     required this.onSelectIndex,
     required this.onMove,
     required this.onDelete,
+    this.onEditTable,
+    this.siblingRectsPt = const [],
+    this.onSmartGuidesChanged,
   });
 
   final List<PageAnnotationDto> annotations;
+  final double pageWidthPt;
+  final double pageHeightPt;
   final double pxPerPt;
+  final StudioState studio;
   final int? selectedIndex;
   final ValueChanged<int?> onSelectIndex;
   final Future<void> Function(PageAnnotationDto annot, double dxPt, double dyPt) onMove;
   final Future<void> Function(PageAnnotationDto annot) onDelete;
+  final Future<void> Function(PageAnnotationDto annot)? onEditTable;
+  final List<Rect> siblingRectsPt;
+  final ValueChanged<List<SmartGuideLine>>? onSmartGuidesChanged;
 
   @override
   State<AnnotationEditLayer> createState() => _AnnotationEditLayerState();
@@ -1038,6 +1156,7 @@ String annotationKindLabel(String kind) => switch (kind) {
 
 class _AnnotationEditLayerState extends State<AnnotationEditLayer> {
   int? _hover;
+  Offset? _rawDragDeltaPx;
   Offset? _dragDeltaPx;
   final _focus = FocusNode();
 
@@ -1082,7 +1201,7 @@ class _AnnotationEditLayerState extends State<AnnotationEditLayer> {
   Future<void> _commitMove(PageAnnotationDto a, Offset deltaPx) async {
     final dxPt = deltaPx.dx / widget.pxPerPt;
     final dyPt = deltaPx.dy / widget.pxPerPt;
-    if (dxPt.abs() < 1.0 && dyPt.abs() < 1.0) {
+    if (dxPt.abs() < 0.25 && dyPt.abs() < 0.25) {
       setState(() => _dragDeltaPx = null);
       return;
     }
@@ -1102,6 +1221,7 @@ class _AnnotationEditLayerState extends State<AnnotationEditLayer> {
     if (widget.annotations.isEmpty) return const SizedBox.shrink();
     final current = _current;
     return TapRegion(
+      groupId: dawalTextEditTapGroup,
       onTapOutside: (_) {
         if (ModalRoute.of(context)?.isCurrent != true) return;
         if (widget.selectedIndex != null) widget.onSelectIndex(null);
@@ -1140,7 +1260,9 @@ class _AnnotationEditLayerState extends State<AnnotationEditLayer> {
           if (_hover == a.index) setState(() => _hover = null);
         },
         child: Tooltip(
-          message: '${annotationKindLabel(a.kind)} · cliquer pour déplacer ou supprimer',
+          message: a.kind == 'table'
+              ? 'Tableau · cliquer pour déplacer/supprimer · double-cliquer pour modifier'
+              : '${annotationKindLabel(a.kind)} · cliquer pour déplacer ou supprimer',
           waitDuration: const Duration(milliseconds: 800),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -1148,6 +1270,12 @@ class _AnnotationEditLayerState extends State<AnnotationEditLayer> {
               widget.onSelectIndex(a.index);
               _focus.requestFocus();
             },
+            onDoubleTap: a.kind == 'table' && widget.onEditTable != null
+                ? () {
+                    widget.onSelectIndex(a.index);
+                    widget.onEditTable!(a);
+                  }
+                : null,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: hovered ? const Color(0xFF1473E6).withValues(alpha: 0.08) : null,
@@ -1168,7 +1296,7 @@ class _AnnotationEditLayerState extends State<AnnotationEditLayer> {
     final base = _rectOf(a);
     final r = base.shift(_dragDeltaPx ?? Offset.zero);
     final toolbarTop = r.top >= 44 ? r.top - 40 : r.bottom + 8;
-    final toolbarLeft = r.left.clamp(4.0, math.max(4.0, pageW - 200.0)).toDouble();
+    final toolbarLeft = r.left.clamp(4.0, math.max(4.0, pageW - 240.0)).toDouble();
 
     return [
       Positioned.fromRect(
@@ -1177,8 +1305,48 @@ class _AnnotationEditLayerState extends State<AnnotationEditLayer> {
           cursor: SystemMouseCursors.move,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onPanUpdate: (d) => setState(() => _dragDeltaPx = (_dragDeltaPx ?? Offset.zero) + d.delta),
-            onPanEnd: (_) => _commitMove(a, _dragDeltaPx ?? Offset.zero),
+            onDoubleTap: a.kind == 'table' && widget.onEditTable != null ? () => widget.onEditTable!(a) : null,
+            onPanStart: (_) => _rawDragDeltaPx = Offset.zero,
+            onPanUpdate: (d) {
+              final raw = (_rawDragDeltaPx ?? Offset.zero) + d.delta;
+              _rawDragDeltaPx = raw;
+              final f = widget.pxPerPt;
+              final candPt = Rect.fromLTWH(
+                a.rect.x + raw.dx / f,
+                a.rect.y + raw.dy / f,
+                math.max(12.0, a.rect.width),
+                math.max(12.0, a.rect.height),
+              );
+              final siblings = <Rect>[
+                ...widget.siblingRectsPt,
+                for (final other in widget.annotations)
+                  if (other.index != a.index)
+                    Rect.fromLTWH(other.rect.x, other.rect.y, other.rect.width, other.rect.height),
+              ];
+              final snap = computeMagneticSnap(
+                movingPt: candPt,
+                pageWidthPt: widget.pageWidthPt,
+                pageHeightPt: widget.pageHeightPt,
+                margins: widget.studio.margins,
+                siblingRectsPt: siblings,
+                enabled: widget.studio.magneticSnap && !HardwareKeyboard.instance.isAltPressed,
+              );
+              widget.onSmartGuidesChanged?.call(snap.guides);
+              setState(() {
+                _dragDeltaPx = Offset((snap.rectPt.left - a.rect.x) * f, (snap.rectPt.top - a.rect.y) * f);
+              });
+            },
+            onPanEnd: (_) {
+              final delta = _dragDeltaPx ?? Offset.zero;
+              _rawDragDeltaPx = null;
+              widget.onSmartGuidesChanged?.call(const []);
+              _commitMove(a, delta);
+            },
+            onPanCancel: () {
+              _rawDragDeltaPx = null;
+              widget.onSmartGuidesChanged?.call(const []);
+              setState(() => _dragDeltaPx = null);
+            },
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: const Color(0xFF1473E6).withValues(alpha: _dragDeltaPx == null ? 0.07 : 0.14),
@@ -1211,6 +1379,15 @@ class _AnnotationEditLayerState extends State<AnnotationEditLayer> {
                 ),
               ),
               const SizedBox(width: 2, height: 18, child: VerticalDivider(width: 1)),
+              if (a.kind == 'table' && widget.onEditTable != null)
+                IconButton(
+                  tooltip: 'Modifier ce tableau (remplacer en place)',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  color: const Color(0xFF1473E6),
+                  onPressed: () => widget.onEditTable!(a),
+                  icon: const Icon(LucideIcons.pencil),
+                ),
               IconButton(
                 tooltip: 'Supprimer (Suppr)',
                 visualDensity: VisualDensity.compact,

@@ -202,10 +202,14 @@ class StudioEditPanel extends StatelessWidget {
     required this.currentPage,
     required this.busy,
     required this.hasSelectedTextBlock,
+    required this.hasSelectedTable,
+    required this.hasHeaderFooter,
     required this.onChanged,
     required this.onFormatChanged,
     required this.onClose,
-    required this.onOpenTableBuilder,
+    required this.onOpenNewTableBuilder,
+    required this.onEditSelectedTable,
+    required this.onOpenHeaderFooter,
     required this.onOpenSignatureStudio,
     required this.onPickImageToPlace,
     required this.onRotatePage,
@@ -224,6 +228,12 @@ class StudioEditPanel extends StatelessWidget {
   /// Vrai quand un bloc de texte existant est sélectionné dans `TextEditLayer`.
   final bool hasSelectedTextBlock;
 
+  /// Vrai quand un tableau existant sur la page est sélectionné dans `AnnotationEditLayer`.
+  final bool hasSelectedTable;
+
+  /// Vrai quand un en-tête / pied de page Dawal est actif sur le document.
+  final bool hasHeaderFooter;
+
   final VoidCallback onChanged;
 
   /// Appelé quand l'utilisateur modifie un réglage typographique (police, taille, B/I/U/S,
@@ -231,7 +241,9 @@ class StudioEditPanel extends StatelessWidget {
   final VoidCallback onFormatChanged;
 
   final VoidCallback onClose;
-  final VoidCallback onOpenTableBuilder;
+  final VoidCallback onOpenNewTableBuilder;
+  final VoidCallback onEditSelectedTable;
+  final VoidCallback onOpenHeaderFooter;
   final VoidCallback onOpenSignatureStudio;
   final VoidCallback onPickImageToPlace;
   final ValueChanged<int> onRotatePage;
@@ -952,13 +964,26 @@ class StudioEditPanel extends StatelessWidget {
                     title: 'Tableaux, signature et images',
                     icon: LucideIcons.layoutPanelTop,
                     children: [
+                      if (hasSelectedTable) ...[
+                        FilledButton.icon(
+                          onPressed: busy ? null : onEditSelectedTable,
+                          icon: const Icon(LucideIcons.pencil, size: 15),
+                          label: const Text(
+                            'Modifier le tableau sélectionné…',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            minimumSize: const Size(0, 38),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
                       FilledButton.tonalIcon(
-                        onPressed: busy ? null : onOpenTableBuilder,
+                        onPressed: busy ? null : onOpenNewTableBuilder,
                         icon: const Icon(LucideIcons.table2, size: 16),
-                        label: Text(
-                          studio.pendingTable == null
-                              ? 'Créer un tableau…'
-                              : 'Modifier le tableau (${studio.pendingTable!.rowCount}×${studio.pendingTable!.colCount})',
+                        label: const Text(
+                          'Nouveau tableau…',
                           overflow: TextOverflow.ellipsis,
                         ),
                         style: FilledButton.styleFrom(
@@ -977,7 +1002,7 @@ class StudioEditPanel extends StatelessWidget {
                           label: Text(
                             studio.tool == StudioTool.table
                                 ? 'Cliquez sur la page pour poser'
-                                : 'Poser ce tableau sur la page',
+                                : 'Poser le modèle (${studio.pendingTable!.rowCount}×${studio.pendingTable!.colCount})',
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 12),
                           ),
@@ -1073,7 +1098,173 @@ class StudioEditPanel extends StatelessWidget {
                   ),
 
                   // ---------------------------------------------------------
-                  // 4. MODIFIER LA PAGE
+                  // 4. NORMES PDF : MARGES, REPÈRES & EN-TÊTES / PIEDS DE PAGE
+                  // ---------------------------------------------------------
+                  sectionCard(
+                    title: 'Mise en page, marges & en-têtes',
+                    icon: LucideIcons.ruler,
+                    children: [
+                      // Norme de marges PDF
+                      Container(
+                        height: 34,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: palette.surface,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: palette.border),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<PageMarginPreset>(
+                            value: studio.margins.preset,
+                            isExpanded: true,
+                            isDense: true,
+                            items: const [
+                              DropdownMenuItem(
+                                value: PageMarginPreset.standard,
+                                child: Text('Marges Standard (20 mm)', style: TextStyle(fontSize: 12.5)),
+                              ),
+                              DropdownMenuItem(
+                                value: PageMarginPreset.wordNormal,
+                                child: Text('Marges Normales (25 mm)', style: TextStyle(fontSize: 12.5)),
+                              ),
+                              DropdownMenuItem(
+                                value: PageMarginPreset.narrow,
+                                child: Text('Marges Étroites (12,7 mm)', style: TextStyle(fontSize: 12.5)),
+                              ),
+                              DropdownMenuItem(
+                                value: PageMarginPreset.wide,
+                                child: Text('Marges Larges (30 mm)', style: TextStyle(fontSize: 12.5)),
+                              ),
+                              DropdownMenuItem(
+                                value: PageMarginPreset.custom,
+                                child: Text('Marges personnalisées…', style: TextStyle(fontSize: 12.5)),
+                              ),
+                            ],
+                            onChanged: (p) {
+                              if (p == null) return;
+                              studio.margins = p == PageMarginPreset.custom
+                                  ? studio.margins.copyWith(preset: PageMarginPreset.custom)
+                                  : PageMarginSettings.fromPreset(p);
+                              studio.showMarginGuides = true;
+                              onChanged();
+                            },
+                          ),
+                        ),
+                      ),
+                      if (studio.margins.preset == PageMarginPreset.custom) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _MarginMmStepper(
+                                label: 'H',
+                                valueMm: studio.margins.topMm,
+                                onChanged: (v) {
+                                  studio.margins = studio.margins.copyWith(preset: PageMarginPreset.custom, topMm: v);
+                                  onChanged();
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: _MarginMmStepper(
+                                label: 'B',
+                                valueMm: studio.margins.bottomMm,
+                                onChanged: (v) {
+                                  studio.margins = studio.margins.copyWith(preset: PageMarginPreset.custom, bottomMm: v);
+                                  onChanged();
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _MarginMmStepper(
+                                label: 'G',
+                                valueMm: studio.margins.leftMm,
+                                onChanged: (v) {
+                                  studio.margins = studio.margins.copyWith(preset: PageMarginPreset.custom, leftMm: v);
+                                  onChanged();
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: _MarginMmStepper(
+                                label: 'D',
+                                valueMm: studio.margins.rightMm,
+                                onChanged: (v) {
+                                  studio.margins = studio.margins.copyWith(preset: PageMarginPreset.custom, rightMm: v);
+                                  onChanged();
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Checkbox(
+                            value: studio.showMarginGuides,
+                            visualDensity: VisualDensity.compact,
+                            onChanged: (v) {
+                              studio.showMarginGuides = v ?? false;
+                              onChanged();
+                            },
+                          ),
+                          const Expanded(
+                            child: Text(
+                              'Afficher les marges PDF',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          Checkbox(
+                            value: studio.magneticSnap,
+                            visualDensity: VisualDensity.compact,
+                            onChanged: (v) {
+                              studio.magneticSnap = v ?? true;
+                              onChanged();
+                            },
+                          ),
+                          const Expanded(
+                            child: Text(
+                              'Repères magnétiques (centre / marges)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: busy ? null : onOpenHeaderFooter,
+                        icon: const Icon(LucideIcons.panelTop, size: 15),
+                        label: Text(
+                          hasHeaderFooter ? 'Modifier en-tête / pied de page…' : 'En-tête et pied de page…',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                          minimumSize: const Size(0, 36),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  // ---------------------------------------------------------
+                  // 5. MODIFIER LA PAGE
                   // ---------------------------------------------------------
                   sectionCard(
                     title: 'Modifier la page (${currentPage + 1}/$pageCount)',
@@ -1644,6 +1835,45 @@ class _AddPageMenuButton extends StatelessWidget {
           padding: EdgeInsets.all(8),
           child: Icon(LucideIcons.filePlus2, size: 17),
         ),
+      ),
+    );
+  }
+}
+
+class _MarginMmStepper extends StatelessWidget {
+  const _MarginMmStepper({required this.label, required this.valueMm, required this.onChanged});
+  final String label;
+  final double valueMm;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DawalPalette.of(context);
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: palette.border),
+      ),
+      child: Row(
+        children: [
+          Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: palette.muted)),
+          const Spacer(),
+          InkWell(
+            onTap: () => onChanged((valueMm - 2.0).clamp(5.0, 60.0)),
+            child: const Padding(padding: EdgeInsets.all(2), child: Icon(LucideIcons.minus, size: 12)),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text('${valueMm.round()} mm', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+          ),
+          InkWell(
+            onTap: () => onChanged((valueMm + 2.0).clamp(5.0, 60.0)),
+            child: const Padding(padding: EdgeInsets.all(2), child: Icon(LucideIcons.plus, size: 12)),
+          ),
+        ],
       ),
     );
   }

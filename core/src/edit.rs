@@ -25,7 +25,7 @@ use hayro::kurbo::{Affine, Point, Rect, Vec2};
 use lopdf::{Document, IncrementalDocument, Object};
 
 use crate::annotate::{
-    DawalTextSpan, TextAlign, find_dawal_obj_spans, find_dawal_text_spans, page_rotation_deg,
+    DawalTextSpan, TextAlign, find_dawal_hf_spans, find_dawal_obj_spans, find_dawal_text_spans, page_rotation_deg,
     remove_op_range_from_page, replace_dawal_text_box,
 };
 use crate::error::{DawalError, Result};
@@ -290,7 +290,9 @@ fn active_dawal_spans(doc: &Document, page_id: lopdf::ObjectId, ops: &[lopdf::co
 }
 
 fn dawal_obj_ranges(ops: &[lopdf::content::Operation], page: usize) -> Vec<(usize, usize)> {
-    find_dawal_obj_spans(ops, page).into_iter().map(|(s, e, _)| (s, e)).collect()
+    let mut ranges: Vec<(usize, usize)> = find_dawal_obj_spans(ops, page).into_iter().map(|(s, e, _)| (s, e)).collect();
+    ranges.extend(find_dawal_hf_spans(ops).into_iter().map(|(s, e, _)| (s, e)));
+    ranges
 }
 
 fn op_inside_ranges(op_index: usize, ranges: &[(usize, usize)]) -> bool {

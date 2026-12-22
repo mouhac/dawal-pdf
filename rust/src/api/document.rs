@@ -470,7 +470,7 @@ pub struct ShapeSpecDto {
     pub opacity: f64,
 }
 
-/// Tableau complet à insérer sur une page.
+/// Tableau complet à insérer ou modifier sur une page.
 #[derive(Debug, Clone)]
 pub struct TableSpecDto {
     pub page: u32,
@@ -493,6 +493,128 @@ pub struct TableSpecDto {
     pub italic: bool,
     pub underline: bool,
     pub cell_padding: f64,
+}
+
+/// En-tête et pied de page normalisés (avec variables `{page}`, `{total}`, `{date}`).
+#[derive(Debug, Clone)]
+pub struct HeaderFooterSpecDto {
+    pub header_left: String,
+    pub header_center: String,
+    pub header_right: String,
+    pub footer_left: String,
+    pub footer_center: String,
+    pub footer_right: String,
+    pub font_family: String,
+    pub font_size: f64,
+    pub color: u32,
+    pub bold: bool,
+    pub italic: bool,
+    pub margin_top_pt: f64,
+    pub margin_bottom_pt: f64,
+    pub margin_x_pt: f64,
+    pub header_rule: bool,
+    pub footer_rule: bool,
+    pub skip_first_page: bool,
+    pub start_page_number: u32,
+    pub date_text: String,
+}
+
+fn table_spec_to_core(spec: TableSpecDto) -> dawal_core::TableSpec {
+    dawal_core::TableSpec {
+        page: spec.page as usize,
+        x: spec.x as f32,
+        y: spec.y as f32,
+        width: spec.width as f32,
+        rows: spec.rows,
+        col_weights: spec.col_weights.into_iter().map(|w| w as f32).collect(),
+        header_row: spec.header_row,
+        header_bg: spec.header_bg,
+        header_text_color: spec.header_text_color,
+        cell_bg: spec.cell_bg,
+        zebra_bg: spec.zebra_bg,
+        border_color: spec.border_color,
+        border_width: spec.border_width as f32,
+        font_family: spec.font_family,
+        font_size: spec.font_size as f32,
+        text_color: spec.text_color,
+        bold: spec.bold,
+        italic: spec.italic,
+        underline: spec.underline,
+        cell_padding: spec.cell_padding as f32,
+    }
+}
+
+fn table_spec_from_core(s: dawal_core::TableSpec) -> TableSpecDto {
+    TableSpecDto {
+        page: s.page as u32,
+        x: s.x as f64,
+        y: s.y as f64,
+        width: s.width as f64,
+        rows: s.rows,
+        col_weights: s.col_weights.into_iter().map(|w| w as f64).collect(),
+        header_row: s.header_row,
+        header_bg: s.header_bg,
+        header_text_color: s.header_text_color,
+        cell_bg: s.cell_bg,
+        zebra_bg: s.zebra_bg,
+        border_color: s.border_color,
+        border_width: s.border_width as f64,
+        font_family: s.font_family,
+        font_size: s.font_size as f64,
+        text_color: s.text_color,
+        bold: s.bold,
+        italic: s.italic,
+        underline: s.underline,
+        cell_padding: s.cell_padding as f64,
+    }
+}
+
+fn hf_to_core(spec: HeaderFooterSpecDto) -> dawal_core::HeaderFooterSpec {
+    dawal_core::HeaderFooterSpec {
+        header_left: spec.header_left,
+        header_center: spec.header_center,
+        header_right: spec.header_right,
+        footer_left: spec.footer_left,
+        footer_center: spec.footer_center,
+        footer_right: spec.footer_right,
+        font_family: spec.font_family,
+        font_size: spec.font_size as f32,
+        color: spec.color,
+        bold: spec.bold,
+        italic: spec.italic,
+        margin_top_pt: spec.margin_top_pt as f32,
+        margin_bottom_pt: spec.margin_bottom_pt as f32,
+        margin_x_pt: spec.margin_x_pt as f32,
+        header_rule: spec.header_rule,
+        footer_rule: spec.footer_rule,
+        skip_first_page: spec.skip_first_page,
+        start_page_number: spec.start_page_number,
+        date_text: spec.date_text,
+    }
+}
+
+fn hf_from_core(s: dawal_core::HeaderFooterSpec) -> HeaderFooterSpecDto {
+    HeaderFooterSpecDto {
+        header_left: s.header_left,
+        header_center: s.header_center,
+        header_right: s.header_right,
+        footer_left: s.footer_left,
+        footer_center: s.footer_center,
+        footer_right: s.footer_right,
+        font_family: s.font_family,
+        font_size: s.font_size as f64,
+        color: s.color,
+        bold: s.bold,
+        italic: s.italic,
+        margin_top_pt: s.margin_top_pt as f64,
+        margin_bottom_pt: s.margin_bottom_pt as f64,
+        margin_x_pt: s.margin_x_pt as f64,
+        header_rule: s.header_rule,
+        footer_rule: s.footer_rule,
+        skip_first_page: s.skip_first_page,
+        start_page_number: s.start_page_number,
+        date_text: s.date_text,
+    }
 }
 
 /// Document PDF ouvert. Côté Dart c'est un objet opaque : les octets restent en mémoire Rust.
@@ -872,29 +994,35 @@ impl DawalDocument {
 
     /// Insère un tableau mis en forme sur une page.
     pub fn add_table(&mut self, spec: TableSpecDto) -> anyhow::Result<()> {
-        let core_spec = dawal_core::TableSpec {
-            page: spec.page as usize,
-            x: spec.x as f32,
-            y: spec.y as f32,
-            width: spec.width as f32,
-            rows: spec.rows,
-            col_weights: spec.col_weights.into_iter().map(|w| w as f32).collect(),
-            header_row: spec.header_row,
-            header_bg: spec.header_bg,
-            header_text_color: spec.header_text_color,
-            cell_bg: spec.cell_bg,
-            zebra_bg: spec.zebra_bg,
-            border_color: spec.border_color,
-            border_width: spec.border_width as f32,
-            font_family: spec.font_family,
-            font_size: spec.font_size as f32,
-            text_color: spec.text_color,
-            bold: spec.bold,
-            italic: spec.italic,
-            underline: spec.underline,
-            cell_padding: spec.cell_padding as f32,
-        };
+        let core_spec = table_spec_to_core(spec);
         Ok(self.inner.add_table(&core_spec)?)
+    }
+
+    /// Lit la configuration complète d'un tableau existant sur une page pour le modifier en place.
+    pub fn table_spec(&self, page: u32, index: u32) -> anyhow::Result<TableSpecDto> {
+        Ok(table_spec_from_core(self.inner.table_spec(page as usize, index as usize)?))
+    }
+
+    /// Remplace en place un tableau existant sans créer de doublon.
+    pub fn replace_table(&mut self, page: u32, index: u32, spec: TableSpecDto) -> anyhow::Result<()> {
+        let core_spec = table_spec_to_core(spec);
+        Ok(self.inner.replace_table(page as usize, index as usize, &core_spec)?)
+    }
+
+    /// Lit l'en-tête / pied de page du document s'il existe.
+    pub fn header_footer(&self) -> anyhow::Result<Option<HeaderFooterSpecDto>> {
+        Ok(self.inner.header_footer()?.map(hf_from_core))
+    }
+
+    /// Applique ou met à jour l'en-tête et le pied de page sur le document.
+    pub fn set_header_footer(&mut self, spec: HeaderFooterSpecDto) -> anyhow::Result<()> {
+        let core_spec = hf_to_core(spec);
+        Ok(self.inner.set_header_footer(&core_spec)?)
+    }
+
+    /// Supprime l'en-tête et le pied de page du document.
+    pub fn remove_header_footer(&mut self) -> anyhow::Result<()> {
+        Ok(self.inner.remove_header_footer()?)
     }
 
     /// Liste les annotations graphiques et tableaux ajoutés dans l'éditeur sur la page `page`.

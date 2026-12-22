@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/theme.dart';
+import '../src/rust/api/document.dart';
 import 'studio_models.dart';
 
 /// Résultat du constructeur de tableau.
@@ -70,11 +71,14 @@ const _tablePresets = <_TablePreset>[
 ];
 
 /// Ouvre le constructeur interactif de tableau (lignes, colonnes, style, cellules éditables).
+/// Lorsque `isEditingExisting` vaut `true`, la fenêtre s'ouvre en mode « Modifier le tableau »
+/// avec un bouton principal « Appliquer les modifications » qui remplace le tableau en place.
 Future<TableBuilderResult?> showTableBuilderDialog(
   BuildContext context, {
   required List<String> fonts,
   TableDraft? initial,
   double maxPageWidthPt = 500.0,
+  bool isEditingExisting = false,
 }) {
   return showDialog<TableBuilderResult>(
     context: context,
@@ -82,6 +86,7 @@ Future<TableBuilderResult?> showTableBuilderDialog(
       fonts: fonts,
       initial: initial,
       maxPageWidthPt: maxPageWidthPt,
+      isEditingExisting: isEditingExisting,
     ),
   );
 }
@@ -91,11 +96,13 @@ class _TableBuilderDialog extends StatefulWidget {
     required this.fonts,
     required this.initial,
     required this.maxPageWidthPt,
+    required this.isEditingExisting,
   });
 
   final List<String> fonts;
   final TableDraft? initial;
   final double maxPageWidthPt;
+  final bool isEditingExisting;
 
   @override
   State<_TableBuilderDialog> createState() => _TableBuilderDialogState();
@@ -118,6 +125,13 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
   late bool _underline;
   late double _widthPt;
 
+  late List<double> _colWeights;
+  late int? _cellBg;
+  late double _cellPadding;
+
+  static const _tableFontSizes = <double>[8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0];
+  static const _tableBorderWidths = <double>[0.5, 0.75, 1.0, 1.5];
+
   @override
   void initState() {
     super.initState();
@@ -128,19 +142,29 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
     _headerText = init?.headerTextColor ?? _tablePresets.first.headerText;
     _zebraBg = init?.zebraBg ?? _tablePresets.first.zebraBg;
     _borderColor = init?.borderColor ?? _tablePresets.first.borderColor;
-    _borderWidth = init?.borderWidth ?? 0.75;
+    final rawBw = init?.borderWidth ?? 0.75;
+    _borderWidth = _tableBorderWidths.reduce((a, b) => (a - rawBw).abs() < (b - rawBw).abs() ? a : b);
     _textColor = init?.textColor ?? 0x111827;
     _fontFamily = init?.fontFamily ?? (widget.fonts.isNotEmpty ? widget.fonts.first : 'Arial');
-    _fontSize = init?.fontSize ?? 11.0;
+    final rawSize = init?.fontSize ?? 11.0;
+    _fontSize = _tableFontSizes.reduce((a, b) => (a - rawSize).abs() < (b - rawSize).abs() ? a : b);
     _bold = init?.bold ?? false;
     _italic = init?.italic ?? false;
     _underline = init?.underline ?? false;
+    _colWeights = init?.colWeights.toList() ?? const [];
+    _cellBg = init == null ? 0xFFFFFF : init.cellBg;
+    _cellPadding = init?.cellPadding ?? 6.0;
     final maxW = math.max(160.0, widget.maxPageWidthPt);
     _widthPt = (init?.widthPt ?? (maxW * 0.84)).clamp(160.0, maxW);
 
     if (init != null && init.rows.isNotEmpty) {
+      final maxCols = init.rows.fold<int>(1, (acc, r) => math.max(acc, r.length));
       _grid = [
-        for (final row in init.rows) [for (final cell in row) TextEditingController(text: cell)],
+        for (final row in init.rows)
+          [
+            for (var c = 0; c < maxCols; c++)
+              TextEditingController(text: c < row.length ? row[c] : ''),
+          ],
       ];
     } else {
       _grid = [
@@ -220,10 +244,11 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
         rows: [
           for (final row in _grid) [for (final c in row) c.text],
         ],
+        colWeights: _colWeights.length == _cols ? _colWeights : const [],
         headerRow: _headerRow,
         headerBg: _headerBg,
         headerTextColor: _headerText,
-        cellBg: 0xFFFFFF,
+        cellBg: _cellBg,
         zebraBg: _zebra ? _zebraBg : null,
         borderColor: _borderColor,
         borderWidth: _borderWidth,
@@ -233,7 +258,7 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
         bold: _bold,
         italic: _italic,
         underline: _underline,
-        cellPadding: 6.0,
+        cellPadding: _cellPadding,
         widthPt: _widthPt,
       );
 
@@ -254,12 +279,12 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                 children: [
                   const Icon(LucideIcons.table2, color: DawalColors.brand, size: 22),
                   const SizedBox(width: 10),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Créer et insérer un tableau',
+                      widget.isEditingExisting ? 'Modifier le tableau existant' : 'Créer un nouveau tableau',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                      style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -348,7 +373,7 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                       isDense: true,
                       underline: const SizedBox.shrink(),
                       items: [
-                        for (final s in const [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0])
+                        for (final s in _tableFontSizes)
                           DropdownMenuItem(value: s, child: Text('${s.toInt()} pt')),
                       ],
                       onChanged: (v) {
@@ -362,6 +387,7 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                       items: const [
                         DropdownMenuItem(value: 0.5, child: Text('Bord 0,5 pt', style: TextStyle(fontSize: 12.5))),
                         DropdownMenuItem(value: 0.75, child: Text('Bord 0,75 pt', style: TextStyle(fontSize: 12.5))),
+                        DropdownMenuItem(value: 1.0, child: Text('Bord 1,0 pt', style: TextStyle(fontSize: 12.5))),
                         DropdownMenuItem(value: 1.5, child: Text('Bord 1,5 pt', style: TextStyle(fontSize: 12.5))),
                       ],
                       onChanged: (v) {
@@ -522,15 +548,17 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                     onPressed: () => Navigator.pop(context),
                     child: const Text('Annuler'),
                   ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: () => Navigator.pop(
-                      context,
-                      TableBuilderResult(draft: _buildDraft(), placeInteractive: true),
+                  if (!widget.isEditingExisting) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(
+                        context,
+                        TableBuilderResult(draft: _buildDraft(), placeInteractive: true),
+                      ),
+                      icon: const Icon(LucideIcons.mousePointerClick, size: 17),
+                      label: const Text('Placer à la souris'),
                     ),
-                    icon: const Icon(LucideIcons.mousePointerClick, size: 17),
-                    label: const Text('Placer à la souris'),
-                  ),
+                  ],
                   const SizedBox(width: 8),
                   FilledButton.icon(
                     onPressed: () => Navigator.pop(
@@ -538,7 +566,7 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                       TableBuilderResult(draft: _buildDraft(), placeInteractive: false),
                     ),
                     icon: const Icon(LucideIcons.check, size: 17),
-                    label: const Text('Insérer sur la page'),
+                    label: Text(widget.isEditingExisting ? 'Appliquer les modifications' : 'Insérer sur la page'),
                   ),
                 ],
               ),
@@ -1224,4 +1252,552 @@ class _NormalizedSignaturePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _NormalizedSignaturePainter old) => old.sig != sig;
+}
+
+// ===========================================================================
+// En-têtes et pieds de page normalisés (normes PDF)
+// ===========================================================================
+
+/// Action renvoyée par le dialogue d'en-têtes et pieds de page.
+sealed class HeaderFooterDialogResult {
+  const HeaderFooterDialogResult();
+}
+
+class ApplyHeaderFooter extends HeaderFooterDialogResult {
+  const ApplyHeaderFooter(this.spec);
+  final HeaderFooterSpecDto spec;
+}
+
+class RemoveHeaderFooter extends HeaderFooterDialogResult {
+  const RemoveHeaderFooter();
+}
+
+/// Ouvre l'éditeur d'en-têtes et pieds de page (avec aperçu visuel et variables dynamiques).
+Future<HeaderFooterDialogResult?> showHeaderFooterDialog(
+  BuildContext context, {
+  required List<String> fonts,
+  required PageMarginSettings margins,
+  required int pageCount,
+  HeaderFooterSpecDto? initial,
+}) {
+  return showDialog<HeaderFooterDialogResult>(
+    context: context,
+    builder: (_) => _HeaderFooterDialog(
+      fonts: fonts,
+      margins: margins,
+      pageCount: pageCount,
+      initial: initial,
+    ),
+  );
+}
+
+class _HeaderFooterDialog extends StatefulWidget {
+  const _HeaderFooterDialog({
+    required this.fonts,
+    required this.margins,
+    required this.pageCount,
+    required this.initial,
+  });
+
+  final List<String> fonts;
+  final PageMarginSettings margins;
+  final int pageCount;
+  final HeaderFooterSpecDto? initial;
+
+  @override
+  State<_HeaderFooterDialog> createState() => _HeaderFooterDialogState();
+}
+
+class _HeaderFooterDialogState extends State<_HeaderFooterDialog> {
+  late final TextEditingController _hLeft;
+  late final TextEditingController _hCenter;
+  late final TextEditingController _hRight;
+  late final TextEditingController _fLeft;
+  late final TextEditingController _fCenter;
+  late final TextEditingController _fRight;
+  late TextEditingController _activeCtrl;
+
+  late String _fontFamily;
+  late double _fontSize;
+  late int _color;
+  late bool _bold;
+  late bool _italic;
+  late bool _headerRule;
+  late bool _footerRule;
+  late bool _skipFirstPage;
+  late int _startPageNumber;
+  late String _dateText;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    final today = '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
+    final init = widget.initial;
+
+    _hLeft = TextEditingController(text: init?.headerLeft ?? '');
+    _hCenter = TextEditingController(text: init?.headerCenter ?? '');
+    _hRight = TextEditingController(text: init?.headerRight ?? '');
+    _fLeft = TextEditingController(text: init?.footerLeft ?? '');
+    _fCenter = TextEditingController(text: init?.footerCenter ?? (init == null ? 'Page {page} / {total}' : ''));
+    _fRight = TextEditingController(text: init?.footerRight ?? '');
+    _activeCtrl = _fCenter;
+
+    for (final c in [_hLeft, _hCenter, _hRight, _fLeft, _fCenter, _fRight]) {
+      c.addListener(_onTextChanged);
+    }
+
+    _fontFamily = init?.fontFamily ?? (widget.fonts.isNotEmpty ? widget.fonts.first : 'Arial');
+    _fontSize = (init?.fontSize ?? 9.5).clamp(6.0, 24.0);
+    _color = init?.color ?? 0x475569;
+    _bold = init?.bold ?? false;
+    _italic = init?.italic ?? false;
+    _headerRule = init?.headerRule ?? false;
+    _footerRule = init?.footerRule ?? true;
+    _skipFirstPage = init?.skipFirstPage ?? false;
+    _startPageNumber = math.max(1, init?.startPageNumber ?? 1);
+    _dateText = (init?.dateText.isNotEmpty ?? false) ? init!.dateText : today;
+  }
+
+  void _onTextChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_hLeft, _hCenter, _hRight, _fLeft, _fCenter, _fRight]) {
+      c.removeListener(_onTextChanged);
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _insertToken(String token) {
+    final c = _activeCtrl;
+    final sel = c.selection;
+    final start = sel.isValid ? sel.start : c.text.length;
+    final end = sel.isValid ? sel.end : c.text.length;
+    final next = c.text.replaceRange(start, end, token);
+    c.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: start + token.length),
+    );
+  }
+
+  String _preview(String raw) => raw
+      .replaceAll('{page}', '$_startPageNumber')
+      .replaceAll('{total}', '${widget.pageCount}')
+      .replaceAll('{date}', _dateText);
+
+  HeaderFooterSpecDto _buildSpec() => HeaderFooterSpecDto(
+        headerLeft: _hLeft.text,
+        headerCenter: _hCenter.text,
+        headerRight: _hRight.text,
+        footerLeft: _fLeft.text,
+        footerCenter: _fCenter.text,
+        footerRight: _fRight.text,
+        fontFamily: _fontFamily,
+        fontSize: _fontSize,
+        color: _color,
+        bold: _bold,
+        italic: _italic,
+        marginTopPt: widget.margins.topPt,
+        marginBottomPt: widget.margins.bottomPt,
+        marginXPt: math.max(widget.margins.leftPt, widget.margins.rightPt),
+        headerRule: _headerRule,
+        footerRule: _footerRule,
+        skipFirstPage: _skipFirstPage,
+        startPageNumber: _startPageNumber,
+        dateText: _dateText,
+      );
+
+  bool get _hasAnyContent =>
+      _hLeft.text.trim().isNotEmpty ||
+      _hCenter.text.trim().isNotEmpty ||
+      _hRight.text.trim().isNotEmpty ||
+      _fLeft.text.trim().isNotEmpty ||
+      _fCenter.text.trim().isNotEmpty ||
+      _fRight.text.trim().isNotEmpty ||
+      _headerRule ||
+      _footerRule;
+
+  Widget _slotField(String hint, TextEditingController ctrl) {
+    return Expanded(
+      child: Focus(
+        onFocusChange: (focused) {
+          if (focused) _activeCtrl = ctrl;
+        },
+        child: TextField(
+          controller: ctrl,
+          onTap: () => _activeCtrl = ctrl,
+          style: const TextStyle(fontSize: 12.5),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: hint,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(7)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DawalPalette.of(context);
+    final fontOptions = widget.fonts.contains(_fontFamily) ? widget.fonts : [_fontFamily, ...widget.fonts];
+    const sizeChoices = [8.0, 9.0, 9.5, 10.0, 11.0, 12.0, 14.0];
+    final activeSize = sizeChoices.reduce((a, b) => (a - _fontSize).abs() < (b - _fontSize).abs() ? a : b);
+
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 740, maxHeight: 670),
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(LucideIcons.panelTop, color: DawalColors.brand, size: 22),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'En-tête et pied de page',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 18.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(LucideIcons.x)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Variables rapides à insérer dans le champ actif
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text('Insérer dans le champ actif :', style: TextStyle(fontSize: 12, color: palette.muted)),
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: const Text('{page}  Numéro de page', style: TextStyle(fontSize: 12)),
+                            onPressed: () => _insertToken('{page}'),
+                          ),
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: const Text('{total}  Total pages', style: TextStyle(fontSize: 12)),
+                            onPressed: () => _insertToken('{total}'),
+                          ),
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text('{date}  ($_dateText)', style: const TextStyle(fontSize: 12)),
+                            onPressed: () => _insertToken('{date}'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Text('En-tête (haut de page)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: palette.muted)),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          _slotField('Gauche (ex. Titre…)', _hLeft),
+                          const SizedBox(width: 8),
+                          _slotField('Centre', _hCenter),
+                          const SizedBox(width: 8),
+                          _slotField('Droite (ex. {date})', _hRight),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Text('Pied de page (bas de page)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: palette.muted)),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          _slotField('Gauche (ex. Confidentiel)', _fLeft),
+                          const SizedBox(width: 8),
+                          _slotField('Centre (ex. Page {page} / {total})', _fCenter),
+                          const SizedBox(width: 8),
+                          _slotField('Droite', _fRight),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      // Style typographique et options normalisées
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: palette.surfaceHigh,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: palette.border),
+                        ),
+                        child: Wrap(
+                          spacing: 14,
+                          runSpacing: 10,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            DropdownButton<String>(
+                              value: _fontFamily,
+                              isDense: true,
+                              underline: const SizedBox.shrink(),
+                              items: [
+                                for (final f in fontOptions)
+                                  DropdownMenuItem(value: f, child: Text(f, style: const TextStyle(fontSize: 13))),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) setState(() => _fontFamily = v);
+                              },
+                            ),
+                            DropdownButton<double>(
+                              value: activeSize,
+                              isDense: true,
+                              underline: const SizedBox.shrink(),
+                              items: [
+                                for (final s in sizeChoices)
+                                  DropdownMenuItem(
+                                    value: s,
+                                    child: Text(
+                                      s % 1 == 0 ? '${s.toInt()} pt' : '${s.toStringAsFixed(1).replaceAll('.', ',')} pt',
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) setState(() => _fontSize = v);
+                              },
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _MiniToggle(
+                                  tooltip: 'Gras',
+                                  active: _bold,
+                                  onTap: () => setState(() => _bold = !_bold),
+                                  child: const Text('B', style: TextStyle(fontWeight: FontWeight.w800)),
+                                ),
+                                const SizedBox(width: 4),
+                                _MiniToggle(
+                                  tooltip: 'Italique',
+                                  active: _italic,
+                                  onTap: () => setState(() => _italic = !_italic),
+                                  child: const Text('I', style: TextStyle(fontStyle: FontStyle.italic, fontWeight: FontWeight.w600)),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (final c in const [0x111827, 0x475569, 0x1E3A8A, 0x0F766E, 0x991B1B])
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 5),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(11),
+                                      onTap: () => setState(() => _color = c),
+                                      child: Container(
+                                        width: 20,
+                                        height: 20,
+                                        decoration: BoxDecoration(
+                                          color: Color(0xFF000000 | c),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: c == _color ? DawalColors.brand : palette.border,
+                                            width: c == _color ? 2.5 : 1,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            FilterChip(
+                              label: const Text('Filet en-tête'),
+                              selected: _headerRule,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (v) => setState(() => _headerRule = v),
+                            ),
+                            FilterChip(
+                              label: const Text('Filet pied de page'),
+                              selected: _footerRule,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (v) => setState(() => _footerRule = v),
+                            ),
+                            FilterChip(
+                              label: const Text('Masquer sur page 1'),
+                              selected: _skipFirstPage,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (v) => setState(() => _skipFirstPage = v),
+                            ),
+                            _StepperChip(
+                              label: 'Début',
+                              value: _startPageNumber,
+                              onMinus: () => setState(() => _startPageNumber = math.max(1, _startPageNumber - 1)),
+                              onPlus: () => setState(() => _startPageNumber = math.min(999, _startPageNumber + 1)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      // Aperçu miniature en direct d'une page A4
+                      Container(
+                        height: 148,
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: palette.border),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _preview(_hLeft.text),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: _fontFamily,
+                                      fontSize: (_fontSize + 1).clamp(9.0, 14.0),
+                                      fontWeight: _bold ? FontWeight.w700 : FontWeight.w400,
+                                      fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
+                                      color: Color(0xFF000000 | _color),
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    _preview(_hCenter.text),
+                                    textAlign: TextAlign.center,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: _fontFamily,
+                                      fontSize: (_fontSize + 1).clamp(9.0, 14.0),
+                                      fontWeight: _bold ? FontWeight.w700 : FontWeight.w400,
+                                      fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
+                                      color: Color(0xFF000000 | _color),
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    _preview(_hRight.text),
+                                    textAlign: TextAlign.right,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: _fontFamily,
+                                      fontSize: (_fontSize + 1).clamp(9.0, 14.0),
+                                      fontWeight: _bold ? FontWeight.w700 : FontWeight.w400,
+                                      fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
+                                      color: Color(0xFF000000 | _color),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (_headerRule)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Divider(height: 1, color: Color(0xFF000000 | _color).withValues(alpha: 0.45)),
+                              ),
+                            Expanded(
+                              child: Center(
+                                child: Text(
+                                  'Zone utile du document · Marges ${widget.margins.label}',
+                                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
+                                ),
+                              ),
+                            ),
+                            if (_footerRule)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Divider(height: 1, color: Color(0xFF000000 | _color).withValues(alpha: 0.45)),
+                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _preview(_fLeft.text),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: _fontFamily,
+                                      fontSize: (_fontSize + 1).clamp(9.0, 14.0),
+                                      fontWeight: _bold ? FontWeight.w700 : FontWeight.w400,
+                                      fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
+                                      color: Color(0xFF000000 | _color),
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    _preview(_fCenter.text),
+                                    textAlign: TextAlign.center,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: _fontFamily,
+                                      fontSize: (_fontSize + 1).clamp(9.0, 14.0),
+                                      fontWeight: _bold ? FontWeight.w700 : FontWeight.w400,
+                                      fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
+                                      color: Color(0xFF000000 | _color),
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    _preview(_fRight.text),
+                                    textAlign: TextAlign.right,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: _fontFamily,
+                                      fontSize: (_fontSize + 1).clamp(9.0, 14.0),
+                                      fontWeight: _bold ? FontWeight.w700 : FontWeight.w400,
+                                      fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
+                                      color: Color(0xFF000000 | _color),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  if (widget.initial != null)
+                    TextButton.icon(
+                      onPressed: () => Navigator.pop(context, const RemoveHeaderFooter()),
+                      icon: const Icon(LucideIcons.trash2, size: 16, color: DawalColors.brand),
+                      label: const Text('Supprimer', style: TextStyle(color: DawalColors.brand)),
+                    ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Annuler'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: (!_hasAnyContent && widget.initial == null)
+                        ? null
+                        : () => Navigator.pop(
+                              context,
+                              _hasAnyContent ? ApplyHeaderFooter(_buildSpec()) : const RemoveHeaderFooter(),
+                            ),
+                    icon: const Icon(LucideIcons.check, size: 17),
+                    label: Text(_hasAnyContent ? 'Appliquer au document' : 'Supprimer'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

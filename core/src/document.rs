@@ -470,6 +470,43 @@ impl PdfDocument {
         self.commit(bytes, "Supprimer l'annotation")
     }
 
+    /// Lit la structure complète d'un tableau (`/DawalObj` de type `"table"`) pour le modifier en place.
+    pub fn table_spec(&self, page: usize, index: usize) -> Result<crate::annotate::TableSpec> {
+        crate::annotate::get_table_spec(&self.data, page, index)
+    }
+
+    /// Remplace en place un tableau existant (`index`) sans créer de doublon.
+    pub fn replace_table(&mut self, page: usize, index: usize, spec: &crate::annotate::TableSpec) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::replace_table(&self.data, page, index, spec)?;
+        self.commit(bytes, "Modifier le tableau")
+    }
+
+    /// Lit la configuration d'en-tête et pied de page du document si elle a été définie par Dawal.
+    pub fn header_footer(&self) -> Result<Option<crate::annotate::HeaderFooterSpec>> {
+        crate::annotate::get_header_footer(&self.data)
+    }
+
+    /// Applique ou met à jour l'en-tête et le pied de page sur le document.
+    pub fn set_header_footer(&mut self, spec: &crate::annotate::HeaderFooterSpec) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::set_header_footer(&self.data, spec)?;
+        if bytes.as_slice() == self.data.as_slice() {
+            return Ok(());
+        }
+        self.commit(bytes, "En-tête et pied de page")
+    }
+
+    /// Supprime l'en-tête et le pied de page définis par Dawal sur toutes les pages.
+    pub fn remove_header_footer(&mut self) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::remove_header_footer(&self.data)?;
+        if bytes.as_slice() == self.data.as_slice() {
+            return Ok(());
+        }
+        self.commit(bytes, "Supprimer l'en-tête / pied de page")
+    }
+
     /// Insère une image ou signature image sur une page.
     pub fn add_image(&mut self, page: usize, rect: crate::text::TextRect, image_bytes: &[u8]) -> Result<()> {
         self.check_modify()?;

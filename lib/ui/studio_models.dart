@@ -165,6 +165,99 @@ class SavedSignature {
   }
 }
 
+/// Facteur de conversion millimètres → points PDF (1 pouce = 25,4 mm = 72 pt).
+const double mmToPt = 72.0 / 25.4;
+
+/// Norme de marges PDF prédéfinie (ou personnalisée).
+enum PageMarginPreset {
+  /// Standard ISO / PDF : 20 mm sur les 4 côtés.
+  standard,
+
+  /// Normale (style Word) : 25 mm sur les 4 côtés.
+  wordNormal,
+
+  /// Étroite : 12,7 mm (0,5 pouce) sur les 4 côtés.
+  narrow,
+
+  /// Large : 30 mm sur les 4 côtés.
+  wide,
+
+  /// Réglage personnalisé par côté (en mm).
+  custom,
+}
+
+/// Délimitations (marges) d'une page PDF exprimées en millimètres.
+class PageMarginSettings {
+  const PageMarginSettings({
+    required this.preset,
+    required this.topMm,
+    required this.bottomMm,
+    required this.leftMm,
+    required this.rightMm,
+  });
+
+  factory PageMarginSettings.standard() =>
+      const PageMarginSettings(preset: PageMarginPreset.standard, topMm: 20, bottomMm: 20, leftMm: 20, rightMm: 20);
+
+  factory PageMarginSettings.fromPreset(PageMarginPreset preset) => switch (preset) {
+        PageMarginPreset.standard => PageMarginSettings.standard(),
+        PageMarginPreset.wordNormal =>
+          const PageMarginSettings(preset: PageMarginPreset.wordNormal, topMm: 25, bottomMm: 25, leftMm: 25, rightMm: 25),
+        PageMarginPreset.narrow =>
+          const PageMarginSettings(preset: PageMarginPreset.narrow, topMm: 12.7, bottomMm: 12.7, leftMm: 12.7, rightMm: 12.7),
+        PageMarginPreset.wide =>
+          const PageMarginSettings(preset: PageMarginPreset.wide, topMm: 30, bottomMm: 30, leftMm: 30, rightMm: 30),
+        PageMarginPreset.custom =>
+          const PageMarginSettings(preset: PageMarginPreset.custom, topMm: 20, bottomMm: 20, leftMm: 20, rightMm: 20),
+      };
+
+  final PageMarginPreset preset;
+  final double topMm;
+  final double bottomMm;
+  final double leftMm;
+  final double rightMm;
+
+  double get topPt => topMm * mmToPt;
+  double get bottomPt => bottomMm * mmToPt;
+  double get leftPt => leftMm * mmToPt;
+  double get rightPt => rightMm * mmToPt;
+
+  String get label => switch (preset) {
+        PageMarginPreset.standard => 'Standard (20 mm)',
+        PageMarginPreset.wordNormal => 'Normale (25 mm)',
+        PageMarginPreset.narrow => 'Étroite (12,7 mm)',
+        PageMarginPreset.wide => 'Large (30 mm)',
+        PageMarginPreset.custom => 'Personnalisée',
+      };
+
+  PageMarginSettings copyWith({
+    PageMarginPreset? preset,
+    double? topMm,
+    double? bottomMm,
+    double? leftMm,
+    double? rightMm,
+  }) =>
+      PageMarginSettings(
+        preset: preset ?? this.preset,
+        topMm: (topMm ?? this.topMm).clamp(5.0, 60.0),
+        bottomMm: (bottomMm ?? this.bottomMm).clamp(5.0, 60.0),
+        leftMm: (leftMm ?? this.leftMm).clamp(5.0, 60.0),
+        rightMm: (rightMm ?? this.rightMm).clamp(5.0, 60.0),
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is PageMarginSettings &&
+      other.preset == preset &&
+      other.topMm == topMm &&
+      other.bottomMm == bottomMm &&
+      other.leftMm == leftMm &&
+      other.rightMm == rightMm;
+
+  @override
+  int get hashCode => Object.hash(preset, topMm, bottomMm, leftMm, rightMm);
+}
+
 /// Configuration d'un tableau prêt à être inséré sur la page.
 class TableDraft {
   const TableDraft({
@@ -207,6 +300,26 @@ class TableDraft {
 
   int get rowCount => rows.length;
   int get colCount => rows.isEmpty ? 0 : rows.first.length;
+
+  factory TableDraft.fromSpec(TableSpecDto s) => TableDraft(
+        rows: [for (final r in s.rows) List<String>.from(r)],
+        colWeights: s.colWeights.toList(),
+        headerRow: s.headerRow,
+        headerBg: s.headerBg,
+        headerTextColor: s.headerTextColor,
+        cellBg: s.cellBg,
+        zebraBg: s.zebraBg,
+        borderColor: s.borderColor,
+        borderWidth: s.borderWidth,
+        fontFamily: s.fontFamily,
+        fontSize: s.fontSize,
+        textColor: s.textColor,
+        bold: s.bold,
+        italic: s.italic,
+        underline: s.underline,
+        cellPadding: s.cellPadding,
+        widthPt: s.width,
+      );
 
   TableSpecDto toSpec({required int page, required double x, required double y, double? width}) {
     return TableSpecDto(
@@ -265,6 +378,11 @@ class StudioState {
   static const fontSizeChoices = <double>[6, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72];
   static const lineSpacingChoices = <double>[1.0, 1.15, 1.32, 1.5, 1.8, 2.0, 2.5];
   static const charSpacingChoices = <double>[-0.5, 0.0, 0.5, 1.0, 2.0, 4.0];
+
+  // Normes de page : marges, repères visuels et aimantation magnétique
+  PageMarginSettings margins = PageMarginSettings.standard();
+  bool showMarginGuides = false;
+  bool magneticSnap = true;
 
   // Tableau, signature et image prêts à poser
   TableDraft? pendingTable;

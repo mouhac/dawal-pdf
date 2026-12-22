@@ -22,6 +22,7 @@ import 'links_layer.dart';
 import 'ocr_banner.dart';
 import 'security_dialogs.dart';
 import 'page_cache.dart';
+import 'page_guides_layer.dart';
 import 'search_panel.dart';
 import 'studio_dialogs.dart';
 import 'studio_layer.dart';
@@ -105,6 +106,19 @@ class _ViewerPageState extends State<ViewerPage> {
   TextBlockDto? _selectedTextBlock;
   int? _imageSelectedOnPage;
   (int, int)? _selectedAnnotation;
+  HeaderFooterSpecDto? _headerFooter;
+  (int, List<SmartGuideLine>)? _activeSmartGuides;
+
+  PageAnnotationDto? get _selectedAnnotationObj {
+    final sel = _selectedAnnotation;
+    if (sel == null) return null;
+    final list = _annotationsByPage[sel.$1];
+    if (list == null) return null;
+    for (final a in list) {
+      if (a.index == sel.$2) return a;
+    }
+    return null;
+  }
 
   /// Vrai lorsqu'une opération de mutation/enregistrement est déjà en cours.
   bool get _anyBusy => _studioBusy || _historyBusy || _replacing || _ocrRunning || _saving;
@@ -141,6 +155,9 @@ class _ViewerPageState extends State<ViewerPage> {
     if (widget.startInEditMode) {
       _editMode = true;
       _studio.tool = StudioTool.addText;
+      if (widget.path == null) {
+        _studio.showMarginGuides = true;
+      }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => _open(widget.path));
   }
@@ -238,6 +255,7 @@ class _ViewerPageState extends State<ViewerPage> {
       if (path != null) _refreshScannedPages(loaded);
       _backStack.clear();
       _loadLinks(loaded, withOutline: true);
+      _loadHeaderFooter(loaded);
       if (_editMode) {
         _loadImages(loaded);
         _loadAnnotations(loaded);
@@ -650,6 +668,7 @@ class _ViewerPageState extends State<ViewerPage> {
       _selectedTextBlock = null;
       _imageSelectedOnPage = null;
       _selectedAnnotation = null;
+      _activeSmartGuides = null;
     });
     AppScope.read(context).setTabModified(widget.tabId, doc.isModified);
     // Restaure le focus du lecteur pour que Ctrl+Z / Ctrl+Y fonctionnent immédiatement
@@ -662,6 +681,7 @@ class _ViewerPageState extends State<ViewerPage> {
       _search.run(keepIndex: keepIndex);
     }
     _loadLinks(doc, withOutline: newSizes.length != oldCount);
+    _loadHeaderFooter(doc);
     if (_editMode) {
       _loadImages(doc);
       _loadAnnotations(doc);
@@ -790,13 +810,49 @@ class _ViewerPageState extends State<ViewerPage> {
         successMessage: 'Tableau inséré sur la page ${spec.page + 1}.',
       );
 
-  Future<void> _openTableBuilder() async {
+  Future<void> _loadHeaderFooter(DawalDocument doc) async {
+    try {
+      final hf = await doc.headerFooter();
+      if (mounted && identical(doc, _doc)) setState(() => _headerFooter = hf);
+    } catch (_) {}
+  }
+
+  Future<void> _openHeaderFooterDialog() async {
+    final doc = _doc;
+    if (doc == null || _anyBusy) return;
+    final res = await showHeaderFooterDialog(
+      context,
+      fonts: _fonts,
+      margins: _studio.margins,
+      pageCount: _sizes.length,
+      initial: _headerFooter,
+    );
+    if (res == null || !mounted) return;
+    switch (res) {
+      case ApplyHeaderFooter(:final spec):
+        await _runStudioOp(
+          (d) => d.setHeaderFooter(spec: spec),
+          successMessage: 'En-tête et pied de page appliqués au document.',
+        );
+      case RemoveHeaderFooter():
+        await _runStudioOp(
+          (d) => d.removeHeaderFooter(),
+          successMessage: 'En-tête et pied de page supprimés.',
+        );
+    }
+  }
+
+  Future<void> _openNewTableBuilder() async {
     final pageW = _sizes.isNotEmpty ? _sizes[_currentPage.clamp(0, _sizes.length - 1)].width : 595.0;
+    final marginLeft = _studio.margins.leftPt;
+    final marginRight = _studio.margins.rightPt;
+    final usableW = math.max(160.0, pageW - marginLeft - marginRight);
     final res = await showTableBuilderDialog(
       context,
       fonts: _fonts,
-      initial: _studio.pendingTable,
-      maxPageWidthPt: math.max(200.0, pageW - 40.0),
+      initial: null,
+      maxPageWidthPt: usableW,
+      isEditingExisting: false,
     );
     if (res == null || !mounted) return;
     setState(() => _studio.pendingTable = res.draft);
@@ -804,9 +860,59 @@ class _ViewerPageState extends State<ViewerPage> {
       setState(() => _studio.tool = StudioTool.table);
       showInfo(context, 'Cliquez ou glissez sur la page pour placer le tableau.');
     } else {
-      final x = math.max(24.0, (pageW - res.draft.widthPt) / 2);
-      await _addTable(res.draft.toSpec(page: _currentPage, x: x, y: 120.0));
+      final x = marginLeft + math.max(0.0, (usableW - res.draft.widthPt) / 2);
+      final y = math.max(_studio.margins.topPt + 12.0, 96.0);
+      await _addTable(res.draft.toSpec(page: _currentPage, x: x, y: y));
     }
+  }
+
+  Future<void> _editTableAnnotation(PageAnnotationDto annot) async {
+    final doc = _doc;
+    if (doc == null || _anyBusy) return;
+    TableSpecDto existing;
+    try {
+      existing = await doc.tableSpec(page: annot.page, index: annot.index);
+    } catch (e) {
+      if (mounted) showError(context, e);
+      return;
+    }
+    if (!mounted) return;
+    final pageSize = _sizes.isNotEmpty
+        ? _sizes[annot.page.clamp(0, _sizes.length - 1)]
+        : const PageSizeDto(width: 595.0, height: 842.0);
+    final res = await showTableBuilderDialog(
+      context,
+      fonts: _fonts,
+      initial: TableDraft.fromSpec(existing),
+      maxPageWidthPt: math.max(200.0, pageSize.width - 24.0),
+      isEditingExisting: true,
+    );
+    if (res == null || !mounted) return;
+    final clampedW = res.draft.widthPt
+        .clamp(48.0, math.max(48.0, pageSize.width - 16.0))
+        .toDouble();
+    final clampedX = existing.x
+        .clamp(8.0, math.max(8.0, pageSize.width - clampedW - 8.0))
+        .toDouble();
+    final clampedY = existing.y
+        .clamp(8.0, math.max(8.0, pageSize.height - 24.0))
+        .toDouble();
+    final updatedSpec = res.draft.toSpec(
+      page: annot.page,
+      x: clampedX,
+      y: clampedY,
+      width: clampedW,
+    );
+    await _runStudioOp(
+      (d) => d.replaceTable(page: annot.page, index: annot.index, spec: updatedSpec),
+      successMessage: 'Tableau mis à jour sur la page ${annot.page + 1}.',
+    );
+  }
+
+  Future<void> _editSelectedTable() async {
+    final a = _selectedAnnotationObj;
+    if (a == null || a.kind != 'table') return;
+    await _editTableAnnotation(a);
   }
 
   Future<void> _openSignatureStudio() async {
@@ -1207,7 +1313,10 @@ class _ViewerPageState extends State<ViewerPage> {
   }
 
   void _toggleEditMode() {
-    setState(() => _editMode = !_editMode);
+    setState(() {
+      _editMode = !_editMode;
+      _activeSmartGuides = null;
+    });
     final doc = _doc;
     if (_editMode && doc != null) {
       _loadImages(doc);
@@ -1453,26 +1562,43 @@ class _ViewerPageState extends State<ViewerPage> {
       required bool active,
       required VoidCallback onTap,
     }) {
+      final fg = active ? Theme.of(context).colorScheme.onSurface : palette.muted;
+      final bg = active ? palette.surfaceHigh : Colors.transparent;
+      final borderSide = active ? BorderSide(color: palette.border) : BorderSide.none;
+      final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(6), side: borderSide);
       if (compact) {
-        return IconButton(
-          tooltip: tooltip,
-          onPressed: onTap,
-          icon: Icon(icon, size: 19),
-          style: IconButton.styleFrom(
-            foregroundColor: active ? DawalColors.brand : Theme.of(context).colorScheme.onSurface,
-            backgroundColor: active ? DawalColors.brand.withValues(alpha: 0.14) : null,
+        return Tooltip(
+          message: tooltip,
+          child: SizedBox(
+            height: 32,
+            width: 34,
+            child: TextButton(
+              onPressed: onTap,
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                foregroundColor: fg,
+                backgroundColor: bg,
+                shape: shape,
+              ),
+              child: Icon(icon, size: 17),
+            ),
           ),
         );
       }
       return Tooltip(
         message: tooltip,
-        child: TextButton.icon(
-          onPressed: onTap,
-          icon: Icon(icon, size: 19),
-          label: Text(label),
-          style: TextButton.styleFrom(
-            foregroundColor: active ? DawalColors.brand : Theme.of(context).colorScheme.onSurface,
-            backgroundColor: active ? DawalColors.brand.withValues(alpha: 0.14) : null,
+        child: SizedBox(
+          height: 32,
+          child: TextButton.icon(
+            onPressed: onTap,
+            icon: Icon(icon, size: 16),
+            label: Text(label, style: TextStyle(fontSize: 13, fontWeight: active ? FontWeight.w600 : FontWeight.w500)),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              foregroundColor: fg,
+              backgroundColor: bg,
+              shape: shape,
+            ),
           ),
         ),
       );
@@ -1601,26 +1727,43 @@ class _ViewerPageState extends State<ViewerPage> {
                     children: [
                       const SizedBox(width: 12),
                       if (_modified) ...[
-                        const _StatusPill(
-                          icon: LucideIcons.circle,
-                          label: 'Modifié',
-                          color: Color(0xFFE08A12),
-                          tooltip: 'Modifications non enregistrées',
-                          dot: true,
+                        Tooltip(
+                          message: 'Ce document contient des modifications non enregistrées (Ctrl+S)',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(color: palette.muted, shape: BoxShape.circle),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                'Non enregistré',
+                                style: TextStyle(fontSize: 12, color: palette.muted, fontWeight: FontWeight.w500),
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(width: 8),
-                        FilledButton.icon(
-                          onPressed: _saving ? null : _save,
-                          icon: _saving
-                              ? const SizedBox.square(
-                                  dimension: 14,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                )
-                              : const Icon(LucideIcons.save, size: 17),
-                          label: const Text('Enregistrer'),
-                          style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            visualDensity: VisualDensity.compact,
+                        SizedBox(
+                          height: 32,
+                          child: FilledButton.icon(
+                            onPressed: _saving ? null : _save,
+                            icon: _saving
+                                ? SizedBox.square(
+                                    dimension: 13,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                    ),
+                                  )
+                                : const Icon(LucideIcons.save, size: 15),
+                            label: const Text('Enregistrer', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                            ),
                           ),
                         ),
                       ],
@@ -1813,10 +1956,14 @@ class _ViewerPageState extends State<ViewerPage> {
             currentPage: _currentPage,
             busy: _studioBusy,
             hasSelectedTextBlock: _selectedTextBlock != null && _studio.tool == StudioTool.selectEdit,
+            hasSelectedTable: _selectedAnnotationObj?.kind == 'table' && _studio.tool == StudioTool.selectEdit,
+            hasHeaderFooter: _headerFooter != null,
             onChanged: () => setState(() {}),
             onFormatChanged: _onFormatControlChanged,
             onClose: _toggleEditMode,
-            onOpenTableBuilder: _openTableBuilder,
+            onOpenNewTableBuilder: _openNewTableBuilder,
+            onEditSelectedTable: _editSelectedTable,
+            onOpenHeaderFooter: _openHeaderFooterDialog,
             onOpenSignatureStudio: _openSignatureStudio,
             onPickImageToPlace: _pickImageToPlace,
             onRotatePage: _rotateCurrentPage,
@@ -1827,8 +1974,11 @@ class _ViewerPageState extends State<ViewerPage> {
           ),
           StudioQuickRail(
             activeTool: _studio.tool,
-            onSelectTool: (t) => setState(() => _studio.tool = t),
-            onOpenTable: _openTableBuilder,
+            onSelectTool: (t) => setState(() {
+              _studio.tool = t;
+              _activeSmartGuides = null;
+            }),
+            onOpenTable: _openNewTableBuilder,
             onOpenSignature: _openSignatureStudio,
             onPickImage: _pickImageToPlace,
           ),
@@ -1963,14 +2113,40 @@ class _ViewerPageState extends State<ViewerPage> {
                                         child: _PageTile(cache: _cache!, index: i, scale: renderScale),
                                       );
                                 final pageAnnots = _annotationsByPage[i] ?? const [];
+                                final pageImages = _imagesByPage[i] ?? const [];
+                                final pageW = _sizes[i].width;
+                                final pageH = _sizes[i].height;
                                 final selectedAnnotIdx =
                                     _selectedAnnotation?.$1 == i ? _selectedAnnotation!.$2 : null;
+                                final imageRectsPt = [
+                                  for (final im in pageImages)
+                                    if (im.coverage < 0.85)
+                                      Rect.fromLTWH(im.rect.x, im.rect.y, im.rect.width, im.rect.height),
+                                ];
+                                final annotRectsPt = [
+                                  for (final a in pageAnnots)
+                                    Rect.fromLTWH(a.rect.x, a.rect.y, a.rect.width, a.rect.height),
+                                ];
+                                void updateGuides(List<SmartGuideLine> guides) {
+                                  if (!mounted) return;
+                                  final next = guides.isEmpty ? null : (i, guides);
+                                  if (_activeSmartGuides?.$1 != next?.$1 ||
+                                      (_activeSmartGuides?.$2.length ?? 0) != (next?.$2.length ?? 0) ||
+                                      guides.isNotEmpty) {
+                                    setState(() => _activeSmartGuides = next);
+                                  }
+                                }
                                 final annotLayer = Positioned.fill(
                                   key: ValueKey('annot_$i'),
                                   child: AnnotationEditLayer(
                                     annotations: pageAnnots,
+                                    pageWidthPt: pageW,
+                                    pageHeightPt: pageH,
                                     pxPerPt: pxPerPt,
+                                    studio: _studio,
                                     selectedIndex: selectedAnnotIdx,
+                                    siblingRectsPt: imageRectsPt,
+                                    onSmartGuidesChanged: updateGuides,
                                     onSelectIndex: (idx) {
                                       setState(() {
                                         _selectedAnnotation = idx == null ? null : (i, idx);
@@ -1983,6 +2159,7 @@ class _ViewerPageState extends State<ViewerPage> {
                                     },
                                     onMove: _moveAnnotation,
                                     onDelete: _deleteAnnotation,
+                                    onEditTable: _editTableAnnotation,
                                   ),
                                 );
                                 final annotHandles = Positioned.fill(
@@ -1997,8 +2174,13 @@ class _ViewerPageState extends State<ViewerPage> {
                                 final imgLayer = Positioned.fill(
                                   key: ValueKey('img_$i'),
                                   child: ImageEditLayer(
-                                    images: _imagesByPage[i] ?? const [],
+                                    images: pageImages,
+                                    pageWidthPt: pageW,
+                                    pageHeightPt: pageH,
                                     pxPerPt: pxPerPt,
+                                    studio: _studio,
+                                    siblingRectsPt: annotRectsPt,
+                                    onSmartGuidesChanged: updateGuides,
                                     onTransform: _transformImage,
                                     onReplace: _replaceImageFile,
                                     onSelectionActive: (active) {
@@ -2019,10 +2201,14 @@ class _ViewerPageState extends State<ViewerPage> {
                                   child: TextEditLayer(
                                     document: doc,
                                     page: i,
+                                    pageWidthPt: pageW,
+                                    pageHeightPt: pageH,
                                     pxPerPt: pxPerPt,
                                     revision: _editRevision,
                                     studio: _studio,
                                     styleRevision: _liveStyleRevision,
+                                    siblingRectsPt: [...imageRectsPt, ...annotRectsPt],
+                                    onSmartGuidesChanged: updateGuides,
                                     onCommit: _commitLine,
                                     onRestyle: _restyleTextBlock,
                                     onMove: _moveTextBlock,
@@ -2045,6 +2231,15 @@ class _ViewerPageState extends State<ViewerPage> {
                                             clipBehavior: Clip.none,
                                             children: [
                                               Positioned.fill(key: ValueKey('tile_$i'), child: tile),
+                                              if (_studio.showMarginGuides)
+                                                Positioned.fill(
+                                                  key: ValueKey('margins_$i'),
+                                                  child: PageMarginsGuideLayer(
+                                                    margins: _studio.margins,
+                                                    pxPerPt: pxPerPt,
+                                                    hasHeaderFooter: _headerFooter != null,
+                                                  ),
+                                                ),
                                               if (_studio.tool == StudioTool.selectEdit) ...[
                                                 // Clés explicites pour préserver l'état de sélection lors de l'élévation !
                                                 if (_imageSelectedOnPage == i) ...[
@@ -2067,19 +2262,21 @@ class _ViewerPageState extends State<ViewerPage> {
                                                 key: ValueKey('studio_$i'),
                                                 child: StudioCanvasLayer(
                                                   page: i,
-                                                  pageWidthPt: _sizes[i].width,
-                                                  pageHeightPt: _sizes[i].height,
+                                                  pageWidthPt: pageW,
+                                                  pageHeightPt: pageH,
                                                   pxPerPt: pxPerPt,
                                                   revision: _editRevision,
                                                   styleRevision: _liveStyleRevision,
                                                   activeTool: _studio.tool,
                                                   studio: _studio,
+                                                  siblingRectsPt: [...imageRectsPt, ...annotRectsPt],
+                                                  onSmartGuidesChanged: updateGuides,
                                                   onAddTextBox: _addTextBox,
                                                   onAddShape: _addShape,
                                                   onAddTable: _addTable,
                                                   onPlaceSignature: _placeSignature,
                                                   onPlaceImage: _placeImage,
-                                                  onNeedTable: _openTableBuilder,
+                                                  onNeedTable: _openNewTableBuilder,
                                                   onNeedSignature: _openSignatureStudio,
                                                   onNeedImage: _pickImageToPlace,
                                                   onCancelFocus: () {
@@ -2089,6 +2286,14 @@ class _ViewerPageState extends State<ViewerPage> {
                                                   },
                                                 ),
                                               ),
+                                              if (_activeSmartGuides?.$1 == i)
+                                                Positioned.fill(
+                                                  key: ValueKey('guides_$i'),
+                                                  child: SmartGuidesOverlay(
+                                                    guides: _activeSmartGuides!.$2,
+                                                    pxPerPt: pxPerPt,
+                                                  ),
+                                                ),
                                             ],
                                           ),
                                   ),
@@ -2395,47 +2600,41 @@ class _EngineMenu extends StatelessWidget {
   }
 }
 
-/// Petite pastille d'état dans la barre du lecteur (« Modifié », « Signé »).
+/// Étiquette d'état sobre de bureau dans la barre du lecteur (« Protégé », « Signé »).
 class _StatusPill extends StatelessWidget {
   const _StatusPill({
     required this.icon,
     required this.label,
     required this.color,
     required this.tooltip,
-    this.dot = false,
   });
 
   final IconData icon;
   final String label;
   final Color color;
   final String tooltip;
-  final bool dot;
 
   @override
   Widget build(BuildContext context) {
+    final palette = DawalPalette.of(context);
     return Tooltip(
       message: tooltip,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        height: 26,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: color.withValues(alpha: 0.45)),
+          color: palette.surfaceHigh,
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: palette.border),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            dot
-                ? Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                  )
-                : Icon(icon, size: 14, color: color),
-            const SizedBox(width: 6),
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 5),
             Text(
               label,
-              style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w700),
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 12, fontWeight: FontWeight.w500),
             ),
           ],
         ),
@@ -2444,7 +2643,7 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
-/// Bandeau contextuel du mode « Modifier ».
+/// Bandeau contextuel intégré (plat et sobre) du mode « Modifier ».
 class _EditHint extends StatelessWidget {
   const _EditHint({required this.tool, required this.onClose});
 
@@ -2453,9 +2652,9 @@ class _EditHint extends StatelessWidget {
 
   String get _hint => switch (tool) {
         StudioTool.selectEdit =>
-          'Modifier : cliquez pour éditer · Poignées latérales = largeur · Entrée = à la ligne · Clic hors cadre ou Ctrl+Entrée = valider · Échap = annuler',
+          'Sélection : cliquez pour éditer · Double-clic sur un tableau = modifier en place · Maintenez Alt pour déplacer sans aimantation · Échap = annuler',
         StudioTool.addText =>
-          'Texte riche : cliquez ou tracez un cadre sur la page · Ctrl+Entrée valide · Échap annule',
+          'Texte riche : cliquez ou tracez un cadre · Poignées = largeur · Ctrl+Entrée valide · Échap annule',
         StudioTool.highlight => 'Surligneur : glissez sur la zone à surligner',
         StudioTool.underline => 'Souligner : glissez sous le texte à souligner',
         StudioTool.strikethrough => 'Barrer : glissez sur le texte à barrer',
@@ -2472,34 +2671,29 @@ class _EditHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DawalPalette.of(context);
-    return Material(
-      color: palette.surface,
-      elevation: 4,
-      borderRadius: BorderRadius.circular(20),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(LucideIcons.pencilLine, size: 16, color: DawalColors.brand),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                _hint,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, color: palette.muted),
-              ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(LucideIcons.info, size: 14, color: palette.muted),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              _hint,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: palette.muted),
             ),
-            const SizedBox(width: 6),
-            IconButton(
-              tooltip: 'Quitter le mode Modifier (Échap)',
-              visualDensity: VisualDensity.compact,
-              iconSize: 16,
-              onPressed: onClose,
-              icon: const Icon(LucideIcons.x),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: 'Quitter le mode Modifier (Échap)',
+            visualDensity: VisualDensity.compact,
+            iconSize: 15,
+            onPressed: onClose,
+            icon: const Icon(LucideIcons.x),
+          ),
+        ],
       ),
     );
   }

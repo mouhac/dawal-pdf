@@ -23,6 +23,7 @@ use hayro::kurbo::{Affine, Point};
 use image::ImageFormat;
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Encoding, IncrementalDocument, Object, ObjectId, Stream, StringFormat, dictionary};
+use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::create::{CreateOrientation, CreatePageFormat};
@@ -147,7 +148,7 @@ pub struct ShapeSpec {
 }
 
 /// Tableau complet à insérer sur une page.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TableSpec {
     pub page: usize,
     pub x: f32,
@@ -174,6 +175,39 @@ pub struct TableSpec {
     pub italic: bool,
     pub underline: bool,
     pub cell_padding: f32,
+}
+
+/// Configuration d'en-tête et de pied de page appliquée à un document (normes PDF).
+/// Prend en charge les variables `{page}`, `{total}` et `{date}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeaderFooterSpec {
+    pub header_left: String,
+    pub header_center: String,
+    pub header_right: String,
+    pub footer_left: String,
+    pub footer_center: String,
+    pub footer_right: String,
+    pub font_family: String,
+    pub font_size: f32,
+    pub color: u32,
+    pub bold: bool,
+    pub italic: bool,
+    /// Distance depuis le haut de la page (en points PDF) pour la zone d'en-tête.
+    pub margin_top_pt: f32,
+    /// Distance depuis le bas de la page (en points PDF) pour la zone de pied de page.
+    pub margin_bottom_pt: f32,
+    /// Marges latérales gauche/droite (en points PDF).
+    pub margin_x_pt: f32,
+    /// Filet de séparation fin sous l'en-tête.
+    pub header_rule: bool,
+    /// Filet de séparation fin au-dessus du pied de page.
+    pub footer_rule: bool,
+    /// Masquer l'en-tête et le pied de page sur la première page (page de couverture).
+    pub skip_first_page: bool,
+    /// Numéro affiché pour la première page (par défaut `1`).
+    pub start_page_number: u32,
+    /// Date personnalisée optionnelle pour `{date}` (vide = date formatée fournie par l'UI).
+    pub date_text: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -1176,7 +1210,19 @@ fn shape_display_bounds(spec: &ShapeSpec, stroke_w: f64) -> (f64, f64, f64, f64)
 }
 
 fn wrap_dawal_obj(kind: &str, x: f64, y: f64, w: f64, h: f64, inner: Vec<Operation>) -> Vec<Operation> {
-    let meta = dictionary! {
+    wrap_dawal_obj_with_spec(kind, x, y, w, h, None, inner)
+}
+
+fn wrap_dawal_obj_with_spec(
+    kind: &str,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    spec_json: Option<Vec<u8>>,
+    inner: Vec<Operation>,
+) -> Vec<Operation> {
+    let mut meta = dictionary! {
         "V" => 1i64,
         "Kind" => Object::String(kind.as_bytes().to_vec(), StringFormat::Hexadecimal),
         "X" => Object::Real(x),
@@ -1184,6 +1230,9 @@ fn wrap_dawal_obj(kind: &str, x: f64, y: f64, w: f64, h: f64, inner: Vec<Operati
         "W" => Object::Real(w),
         "H" => Object::Real(h),
     };
+    if let Some(bytes) = spec_json {
+        meta.set("Spec", Object::String(bytes, StringFormat::Hexadecimal));
+    }
     let mut out = Vec::with_capacity(inner.len() + 4);
     out.push(Operation::new("BDC", vec![Object::Name(b"DawalObj".to_vec()), Object::Dictionary(meta)]));
     out.push(Operation::new("q", vec![]));
@@ -1194,12 +1243,16 @@ fn wrap_dawal_obj(kind: &str, x: f64, y: f64, w: f64, h: f64, inner: Vec<Operati
 }
 
 // ---------------------------------------------------------------------------
-// 3. Tableau
+// 3. Tableau (avec métadonnées sérialisées pour réédition en place)
 // ---------------------------------------------------------------------------
 
-/// Insère un tableau mis en forme sur une page : en-tête stylisé, zébrage optionnel,
-/// bordures nettes et retour à la ligne automatique dans chaque cellule.
-pub fn add_table(data: &[u8], spec: &TableSpec) -> Result<Vec<u8>> {
+fn build_table_ops(
+    spec: &TableSpec,
+    to_user: Affine,
+    body_res: Vec<u8>,
+    head_res: Vec<u8>,
+    doc: &mut Document,
+) -> Result<(Vec<Operation>, Option<ObjectId>, Option<ObjectId>)> {
     if !spec.x.is_finite() || !spec.y.is_finite() || !spec.width.is_finite() {
         return Err(DawalError::Edit("position ou largeur de tableau invalide".into()));
     }
@@ -1213,32 +1266,21 @@ pub fn add_table(data: &[u8], spec: &TableSpec) -> Result<Vec<u8>> {
     }
     let total_w = (spec.width as f64).max(col_count as f64 * 24.0);
     let col_widths: Vec<f64> = if spec.col_weights.len() == col_count {
-        let sum: f64 = spec.col_weights.iter().map(|&w| (w as f64).max(0.05)).sum();
-        spec.col_weights.iter().map(|&w| total_w * (w as f64).max(0.05) / sum).collect()
+        let sum: f64 = spec.col_weights.iter().map(|&w| if w.is_finite() { (w as f64).max(0.05) } else { 1.0 }).sum();
+        spec.col_weights
+            .iter()
+            .map(|&w| total_w * (if w.is_finite() { (w as f64).max(0.05) } else { 1.0 }) / sum)
+            .collect()
     } else {
         vec![total_w / col_count as f64; col_count]
     };
 
-    let mut ctx = PageOverlayContext::open(data, spec.page)?;
-    let body_res = ctx.alloc_name(b"Font", "DawalTF");
-    let mut body_font = RichFont::open(&spec.font_family, spec.bold, spec.italic, body_res.clone());
-    // Pré-réserve le nom de la police d'en-tête pour éviter toute collision avec `body_res`.
-    let head_res = {
-        let mut n = 1usize;
-        let existing = ctx.resources.get(b"Font").and_then(Object::as_dict).ok();
-        loop {
-            let cand = format!("DawalTHF{n}").into_bytes();
-            if cand != body_res && existing.is_none_or(|d| !d.has(&cand)) {
-                break cand;
-            }
-            n += 1;
-        }
-    };
-    let mut head_font = RichFont::open(&spec.font_family, true, spec.italic, head_res.clone());
+    let mut body_font = RichFont::open(&spec.font_family, spec.bold, spec.italic, body_res);
+    let mut head_font = RichFont::open(&spec.font_family, true, spec.italic, head_res);
 
     let size = spec.font_size as f64;
     let leading = size * 1.32;
-    let pad = (spec.cell_padding as f64).clamp(2.0, 20.0);
+    let pad = if spec.cell_padding.is_finite() { (spec.cell_padding as f64).clamp(2.0, 20.0) } else { 6.0 };
 
     // Mesure et découpe chaque cellule pour calculer la hauteur exacte de chaque ligne.
     let mut wrapped_grid: Vec<Vec<Vec<String>>> = Vec::with_capacity(row_count);
@@ -1283,7 +1325,7 @@ pub fn add_table(data: &[u8], spec: &TableSpec) -> Result<Vec<u8>> {
         };
         if let Some(fill) = bg {
             ops.push(fill_rgb_op(fill));
-            push_rect_path(&mut ops, ctx.to_user, x0, cur_y, total_w, rh);
+            push_rect_path(&mut ops, to_user, x0, cur_y, total_w, rh);
             ops.push(Operation::new("f", vec![]));
         }
         cur_y += rh;
@@ -1314,10 +1356,10 @@ pub fn add_table(data: &[u8], spec: &TableSpec) -> Result<Vec<u8>> {
                     let lw = body_font.text_width(line, size);
                     (body_font.resource().to_vec(), body_font.encode_object(line), lw)
                 };
-                push_text_line(&mut ops, ctx.to_user, tx, baseline_y, &res, size, encoded);
+                push_text_line(&mut ops, to_user, tx, baseline_y, &res, size, encoded);
                 if spec.underline {
                     let uy = baseline_y + size * 0.14;
-                    push_line(&mut ops, ctx.to_user, tx, uy, tx + lw, uy);
+                    push_line(&mut ops, to_user, tx, uy, tx + lw, uy);
                 }
             }
             cur_x += col_widths[c];
@@ -1326,32 +1368,56 @@ pub fn add_table(data: &[u8], spec: &TableSpec) -> Result<Vec<u8>> {
     }
 
     // 3. Bordures (cadre extérieur + filets internes).
-    let bw = (spec.border_width as f64).clamp(0.25, 6.0);
+    let bw = if spec.border_width.is_finite() { (spec.border_width as f64).clamp(0.25, 6.0) } else { 0.75 };
     if bw > 0.0 {
         ops.push(stroke_rgb_op(spec.border_color));
         ops.push(Operation::new("w", vec![Object::Real(bw)]));
-        push_rect_path(&mut ops, ctx.to_user, x0, y0, total_w, total_h);
+        push_rect_path(&mut ops, to_user, x0, y0, total_w, total_h);
         ops.push(Operation::new("S", vec![]));
 
         let mut gy = y0;
         for &rh in &row_heights[..row_heights.len().saturating_sub(1)] {
             gy += rh;
-            push_line(&mut ops, ctx.to_user, x0, gy, x0 + total_w, gy);
+            push_line(&mut ops, to_user, x0, gy, x0 + total_w, gy);
         }
         let mut gx = x0;
         for &cw in &col_widths[..col_widths.len().saturating_sub(1)] {
             gx += cw;
-            push_line(&mut ops, ctx.to_user, gx, y0, gx, y0 + total_h);
+            push_line(&mut ops, to_user, gx, y0, gx, y0 + total_h);
         }
     }
 
-    if let Some(id) = body_font.build_object(&mut ctx.inc.new_document)? {
+    let body_id = body_font.build_object(doc)?;
+    let head_id = head_font.build_object(doc)?;
+    let spec_json = serde_json::to_vec(spec).ok();
+    let wrapped = wrap_dawal_obj_with_spec("table", x0, y0, total_w, total_h, spec_json, ops);
+    Ok((wrapped, body_id, head_id))
+}
+
+/// Insère un tableau mis en forme sur une page : en-tête stylisé, zébrage optionnel,
+/// bordures nettes et retour à la ligne automatique dans chaque cellule.
+pub fn add_table(data: &[u8], spec: &TableSpec) -> Result<Vec<u8>> {
+    let mut ctx = PageOverlayContext::open(data, spec.page)?;
+    let body_res = ctx.alloc_name(b"Font", "DawalTF");
+    let head_res = {
+        let mut n = 1usize;
+        let existing = ctx.resources.get(b"Font").and_then(Object::as_dict).ok();
+        loop {
+            let cand = format!("DawalTHF{n}").into_bytes();
+            if cand != body_res && existing.is_none_or(|d| !d.has(&cand)) {
+                break cand;
+            }
+            n += 1;
+        }
+    };
+    let (wrapped, body_id, head_id) =
+        build_table_ops(spec, ctx.to_user, body_res.clone(), head_res.clone(), &mut ctx.inc.new_document)?;
+    if let Some(id) = body_id {
         ctx.add_resource(b"Font", body_res, id);
     }
-    if let Some(id) = head_font.build_object(&mut ctx.inc.new_document)? {
+    if let Some(id) = head_id {
         ctx.add_resource(b"Font", head_res, id);
     }
-    let wrapped = wrap_dawal_obj("table", x0, y0, total_w, total_h, ops);
     ctx.finish(wrapped)
 }
 
@@ -1660,6 +1726,15 @@ pub fn rotate_page_at(data: &[u8], page: usize, delta_degrees: i32) -> Result<Ve
                     meta.set("Y", Object::Real(ny));
                     meta.set("W", Object::Real(nw));
                     meta.set("H", Object::Real(nh));
+                    if let Some(raw_spec) = dict_str(meta, b"Spec")
+                        && let Ok(mut tbl) = serde_json::from_str::<TableSpec>(&raw_spec)
+                    {
+                        tbl.x = nx as f32;
+                        tbl.y = ny as f32;
+                        if let Ok(encoded) = serde_json::to_vec(&tbl) {
+                            meta.set("Spec", Object::String(encoded, StringFormat::Hexadecimal));
+                        }
+                    }
                     touched = true;
                 }
             }
@@ -1986,8 +2061,21 @@ pub fn move_annotation(data: &[u8], page: usize, index: usize, dx_pt: f32, dy_pt
         .clone();
 
     if let Some(Object::Dictionary(meta)) = content.operations[start_op].operands.get_mut(1) {
-        meta.set("X", Object::Real(annot.rect.x as f64 + dx_pt as f64));
-        meta.set("Y", Object::Real(annot.rect.y as f64 + dy_pt as f64));
+        let new_x = annot.rect.x as f64 + dx_pt as f64;
+        let new_y = annot.rect.y as f64 + dy_pt as f64;
+        meta.set("X", Object::Real(new_x));
+        meta.set("Y", Object::Real(new_y));
+        // Si l'objet est un tableau sérialisé (`/Spec`), met aussi à jour ses coordonnées (x, y)
+        // afin qu'une réédition ultérieure remplace le tableau exactement à sa nouvelle position.
+        if let Some(raw_spec) = dict_str(meta, b"Spec")
+            && let Ok(mut tbl) = serde_json::from_str::<TableSpec>(&raw_spec)
+        {
+            tbl.x = new_x as f32;
+            tbl.y = new_y as f32;
+            if let Ok(encoded) = serde_json::to_vec(&tbl) {
+                meta.set("Spec", Object::String(encoded, StringFormat::Hexadecimal));
+            }
+        }
     }
 
     // Si une translation `cm [1 0 0 1 tx ty]` est déjà en place juste après le `q` d'ouverture,
@@ -2055,4 +2143,437 @@ pub fn delete_annotation(data: &[u8], page: usize, index: usize) -> Result<Vec<u
         .get(index)
         .ok_or_else(|| DawalError::Edit("annotation introuvable".into()))?;
     remove_op_range_from_page(data, page, *start_op, *end_op)
+}
+
+/// Lit la configuration complète d'un tableau (`/DawalObj` de type `"table"`) pour le modifier en place.
+pub fn get_table_spec(data: &[u8], page: usize, index: usize) -> Result<TableSpec> {
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = doc
+        .get_pages()
+        .into_values()
+        .nth(page)
+        .ok_or_else(|| DawalError::Edit(format!("la page {} n'existe pas", page + 1)))?;
+    let raw = doc.get_page_content(page_id);
+    let content = Content::decode(&raw).map_err(|e| DawalError::Edit(e.to_string()))?;
+    let spans = find_dawal_obj_spans(&content.operations, page);
+    let (start_op, _, annot) = spans
+        .get(index)
+        .ok_or_else(|| DawalError::Edit("tableau introuvable".into()))?;
+    if annot.kind != "table" {
+        return Err(DawalError::Edit("l'annotation sélectionnée n'est pas un tableau".into()));
+    }
+    let meta = content.operations[*start_op]
+        .operands
+        .get(1)
+        .and_then(|o| o.as_dict().ok())
+        .ok_or_else(|| DawalError::Edit("métadonnées de tableau absentes".into()))?;
+    let raw_spec = dict_str(meta, b"Spec")
+        .ok_or_else(|| DawalError::Edit("ce tableau a été créé avec une ancienne version et ne peut pas être réédité".into()))?;
+    let mut spec: TableSpec = serde_json::from_str(&raw_spec)
+        .map_err(|e| DawalError::Edit(format!("métadonnées de tableau invalides : {e}")))?;
+    spec.page = page;
+    spec.x = annot.rect.x;
+    spec.y = annot.rect.y;
+    Ok(spec)
+}
+
+/// Remplace atomiquement un tableau existant (`/DawalObj` de type `"table"`) à son emplacement
+/// exact (conserve le Z-order, sans jamais créer de doublon).
+pub fn replace_table(data: &[u8], page: usize, index: usize, spec: &TableSpec) -> Result<Vec<u8>> {
+    let mut ctx = PageOverlayContext::open(data, page)?;
+    let raw = ctx.inc.get_prev_documents().get_page_content(ctx.page_id);
+    let mut content = Content::decode(&raw).map_err(|e| DawalError::Edit(e.to_string()))?;
+    let spans = find_dawal_obj_spans(&content.operations, page);
+    let (start_op, end_op, annot) = spans
+        .get(index)
+        .ok_or_else(|| DawalError::Edit("tableau introuvable".into()))?
+        .clone();
+    if annot.kind != "table" {
+        return Err(DawalError::Edit("l'annotation sélectionnée n'est pas un tableau".into()));
+    }
+
+    let mut normalized = spec.clone();
+    normalized.page = page;
+    // Garantit que le tableau mis à jour reste dans les limites visibles de la page
+    // (ex. après rotation de la page ou élargissement près du bord droit).
+    if let Ok(pdf) = Pdf::new(Arc::new(data.to_vec()))
+        && let Some(hpage) = pdf.pages().get(page)
+    {
+        let (pw, ph) = hpage.render_dimensions();
+        if pw > 32.0 && ph > 32.0 {
+            normalized.width = normalized.width.clamp(24.0, (pw - 16.0).max(24.0));
+            normalized.x = normalized.x.clamp(8.0, (pw - normalized.width - 8.0).max(8.0));
+            normalized.y = normalized.y.clamp(8.0, (ph - 24.0).max(8.0));
+        }
+    }
+
+    let body_res = ctx.alloc_name(b"Font", "DawalTF");
+    let head_res = {
+        let mut n = 1usize;
+        let existing = ctx.resources.get(b"Font").and_then(Object::as_dict).ok();
+        loop {
+            let cand = format!("DawalTHF{n}").into_bytes();
+            if cand != body_res && existing.is_none_or(|d| !d.has(&cand)) {
+                break cand;
+            }
+            n += 1;
+        }
+    };
+    let (new_ops, body_id, head_id) =
+        build_table_ops(&normalized, ctx.to_user, body_res.clone(), head_res.clone(), &mut ctx.inc.new_document)?;
+    if let Some(id) = body_id {
+        ctx.add_resource(b"Font", body_res, id);
+    }
+    if let Some(id) = head_id {
+        ctx.add_resource(b"Font", head_res, id);
+    }
+
+    content.operations.splice(start_op..=end_op, new_ops);
+    let mut stream = Stream::new(Dictionary::new(), Content { operations: content.operations }.encode()?);
+    let _ = stream.compress();
+    let stream_id = ctx.inc.new_document.add_object(stream);
+    ctx.inc.opt_clone_object_to_new_document(ctx.page_id)?;
+    let res_id = ctx.inc.new_document.add_object(ctx.resources);
+    let page_dict = ctx.inc.new_document.get_object_mut(ctx.page_id).and_then(Object::as_dict_mut)?;
+    page_dict.set("Resources", Object::Reference(res_id));
+    page_dict.set("Contents", Object::Reference(stream_id));
+
+    let mut out = Vec::with_capacity(data.len() + 8192);
+    ctx.inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// 7. En-têtes et pieds de page normalisés (`/DawalHF`)
+// ---------------------------------------------------------------------------
+
+pub(crate) fn find_dawal_hf_spans(ops: &[Operation]) -> Vec<(usize, usize, Option<HeaderFooterSpec>)> {
+    let mut out = Vec::new();
+    let mut mc_depth = 0usize;
+    let mut active: Option<(usize, usize, Option<HeaderFooterSpec>)> = None;
+
+    for (i, op) in ops.iter().enumerate() {
+        match op.operator.as_str() {
+            "BMC" => mc_depth += 1,
+            "BDC" => {
+                let is_hf = active.is_none()
+                    && op.operands.first().and_then(|o| o.as_name().ok()) == Some(b"DawalHF".as_slice());
+                if is_hf {
+                    let parsed = op
+                        .operands
+                        .get(1)
+                        .and_then(|o| o.as_dict().ok())
+                        .and_then(|d| dict_str(d, b"Spec"))
+                        .and_then(|s| serde_json::from_str::<HeaderFooterSpec>(&s).ok());
+                    active = Some((i, mc_depth, parsed));
+                }
+                mc_depth += 1;
+            }
+            "EMC" => {
+                mc_depth = mc_depth.saturating_sub(1);
+                if let Some((start_op, target_depth, spec)) = active.as_ref()
+                    && mc_depth == *target_depth
+                {
+                    out.push((*start_op, i, spec.clone()));
+                    active = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn expand_hf_tokens(template: &str, page_num: u32, total_pages: u32, date_text: &str) -> String {
+    template
+        .replace("{page}", &page_num.to_string())
+        .replace("{total}", &total_pages.to_string())
+        .replace("{date}", date_text)
+}
+
+/// Lit la configuration d'en-tête / pied de page `/DawalHF` du document si elle existe.
+pub fn get_header_footer(data: &[u8]) -> Result<Option<HeaderFooterSpec>> {
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    for page_id in doc.get_pages().into_values() {
+        let raw = doc.get_page_content(page_id);
+        if raw.is_empty() {
+            continue;
+        }
+        let Ok(content) = Content::decode(&raw) else { continue };
+        for (_, _, spec) in find_dawal_hf_spans(&content.operations) {
+            if let Some(s) = spec {
+                return Ok(Some(s));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Applique (ou met à jour sans doublon) l'en-tête et le pied de page sur toutes les pages du document.
+pub fn set_header_footer(data: &[u8], spec: &HeaderFooterSpec) -> Result<Vec<u8>> {
+    if !spec.font_size.is_finite() || !(6.0..=36.0).contains(&spec.font_size) {
+        return Err(DawalError::Edit("taille de police d'en-tête/pied de page invalide (6 à 36 pt)".into()));
+    }
+    if !spec.margin_top_pt.is_finite() || !spec.margin_bottom_pt.is_finite() || !spec.margin_x_pt.is_finite() {
+        return Err(DawalError::Edit("marges d'en-tête/pied de page invalides".into()));
+    }
+
+    let has_any_header = !spec.header_left.trim().is_empty()
+        || !spec.header_center.trim().is_empty()
+        || !spec.header_right.trim().is_empty()
+        || spec.header_rule;
+    let has_any_footer = !spec.footer_left.trim().is_empty()
+        || !spec.footer_center.trim().is_empty()
+        || !spec.footer_right.trim().is_empty()
+        || spec.footer_rule;
+    if !has_any_header && !has_any_footer {
+        return remove_header_footer(data);
+    }
+
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    if pages.is_empty() {
+        return Err(DawalError::NothingToDo);
+    }
+    let pdf = Pdf::new(Arc::new(data.to_vec())).map_err(|_| DawalError::InvalidPdf)?;
+    let total_pages = pages.len() as u32;
+    let start_num = spec.start_page_number.max(1);
+    let size = spec.font_size as f64;
+    let spec_json = serde_json::to_vec(spec).map_err(|e| DawalError::Edit(e.to_string()))?;
+
+    let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
+    let mut changed = false;
+
+    for (p_idx, &page_id) in pages.iter().enumerate() {
+        let prev_doc = inc.get_prev_documents();
+        let raw = prev_doc.get_page_content(page_id);
+        let mut ops = if raw.is_empty() {
+            Vec::new()
+        } else {
+            Content::decode(&raw)
+                .map_err(|e| DawalError::Edit(format!("contenu de la page {} illisible : {e}", p_idx + 1)))?
+                .operations
+        };
+
+        // Supprime tout ancien bloc `/DawalHF` sur cette page.
+        let old_spans = find_dawal_hf_spans(&ops);
+        let had_old = !old_spans.is_empty();
+        for (s, e, _) in old_spans.into_iter().rev() {
+            if e < ops.len() && s <= e {
+                ops.drain(s..=e);
+            }
+        }
+
+        let skip = spec.skip_first_page && p_idx == 0;
+        if skip {
+            if had_old {
+                let mut stream = Stream::new(Dictionary::new(), Content { operations: ops }.encode()?);
+                let _ = stream.compress();
+                let stream_id = inc.new_document.add_object(stream);
+                inc.opt_clone_object_to_new_document(page_id)?;
+                inc.new_document
+                    .get_object_mut(page_id)
+                    .and_then(Object::as_dict_mut)?
+                    .set("Contents", Object::Reference(stream_id));
+                changed = true;
+            }
+            continue;
+        }
+
+        let Some(hpage) = pdf.pages().get(p_idx) else { continue };
+        let to_display: Affine = hpage.initial_transform(true).to_kurbo();
+        let to_user = to_display.inverse();
+        let (pw_f32, ph_f32) = hpage.render_dimensions();
+        let (pw, ph) = (pw_f32 as f64, ph_f32 as f64);
+
+        let margin_x = (spec.margin_x_pt as f64).clamp(12.0, (pw * 0.35).max(12.0));
+        let margin_top = (spec.margin_top_pt as f64).clamp(18.0, (ph * 0.25).max(18.0));
+        let margin_bottom = (spec.margin_bottom_pt as f64).clamp(18.0, (ph * 0.25).max(18.0));
+        let usable_w = (pw - 2.0 * margin_x).max(40.0);
+
+        let mut resources = merged_page_resources(inc.get_prev_documents(), page_id);
+        let font_res = {
+            let existing = resources.get(b"Font").and_then(Object::as_dict).ok();
+            let mut n = 1usize;
+            loop {
+                let cand = format!("DawalHF{n}").into_bytes();
+                if existing.is_none_or(|d| !d.has(&cand)) {
+                    break cand;
+                }
+                n += 1;
+            }
+        };
+        let mut font = RichFont::open(&spec.font_family, spec.bold, spec.italic, font_res.clone());
+        let page_num = start_num + p_idx as u32;
+
+        let hl = expand_hf_tokens(&spec.header_left, page_num, total_pages, &spec.date_text);
+        let hc = expand_hf_tokens(&spec.header_center, page_num, total_pages, &spec.date_text);
+        let hr = expand_hf_tokens(&spec.header_right, page_num, total_pages, &spec.date_text);
+        let fl = expand_hf_tokens(&spec.footer_left, page_num, total_pages, &spec.date_text);
+        let fc = expand_hf_tokens(&spec.footer_center, page_num, total_pages, &spec.date_text);
+        let fr = expand_hf_tokens(&spec.footer_right, page_num, total_pages, &spec.date_text);
+
+        let mut hf_ops = Vec::new();
+        let meta = dictionary! {
+            "V" => 1i64,
+            "Spec" => Object::String(spec_json.clone(), StringFormat::Hexadecimal),
+        };
+        hf_ops.push(Operation::new("BDC", vec![Object::Name(b"DawalHF".to_vec()), Object::Dictionary(meta)]));
+        hf_ops.push(Operation::new("q", vec![]));
+        hf_ops.push(fill_rgb_op(spec.color));
+        hf_ops.push(stroke_rgb_op(spec.color));
+
+        // Positionnement en-tête dans la bande haute (au-dessus de la marge supérieure utile)
+        if has_any_header {
+            let h_hi = (margin_top - 6.0).max(size + 6.0).min((ph - 12.0).max(size + 6.0));
+            let h_lo = (size + 6.0).min(h_hi);
+            let hy = (margin_top * 0.62).clamp(h_lo, h_hi);
+            if !hl.trim().is_empty() {
+                let enc = font.encode_object(hl.trim());
+                push_text_line(&mut hf_ops, to_user, margin_x, hy, font.resource(), size, enc);
+            }
+            if !hc.trim().is_empty() {
+                let s = hc.trim();
+                let w = font.text_width(s, size);
+                let cx = margin_x + ((usable_w - w) / 2.0).max(0.0);
+                let enc = font.encode_object(s);
+                push_text_line(&mut hf_ops, to_user, cx, hy, font.resource(), size, enc);
+            }
+            if !hr.trim().is_empty() {
+                let s = hr.trim();
+                let w = font.text_width(s, size);
+                let rx = (pw - margin_x - w).max(margin_x);
+                let enc = font.encode_object(s);
+                push_text_line(&mut hf_ops, to_user, rx, hy, font.resource(), size, enc);
+            }
+            if spec.header_rule {
+                let ry = (margin_top - 3.0).max(hy + 4.0).min(ph - 8.0);
+                hf_ops.push(Operation::new("w", vec![Object::Real(0.5)]));
+                push_line(&mut hf_ops, to_user, margin_x, ry, pw - margin_x, ry);
+            }
+        }
+
+        // Positionnement pied de page dans la bande basse (sous la marge inférieure utile)
+        if has_any_footer {
+            let f_hi = (ph - 10.0).max(12.0);
+            let f_lo = (ph - margin_bottom + size + 5.0).min(f_hi);
+            let fy = (ph - margin_bottom * 0.42).clamp(f_lo, f_hi);
+            if spec.footer_rule {
+                let ry = (ph - margin_bottom + 3.0).min(fy - size - 2.0).max(8.0);
+                hf_ops.push(Operation::new("w", vec![Object::Real(0.5)]));
+                push_line(&mut hf_ops, to_user, margin_x, ry, pw - margin_x, ry);
+            }
+            if !fl.trim().is_empty() {
+                let enc = font.encode_object(fl.trim());
+                push_text_line(&mut hf_ops, to_user, margin_x, fy, font.resource(), size, enc);
+            }
+            if !fc.trim().is_empty() {
+                let s = fc.trim();
+                let w = font.text_width(s, size);
+                let cx = margin_x + ((usable_w - w) / 2.0).max(0.0);
+                let enc = font.encode_object(s);
+                push_text_line(&mut hf_ops, to_user, cx, fy, font.resource(), size, enc);
+            }
+            if !fr.trim().is_empty() {
+                let s = fr.trim();
+                let w = font.text_width(s, size);
+                let rx = (pw - margin_x - w).max(margin_x);
+                let enc = font.encode_object(s);
+                push_text_line(&mut hf_ops, to_user, rx, fy, font.resource(), size, enc);
+            }
+        }
+
+        hf_ops.push(Operation::new("Q", vec![]));
+        hf_ops.push(Operation::new("EMC", vec![]));
+
+        if let Some(font_id) = font.build_object(&mut inc.new_document)? {
+            let mut sub = resources.get(b"Font").and_then(Object::as_dict).cloned().unwrap_or_default();
+            sub.set(font_res, Object::Reference(font_id));
+            resources.set(b"Font".to_vec(), Object::Dictionary(sub));
+        }
+
+        // Enveloppe le flux existant une seule fois s'il n'est pas isolé au niveau racine.
+        let (needs_wrap, unclosed) = ops_q_stats(&ops);
+        let mut final_ops = Vec::with_capacity(ops.len() + hf_ops.len() + unclosed + 2);
+        if needs_wrap && !ops.is_empty() {
+            final_ops.push(Operation::new("q", vec![]));
+            final_ops.append(&mut ops);
+            for _ in 0..=unclosed {
+                final_ops.push(Operation::new("Q", vec![]));
+            }
+        } else {
+            final_ops.append(&mut ops);
+        }
+        final_ops.extend(hf_ops);
+
+        let mut stream = Stream::new(Dictionary::new(), Content { operations: final_ops }.encode()?);
+        let _ = stream.compress();
+        let stream_id = inc.new_document.add_object(stream);
+        let res_id = inc.new_document.add_object(resources);
+        inc.opt_clone_object_to_new_document(page_id)?;
+        let page_dict = inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut)?;
+        page_dict.set("Resources", Object::Reference(res_id));
+        page_dict.set("Contents", Object::Reference(stream_id));
+        changed = true;
+    }
+
+    if !changed {
+        return Ok(data.to_vec());
+    }
+    let mut out = Vec::with_capacity(data.len() + 16384);
+    inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok(out)
+}
+
+/// Supprime l'en-tête et le pied de page `/DawalHF` de toutes les pages du document.
+pub fn remove_header_footer(data: &[u8]) -> Result<Vec<u8>> {
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
+    let mut changed = false;
+
+    for &page_id in &pages {
+        let raw = inc.get_prev_documents().get_page_content(page_id);
+        if raw.is_empty() {
+            continue;
+        }
+        let Ok(mut content) = Content::decode(&raw) else { continue };
+        let spans = find_dawal_hf_spans(&content.operations);
+        if spans.is_empty() {
+            continue;
+        }
+        for (s, e, _) in spans.into_iter().rev() {
+            if e < content.operations.len() && s <= e {
+                content.operations.drain(s..=e);
+            }
+        }
+        let mut stream = Stream::new(Dictionary::new(), Content { operations: content.operations }.encode()?);
+        let _ = stream.compress();
+        let stream_id = inc.new_document.add_object(stream);
+        inc.opt_clone_object_to_new_document(page_id)?;
+        inc.new_document
+            .get_object_mut(page_id)
+            .and_then(Object::as_dict_mut)?
+            .set("Contents", Object::Reference(stream_id));
+        changed = true;
+    }
+
+    if !changed {
+        return Ok(data.to_vec());
+    }
+    let mut out = Vec::with_capacity(data.len() + 8192);
+    inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok(out)
 }

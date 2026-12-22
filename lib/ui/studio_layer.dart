@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/theme.dart';
 import '../src/rust/api/document.dart';
+import 'page_guides_layer.dart';
 import 'studio_models.dart';
 import 'studio_panel.dart';
 
@@ -31,6 +32,8 @@ class StudioCanvasLayer extends StatefulWidget {
     required this.onNeedTable,
     required this.onNeedSignature,
     required this.onNeedImage,
+    this.siblingRectsPt = const [],
+    this.onSmartGuidesChanged,
     this.onCancelFocus,
   });
 
@@ -52,6 +55,8 @@ class StudioCanvasLayer extends StatefulWidget {
   final VoidCallback onNeedTable;
   final VoidCallback onNeedSignature;
   final VoidCallback onNeedImage;
+  final List<Rect> siblingRectsPt;
+  final ValueChanged<List<SmartGuideLine>>? onSmartGuidesChanged;
   final VoidCallback? onCancelFocus;
 
   @override
@@ -65,6 +70,7 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
 
   /// Boîte de texte WYSIWYG en cours de saisie (coordonnées exactes en points PDF).
   Rect? _textBoxPt;
+  Offset? _rawDragPosPt;
   final _textCtrl = TextEditingController();
   final _textFocus = FocusNode();
   bool _submitting = false;
@@ -678,20 +684,43 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Tooltip(
-                    message: 'Glisser pour repositionner le cadre',
+                    message: 'Glisser pour repositionner (Alt = sans aimantation)',
                     child: MouseRegion(
                       cursor: SystemMouseCursors.move,
                       child: GestureDetector(
+                        onPanStart: (_) {
+                          final cur = _textBoxPt;
+                          if (cur != null) _rawDragPosPt = cur.topLeft;
+                        },
                         onPanUpdate: (d) {
                           final cur = _textBoxPt;
                           if (cur == null) return;
-                          final nx = (cur.left + d.delta.dx / _f)
-                              .clamp(4.0, math.max(4.0, widget.pageWidthPt - cur.width - 4.0))
-                              .toDouble();
-                          final ny = (cur.top + d.delta.dy / _f)
-                              .clamp(4.0, math.max(4.0, widget.pageHeightPt - 20.0))
-                              .toDouble();
-                          setState(() => _textBoxPt = Rect.fromLTWH(nx, ny, cur.width, cur.height));
+                          final raw = (_rawDragPosPt ?? cur.topLeft) + Offset(d.delta.dx / _f, d.delta.dy / _f);
+                          _rawDragPosPt = raw;
+                          final candidate = Rect.fromLTWH(
+                            raw.dx.clamp(4.0, math.max(4.0, widget.pageWidthPt - cur.width - 4.0)).toDouble(),
+                            raw.dy.clamp(4.0, math.max(4.0, widget.pageHeightPt - 20.0)).toDouble(),
+                            cur.width,
+                            cur.height,
+                          );
+                          final snap = computeMagneticSnap(
+                            movingPt: candidate,
+                            pageWidthPt: widget.pageWidthPt,
+                            pageHeightPt: widget.pageHeightPt,
+                            margins: widget.studio.margins,
+                            siblingRectsPt: widget.siblingRectsPt,
+                            enabled: widget.studio.magneticSnap && !HardwareKeyboard.instance.isAltPressed,
+                          );
+                          widget.onSmartGuidesChanged?.call(snap.guides);
+                          setState(() => _textBoxPt = snap.rectPt);
+                        },
+                        onPanEnd: (_) {
+                          _rawDragPosPt = null;
+                          widget.onSmartGuidesChanged?.call(const []);
+                        },
+                        onPanCancel: () {
+                          _rawDragPosPt = null;
+                          widget.onSmartGuidesChanged?.call(const []);
                         },
                         child: const Padding(
                           padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),

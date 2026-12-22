@@ -11,8 +11,8 @@
 use std::path::PathBuf;
 
 use dawal_core::{
-    CreateOrientation, CreatePageFormat, EnginePreference, PdfDocument, RichTextBox, SearchOptions, ShapeKind,
-    ShapeSpec, TableSpec, TextAlign, TextRect,
+    CreateOrientation, CreatePageFormat, EnginePreference, HeaderFooterSpec, PdfDocument, RichTextBox, SearchOptions,
+    ShapeKind, ShapeSpec, TableSpec, TextAlign, TextRect,
 };
 use lopdf::Document;
 use lopdf::content::Content;
@@ -710,4 +710,237 @@ fn edit_real_pdfs_undo_redo_and_q_depth_stress() {
     assert!((rot_annot.y - 50.0).abs() < 1.5, "y après +90° attendu ~50, eu {}", rot_annot.y);
     assert!((rot_annot.width - 40.0).abs() < 1.5);
     assert!((rot_annot.height - 80.0).abs() < 1.5);
+}
+
+#[test]
+fn table_in_place_edit_and_header_footer_on_blank_and_real_pdfs() {
+    // A. Document vierge 3 pages : tableau édité en place (jamais dupliqué) + en-têtes/pieds de page
+    let mut doc = PdfDocument::new_blank(CreatePageFormat::A4, false, 3, EnginePreference::Auto).unwrap();
+    let initial_table = TableSpec {
+        page: 0,
+        x: 56.7,
+        y: 100.0,
+        width: 480.0,
+        rows: vec![
+            vec!["Poste".into(), "Montant".into()],
+            vec!["Audit initial".into(), "100 000".into()],
+        ],
+        col_weights: vec![],
+        header_row: true,
+        header_bg: 0x1E3A5F,
+        header_text_color: 0xFFFFFF,
+        cell_bg: Some(0xFFFFFF),
+        zebra_bg: Some(0xF1F5F9),
+        border_color: 0x94A3B8,
+        border_width: 0.75,
+        font_family: "Arial".into(),
+        font_size: 11.0,
+        text_color: 0x111827,
+        bold: false,
+        italic: false,
+        underline: false,
+        cell_padding: 6.0,
+    };
+    doc.add_table(&initial_table).unwrap();
+    assert_eq!(doc.page_annotations(0).unwrap().len(), 1);
+
+    // Déplacer le tableau puis vérifier que `table_spec` reflète sa nouvelle position (x, y)
+    doc.move_annotation(0, 0, 20.0, 35.0).unwrap();
+    let read_back = doc.table_spec(0, 0).unwrap();
+    assert!((read_back.x - 76.7).abs() < 1.0);
+    assert!((read_back.y - 135.0).abs() < 1.0);
+    assert_eq!(read_back.rows.len(), 2);
+
+    // Modifier le tableau EN PLACE (ajout d'une 3e ligne + nouveau texte + bordure 1.5 pt)
+    let mut edited_table = read_back.clone();
+    edited_table.rows[1][0] = "Audit complet validé".into();
+    edited_table.rows.push(vec!["Déploiement".into(), "250 000".into()]);
+    edited_table.border_width = 1.5;
+    doc.replace_table(0, 0, &edited_table).unwrap();
+
+    // Toujours EXACTEMENT 1 tableau (zéro doublon), ancien texte remplacé, nouveau texte indexé
+    let annots = doc.page_annotations(0).unwrap();
+    assert_eq!(annots.len(), 1, "la modification d'un tableau ne doit jamais créer un second tableau");
+    assert_eq!(annots[0].kind, "table");
+    assert!((annots[0].rect.x - 76.7).abs() < 1.0);
+    assert!((annots[0].rect.y - 135.0).abs() < 1.0);
+    assert!(doc.search("Audit initial", &SearchOptions::default(), 5).unwrap().is_empty());
+    assert!(!doc.search("Audit complet validé", &SearchOptions::default(), 5).unwrap().is_empty());
+    assert!(!doc.search("Déploiement", &SearchOptions::default(), 5).unwrap().is_empty());
+
+    // Annuler / Rétablir la modification du tableau
+    assert!(doc.undo().unwrap());
+    assert!(!doc.search("Audit initial", &SearchOptions::default(), 5).unwrap().is_empty());
+    assert!(doc.search("Déploiement", &SearchOptions::default(), 5).unwrap().is_empty());
+    assert!(doc.redo().unwrap());
+    assert_eq!(doc.table_spec(0, 0).unwrap().rows.len(), 3);
+
+    // En-tête et pied de page avec saut de la page 1, variables {page}/{total}/{date} et filets
+    let hf = HeaderFooterSpec {
+        header_left: "Dawal PDF — Rapport".into(),
+        header_center: "".into(),
+        header_right: "{date}".into(),
+        footer_left: "Confidentiel".into(),
+        footer_center: "Page {page} / {total}".into(),
+        footer_right: "".into(),
+        font_family: "Arial".into(),
+        font_size: 9.5,
+        color: 0x475569,
+        bold: false,
+        italic: false,
+        margin_top_pt: 56.7,
+        margin_bottom_pt: 56.7,
+        margin_x_pt: 56.7,
+        header_rule: true,
+        footer_rule: true,
+        skip_first_page: true,
+        start_page_number: 1,
+        date_text: "22/12/2026".into(),
+    };
+    doc.set_header_footer(&hf).unwrap();
+    assert_eq!(doc.header_footer().unwrap(), Some(hf.clone()));
+    assert_eq!(count_bdc_tag(doc.bytes(), 0, b"DawalHF"), 0, "page 1 doit être ignorée (skip_first_page)");
+    assert_eq!(count_bdc_tag(doc.bytes(), 1, b"DawalHF"), 1);
+    assert_eq!(count_bdc_tag(doc.bytes(), 2, b"DawalHF"), 1);
+    assert!(!doc.search("Page 2 / 3", &SearchOptions::default(), 5).unwrap().is_empty());
+    assert!(!doc.search("Page 3 / 3", &SearchOptions::default(), 5).unwrap().is_empty());
+
+    // Mise à jour de l'en-tête/pied de page sans doublon (désormais aussi sur page 1)
+    let mut hf2 = hf.clone();
+    hf2.skip_first_page = false;
+    hf2.footer_center = "P.{page}/{total}".into();
+    doc.set_header_footer(&hf2).unwrap();
+    for p in 0..3 {
+        assert_eq!(count_bdc_tag(doc.bytes(), p, b"DawalHF"), 1, "aucun doublon /DawalHF sur page {p}");
+        let (max_d, final_d) = max_q_depth(doc.bytes(), p);
+        assert_eq!(final_d, 0);
+        assert!(max_d <= 4);
+    }
+    assert!(!doc.search("P.1/3", &SearchOptions::default(), 5).unwrap().is_empty());
+    assert!(doc.search("Page 2 / 3", &SearchOptions::default(), 5).unwrap().is_empty());
+
+    // Suppression de l'en-tête/pied de page + Undo
+    doc.remove_header_footer().unwrap();
+    assert_eq!(doc.header_footer().unwrap(), None);
+    for p in 0..3 {
+        assert_eq!(count_bdc_tag(doc.bytes(), p, b"DawalHF"), 0);
+    }
+    assert!(doc.undo().unwrap());
+    assert_eq!(doc.header_footer().unwrap(), Some(hf2));
+
+    // Enregistrement + réouverture : le tableau éditable et l'en-tête survivent parfaitement
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("table_hf_roundtrip.pdf");
+    doc.save_as(&out).unwrap();
+    let reopened = PdfDocument::open(&out).unwrap();
+    assert_eq!(reopened.table_spec(0, 0).unwrap().rows.len(), 3);
+    assert!(reopened.header_footer().unwrap().is_some());
+    assert!(!reopened.render_page(0, 1.0).unwrap().png.is_empty());
+
+    // B. Vrais PDF (contrat-libreoffice + ndimbal_test.pdf 19 pages + proforma_test.pdf CMYK)
+    let mut real_paths = vec![fixture("contrat-libreoffice.pdf")];
+    for var in ["DAWAL_TEST_NDIMBAL", "DAWAL_TEST_PROFORMA"] {
+        if let Ok(p) = std::env::var(var) {
+            let pb = PathBuf::from(p);
+            if pb.exists() {
+                real_paths.push(pb);
+            }
+        }
+    }
+    for path in real_paths {
+        let orig = std::fs::read(&path).unwrap();
+        let mut rdoc = PdfDocument::open(&path).unwrap();
+        let n_pages = rdoc.page_count();
+        let real_hf = HeaderFooterSpec {
+            header_left: "Dawal QA".into(),
+            header_center: "".into(),
+            header_right: "{date}".into(),
+            footer_left: "".into(),
+            footer_center: "Page {page} / {total}".into(),
+            footer_right: "".into(),
+            font_family: "Arial".into(),
+            font_size: 9.0,
+            color: 0x475569,
+            bold: false,
+            italic: false,
+            margin_top_pt: 56.7,
+            margin_bottom_pt: 56.7,
+            margin_x_pt: 56.7,
+            header_rule: true,
+            footer_rule: true,
+            skip_first_page: false,
+            start_page_number: 1,
+            date_text: "22/12/2026".into(),
+        };
+        rdoc.set_header_footer(&real_hf).unwrap();
+        assert_eq!(rdoc.header_footer().unwrap(), Some(real_hf.clone()));
+        assert!(!rdoc.search(&format!("Page {n_pages} / {n_pages}"), &SearchOptions::default(), 5).unwrap().is_empty());
+
+        // Ajout + édition en place d'un tableau sur le vrai PDF
+        rdoc.add_table(&initial_table).unwrap();
+        let mut t2 = rdoc.table_spec(0, 0).unwrap();
+        t2.rows[0][0] = "Colonne mise à jour".into();
+        rdoc.replace_table(0, 0, &t2).unwrap();
+        assert_eq!(rdoc.page_annotations(0).unwrap().len(), 1);
+        assert!(!rdoc.search("Colonne mise à jour", &SearchOptions::default(), 5).unwrap().is_empty());
+        assert!(!rdoc.render_page(0, 1.0).unwrap().png.is_empty());
+        let (max_d, final_d) = max_q_depth(rdoc.bytes(), 0);
+        assert_eq!(final_d, 0, "q/Q déséquilibré sur {:?}", path);
+        assert!(max_d <= 8, "q/Q trop profond sur {:?} : {max_d}", path);
+
+        // 3 Undo → retour octet par octet à l'original !
+        for _ in 0..3 {
+            assert!(rdoc.undo().unwrap());
+        }
+        assert_eq!(rdoc.bytes(), orig.as_slice(), "undo intégral attendu sur {:?}", path);
+    }
+
+    // C. Cas limites QA : petites marges (5 mm / 14.17 pt → pas de panic), 1 page avec skip_first_page (no-op sans Undo),
+    //    et modification d'un tableau après rotation +90° (doit rester dans les limites de la page).
+    let mut edge = PdfDocument::new_blank(CreatePageFormat::A4, false, 1, EnginePreference::Auto).unwrap();
+    let tiny_margin_hf = HeaderFooterSpec {
+        header_left: "Test 5mm".into(),
+        header_center: "".into(),
+        header_right: "{page}/{total}".into(),
+        footer_left: "Bas".into(),
+        footer_center: "{page}".into(),
+        footer_right: "".into(),
+        font_family: "Arial".into(),
+        font_size: 14.0,
+        color: 0x111827,
+        bold: false,
+        italic: false,
+        margin_top_pt: 14.17,
+        margin_bottom_pt: 14.17,
+        margin_x_pt: 14.17,
+        header_rule: true,
+        footer_rule: true,
+        skip_first_page: true,
+        start_page_number: 1,
+        date_text: "22/12/2026".into(),
+    };
+    // 1 page + skip_first_page = true → no-op, aucune étape Undo créée
+    edge.set_header_footer(&tiny_margin_hf).unwrap();
+    assert_eq!(edge.undo_label(), None);
+
+    // Maintenant avec skip_first_page = false et marges minuscules (5 mm) + police 14 pt : aucun panic !
+    let mut active_tiny = tiny_margin_hf;
+    active_tiny.skip_first_page = false;
+    edge.set_header_footer(&active_tiny).unwrap();
+    assert!(!edge.render_page(0, 1.0).unwrap().png.is_empty());
+
+    // Tableau sur page pivotée à +90° puis modifié en place : doit rester dans les limites affichées
+    edge.add_table(&initial_table).unwrap();
+    edge.rotate_page(0, 90).unwrap();
+    let pw_rot = edge.page_size(0).unwrap().width;
+    let rot_tbl = edge.table_spec(0, 0).unwrap();
+    edge.replace_table(0, 0, &rot_tbl).unwrap();
+    let clamped_annot = edge.page_annotations(0).unwrap()[0].rect;
+    assert!(
+        clamped_annot.x + clamped_annot.width <= pw_rot + 1.0,
+        "le tableau édité après rotation ne doit pas dépasser la page ({} + {} > {})",
+        clamped_annot.x,
+        clamped_annot.width,
+        pw_rot
+    );
 }

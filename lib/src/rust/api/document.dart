@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'tools.dart';
 
-// These functions are ignored because they are not marked as `pub`: `split_target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `hf_from_core`, `hf_to_core`, `split_target`, `table_spec_from_core`, `table_spec_to_core`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// `true` si le fichier demande un mot de passe pour s'ouvrir.
 Future<bool> pdfNeedsPassword({required String path}) =>
@@ -104,6 +104,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
     required ExportOptionsDto options,
   });
 
+  /// Lit l'en-tête / pied de page du document s'il existe.
+  Future<HeaderFooterSpecDto?> headerFooter();
+
   /// Toutes les images du document avec leur position.
   Future<List<PageImageDto>> images();
 
@@ -194,6 +197,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
   /// Nom de l'action qu'« Rétablir » refera, s'il y en a une.
   String? get redoLabel;
 
+  /// Supprime l'en-tête et le pied de page du document.
+  Future<void> removeHeaderFooter();
+
   /// Retire la protection (le fichier enregistré ne sera plus chiffré).
   void removeProtection();
 
@@ -247,6 +253,13 @@ abstract class DawalDocument implements RustOpaqueInterface {
     required String newText,
   });
 
+  /// Remplace en place un tableau existant sans créer de doublon.
+  Future<void> replaceTable({
+    required int page,
+    required int index,
+    required TableSpecDto spec,
+  });
+
   /// Modifie le style (police, taille, gras, italique, souligné, barré, couleur…) d'un paragraphe existant.
   Future<void> restyleBlock({
     required int page,
@@ -280,10 +293,16 @@ abstract class DawalDocument implements RustOpaqueInterface {
   /// Sécurité du document : chiffrement, mot de passe d'ouverture, droits.
   SecurityInfoDto security();
 
+  /// Applique ou met à jour l'en-tête et le pied de page sur le document.
+  Future<void> setHeaderFooter({required HeaderFooterSpecDto spec});
+
   SignatureInfoDto signatureInfo();
 
   /// Change le moteur de rendu (hayro / PDFium) sur le document en mémoire sans perdre les modifications.
   Future<void> switchEngine({required EngineChoice engine});
+
+  /// Lit la configuration complète d'un tableau existant sur une page pour le modifier en place.
+  Future<TableSpecDto> tableSpec({required int page, required int index});
 
   /// Paragraphes éditables d'une page (outil « Modifier le texte »).
   Future<List<TextBlockDto>> textBlocks({required int page});
@@ -318,6 +337,98 @@ enum EngineChoice {
   auto,
   hayro,
   pdfium,
+}
+
+/// En-tête et pied de page normalisés (avec variables `{page}`, `{total}`, `{date}`).
+class HeaderFooterSpecDto {
+  final String headerLeft;
+  final String headerCenter;
+  final String headerRight;
+  final String footerLeft;
+  final String footerCenter;
+  final String footerRight;
+  final String fontFamily;
+  final double fontSize;
+  final int color;
+  final bool bold;
+  final bool italic;
+  final double marginTopPt;
+  final double marginBottomPt;
+  final double marginXPt;
+  final bool headerRule;
+  final bool footerRule;
+  final bool skipFirstPage;
+  final int startPageNumber;
+  final String dateText;
+
+  const HeaderFooterSpecDto({
+    required this.headerLeft,
+    required this.headerCenter,
+    required this.headerRight,
+    required this.footerLeft,
+    required this.footerCenter,
+    required this.footerRight,
+    required this.fontFamily,
+    required this.fontSize,
+    required this.color,
+    required this.bold,
+    required this.italic,
+    required this.marginTopPt,
+    required this.marginBottomPt,
+    required this.marginXPt,
+    required this.headerRule,
+    required this.footerRule,
+    required this.skipFirstPage,
+    required this.startPageNumber,
+    required this.dateText,
+  });
+
+  @override
+  int get hashCode =>
+      headerLeft.hashCode ^
+      headerCenter.hashCode ^
+      headerRight.hashCode ^
+      footerLeft.hashCode ^
+      footerCenter.hashCode ^
+      footerRight.hashCode ^
+      fontFamily.hashCode ^
+      fontSize.hashCode ^
+      color.hashCode ^
+      bold.hashCode ^
+      italic.hashCode ^
+      marginTopPt.hashCode ^
+      marginBottomPt.hashCode ^
+      marginXPt.hashCode ^
+      headerRule.hashCode ^
+      footerRule.hashCode ^
+      skipFirstPage.hashCode ^
+      startPageNumber.hashCode ^
+      dateText.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HeaderFooterSpecDto &&
+          runtimeType == other.runtimeType &&
+          headerLeft == other.headerLeft &&
+          headerCenter == other.headerCenter &&
+          headerRight == other.headerRight &&
+          footerLeft == other.footerLeft &&
+          footerCenter == other.footerCenter &&
+          footerRight == other.footerRight &&
+          fontFamily == other.fontFamily &&
+          fontSize == other.fontSize &&
+          color == other.color &&
+          bold == other.bold &&
+          italic == other.italic &&
+          marginTopPt == other.marginTopPt &&
+          marginBottomPt == other.marginBottomPt &&
+          marginXPt == other.marginXPt &&
+          headerRule == other.headerRule &&
+          footerRule == other.footerRule &&
+          skipFirstPage == other.skipFirstPage &&
+          startPageNumber == other.startPageNumber &&
+          dateText == other.dateText;
 }
 
 /// Modèles OCR : présents ou non, où, et combien à télécharger.
@@ -1064,7 +1175,7 @@ class StrokePointDto {
           y == other.y;
 }
 
-/// Tableau complet à insérer sur une page.
+/// Tableau complet à insérer ou modifier sur une page.
 class TableSpecDto {
   final int page;
   final double x;
