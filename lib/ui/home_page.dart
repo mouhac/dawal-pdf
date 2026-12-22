@@ -611,7 +611,7 @@ class _RecentsTableState extends State<_RecentsTable> {
       children: [
         Row(
           children: [
-            Flexible(
+            Expanded(
               child: Text(
                 widget.title,
                 maxLines: 1,
@@ -619,7 +619,7 @@ class _RecentsTableState extends State<_RecentsTable> {
                 style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 12),
             SegmentedButton<bool>(
               showSelectedIcon: false,
               segments: const [

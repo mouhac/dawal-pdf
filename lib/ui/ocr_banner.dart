@@ -51,7 +51,7 @@ class OcrBanner extends StatelessWidget {
                 children: [
                   const Icon(LucideIcons.scanText, size: 18, color: DawalColors.brand),
                   const SizedBox(width: 10),
-                  Flexible(
+                  Expanded(
                     child: Text(
                       running
                           ? status

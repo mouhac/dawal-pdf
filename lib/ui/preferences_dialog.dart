@@ -45,7 +45,7 @@ Future<void> showPreferences(BuildContext context) =>
 void showAbout(BuildContext context) => showAboutDialog(
   context: context,
   applicationName: 'Dawal PDF',
-  applicationVersion: 'version 0.7.0',
+  applicationVersion: 'version 0.7.1',
   applicationIcon: const DawalLogo(size: 48),
   applicationLegalese: '© 2026 Eureka Digital Business\nCœur 100 % Rust · interface Flutter',
 );
@@ -94,8 +94,15 @@ class _PreferencesDialogState extends State<_PreferencesDialog> {
             children: [
               Row(
                 children: [
-                  const Text('Préférences', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-                  const Spacer(),
+                  const Expanded(
+                    child: Text(
+                      'Préférences',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(LucideIcons.x)),
                 ],
               ),

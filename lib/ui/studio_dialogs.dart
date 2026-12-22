@@ -249,11 +249,15 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                 children: [
                   const Icon(LucideIcons.table2, color: DawalColors.brand, size: 22),
                   const SizedBox(width: 10),
-                  const Text(
-                    'Créer et insérer un tableau',
-                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                  const Expanded(
+                    child: Text(
+                      'Créer et insérer un tableau',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                    ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(LucideIcons.x)),
                 ],
               ),
@@ -735,11 +739,15 @@ class _SignatureStudioDialogState extends State<_SignatureStudioDialog> {
                 children: [
                   const Icon(LucideIcons.signature, color: DawalColors.brand, size: 22),
                   const SizedBox(width: 10),
-                  const Text(
-                    'Créer ou choisir une signature',
-                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                  const Expanded(
+                    child: Text(
+                      'Créer ou choisir une signature',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                    ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(LucideIcons.x)),
                 ],
               ),

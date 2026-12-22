@@ -746,9 +746,16 @@ class StudioEditPanel extends StatelessWidget {
                                   onChanged();
                                 },
                               ),
-                              const Text('Colorier l\'intérieur', style: TextStyle(fontSize: 12.5)),
-                              const Spacer(),
-                              if (studio.useFill)
+                              const Expanded(
+                                child: Text(
+                                  'Colorier l\'intérieur',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12.5),
+                                ),
+                              ),
+                              if (studio.useFill) ...[
+                                const SizedBox(width: 6),
                                 _ColorPickerChip(
                                   tooltip: 'Couleur de remplissage',
                                   color: studio.fillColor,
@@ -758,6 +765,7 @@ class StudioEditPanel extends StatelessWidget {
                                     onChanged();
                                   },
                                 ),
+                              ],
                             ],
                           ),
                         ],

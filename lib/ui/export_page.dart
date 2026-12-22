@@ -509,8 +509,15 @@ class _ExportPageState extends State<ExportPage> {
                   if (meta.format == ExportFormatDto.jpeg) ...[
                     Row(
                       children: [
-                        const Text('Qualité JPEG', style: TextStyle(fontWeight: FontWeight.w600)),
-                        const Spacer(),
+                        const Expanded(
+                          child: Text(
+                            'Qualité JPEG',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         Text('${_jpegQuality.round()} %', style: TextStyle(color: palette.muted)),
                       ],
                     ),

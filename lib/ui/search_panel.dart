@@ -582,6 +582,7 @@ class _CountLabel extends StatelessWidget {
     if (search.query.isEmpty) return const SizedBox.shrink();
     if (search.busy && !search.hasHits) {
       return Row(
+        mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),

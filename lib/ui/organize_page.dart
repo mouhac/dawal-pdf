@@ -644,7 +644,7 @@ class _PageTile extends StatelessWidget {
                   color: selected ? DawalColors.brand : palette.muted,
                 ),
                 const SizedBox(width: 6),
-                Flexible(
+                Expanded(
                   child: Text(
                     'Page ${index + 1}',
                     maxLines: 1,
@@ -652,8 +652,8 @@ class _PageTile extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                   ),
                 ),
-                const Spacer(),
-                if (rotDeg != 0)
+                if (rotDeg != 0) ...[
+                  const SizedBox(width: 6),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                     decoration: BoxDecoration(
@@ -665,6 +665,7 @@ class _PageTile extends StatelessWidget {
                       style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: DawalColors.brand),
                     ),
                   ),
+                ],
               ],
             ),
             const SizedBox(height: 6),
