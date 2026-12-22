@@ -37,6 +37,49 @@ pub enum TextAlign {
     Left,
     Center,
     Right,
+    Justify,
+}
+
+impl TextAlign {
+    fn to_code(self) -> i64 {
+        match self {
+            Self::Left => 0,
+            Self::Center => 1,
+            Self::Right => 2,
+            Self::Justify => 3,
+        }
+    }
+
+    fn from_code(code: i64) -> Self {
+        match code {
+            1 => Self::Center,
+            2 => Self::Right,
+            3 => Self::Justify,
+            _ => Self::Left,
+        }
+    }
+}
+
+/// Annotation graphique ou tableau ajouté dans l'éditeur (sélectionnable, déplaçable, supprimable).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageAnnotation {
+    pub page: usize,
+    pub index: usize,
+    /// Type d'objet (`"highlight"`, `"underline"`, `"strikethrough"`, `"rectangle"`,
+    /// `"ellipse"`, `"line"`, `"arrow"`, `"freehand"`, `"table"`).
+    pub kind: String,
+    /// Cadre englobant en points PDF affichés (origine en haut à gauche).
+    pub rect: TextRect,
+}
+
+/// Métadonnées d'une zone de texte créée par Dawal (`/DawalText << … >> BDC … EMC`).
+#[derive(Debug, Clone)]
+pub(crate) struct DawalTextSpan {
+    pub(crate) start_op: usize,
+    pub(crate) end_op: usize,
+    /// Rotation `/Rotate` de la page (en degrés, 0/90/180/270) au moment de la création.
+    pub(crate) rot: i64,
+    pub(crate) spec: RichTextBox,
 }
 
 /// Zone de texte mise en forme à ajouter sur une page.
@@ -298,7 +341,7 @@ fn sanitize(s: &str) -> String {
         .collect()
 }
 
-fn wrap_lines(text: &str, font: &mut RichFont, size: f64, max_w: f64, char_spacing: f64) -> Vec<String> {
+fn wrap_lines_meta(text: &str, font: &mut RichFont, size: f64, max_w: f64, char_spacing: f64) -> Vec<(String, bool)> {
     let clean = sanitize(text);
     let max_w = max_w.max(size * 1.5);
     let cs = char_spacing;
@@ -310,7 +353,7 @@ fn wrap_lines(text: &str, font: &mut RichFont, size: f64, max_w: f64, char_spaci
     let mut out = Vec::new();
     for para in clean.split('\n') {
         if para.is_empty() {
-            out.push(String::new());
+            out.push((String::new(), true));
             continue;
         }
         let mut cur = String::new();
@@ -335,7 +378,7 @@ fn wrap_lines(text: &str, font: &mut RichFont, size: f64, max_w: f64, char_spaci
                 continue;
             }
             if !cur.trim().is_empty() {
-                out.push(std::mem::take(&mut cur));
+                out.push((std::mem::take(&mut cur), false));
                 cur_w = 0.0;
             } else {
                 cur.clear();
@@ -348,7 +391,7 @@ fn wrap_lines(text: &str, font: &mut RichFont, size: f64, max_w: f64, char_spaci
                 for ch in word.chars() {
                     let cw = font.char_width_em(ch) * size + if cur.is_empty() { 0.0 } else { cs };
                     if !cur.is_empty() && cur_w + cw > max_w {
-                        out.push(std::mem::take(&mut cur));
+                        out.push((std::mem::take(&mut cur), false));
                         cur_w = 0.0;
                     }
                     cur.push(ch);
@@ -356,12 +399,16 @@ fn wrap_lines(text: &str, font: &mut RichFont, size: f64, max_w: f64, char_spaci
                 }
             }
         }
-        out.push(cur);
+        out.push((cur, true));
     }
     if out.is_empty() {
-        out.push(String::new());
+        out.push((String::new(), true));
     }
     out
+}
+
+fn wrap_lines(text: &str, font: &mut RichFont, size: f64, max_w: f64, char_spacing: f64) -> Vec<String> {
+    wrap_lines_meta(text, font, size, max_w, char_spacing).into_iter().map(|(l, _)| l).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -477,8 +524,27 @@ fn push_text_line(
 struct PageOverlayContext {
     inc: IncrementalDocument,
     page_id: ObjectId,
+    page_rot: i64,
     to_user: Affine,
     resources: Dictionary,
+}
+
+/// Lit l'angle `/Rotate` effectif d'une page (propre ou hérité d'un parent `/Pages`), normalisé dans `{0, 90, 180, 270}`.
+pub(crate) fn page_rotation_deg(doc: &Document, page_id: ObjectId) -> i64 {
+    let mut cur_id = Some(page_id);
+    let mut guard = 0;
+    while let Some(id) = cur_id {
+        guard += 1;
+        if guard > 64 {
+            break;
+        }
+        let Ok(d) = doc.get_dictionary(id) else { break };
+        if let Ok(r) = d.get(b"Rotate").and_then(Object::as_i64) {
+            return r.rem_euclid(360);
+        }
+        cur_id = d.get(b"Parent").and_then(Object::as_reference).ok();
+    }
+    0
 }
 
 impl PageOverlayContext {
@@ -492,12 +558,13 @@ impl PageOverlayContext {
             .into_values()
             .nth(page)
             .ok_or_else(|| DawalError::Edit(format!("la page {} n'existe pas", page + 1)))?;
+        let page_rot = page_rotation_deg(&doc, page_id);
         let pdf = Pdf::new(Arc::new(data.to_vec())).map_err(|_| DawalError::InvalidPdf)?;
         let to_display: Affine = pdf.pages().get(page).map(|p| p.initial_transform(true).to_kurbo()).unwrap_or_default();
         let to_user = to_display.inverse();
         let resources = merged_page_resources(&doc, page_id);
         let inc = IncrementalDocument::create_from(data.to_vec(), doc);
-        Ok(Self { inc, page_id, to_user, resources })
+        Ok(Self { inc, page_id, page_rot, to_user, resources })
     }
 
     fn alloc_name(&self, category: &[u8], prefix: &str) -> Vec<u8> {
@@ -535,10 +602,15 @@ impl PageOverlayContext {
     }
 
     fn finish(mut self, overlay_ops: Vec<Operation>) -> Result<Vec<u8>> {
-        let mut wrapped = Vec::with_capacity(overlay_ops.len() + 2);
-        wrapped.push(Operation::new("q", vec![]));
-        wrapped.extend(overlay_ops);
-        wrapped.push(Operation::new("Q", vec![]));
+        let wrapped = if ops_need_q_wrap(&overlay_ops) {
+            let mut w = Vec::with_capacity(overlay_ops.len() + 2);
+            w.push(Operation::new("q", vec![]));
+            w.extend(overlay_ops);
+            w.push(Operation::new("Q", vec![]));
+            w
+        } else {
+            overlay_ops
+        };
 
         let mut overlay_stream = Stream::new(Dictionary::new(), Content { operations: wrapped }.encode()?);
         let _ = overlay_stream.compress();
@@ -546,16 +618,22 @@ impl PageOverlayContext {
 
         // Récupère les flux /Contents existants sans les modifier.
         // Pour éviter d'empiler indéfiniment des paires q/Q (limite ISO 32000 = 28 niveaux),
-        // on n'enveloppe le flux d'origine qu'une seule fois (marqué `%dawal-q`) puis on
-        // ajoute simplement chaque nouveau flux autonome `q … Q` à la suite.
+        // on n'enveloppe le flux d'origine que s'il laisse réellement un état graphique ouvert
+        // ou non isolé au niveau racine (ce qui évite les empilements même après une réécriture
+        // du flux par `replace.rs` qui retire les commentaires `%dawal-q`).
         let prev_doc = self.inc.get_prev_documents();
         let existing_refs = existing_content_refs(prev_doc, self.page_id);
+        let (existing_needs_wrap, existing_unclosed_q) = if existing_refs.is_empty() {
+            (false, 0)
+        } else {
+            streams_q_stats(prev_doc, &existing_refs)
+        };
         let already_wrapped = existing_refs.first().is_some_and(|id| {
             prev_doc
                 .get_object(*id)
                 .and_then(Object::as_stream)
                 .is_ok_and(|s| s.content.starts_with(b"%dawal-q"))
-        });
+        }) || (!existing_refs.is_empty() && !existing_needs_wrap);
         let new_contents = if existing_refs.is_empty() {
             Object::Reference(overlay_id)
         } else if already_wrapped {
@@ -564,7 +642,12 @@ impl PageOverlayContext {
             Object::Array(arr)
         } else {
             let q_id = self.inc.new_document.add_object(Stream::new(Dictionary::new(), b"%dawal-q\nq\n".to_vec()));
-            let big_q_id = self.inc.new_document.add_object(Stream::new(Dictionary::new(), b"\nQ\n".to_vec()));
+            let mut close_bytes = Vec::with_capacity((existing_unclosed_q + 1) * 2 + 2);
+            close_bytes.push(b'\n');
+            for _ in 0..=existing_unclosed_q {
+                close_bytes.extend_from_slice(b"Q\n");
+            }
+            let big_q_id = self.inc.new_document.add_object(Stream::new(Dictionary::new(), close_bytes));
             let mut arr = Vec::with_capacity(existing_refs.len() + 3);
             arr.push(Object::Reference(q_id));
             for id in existing_refs {
@@ -585,6 +668,60 @@ impl PageOverlayContext {
         self.inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
         Ok(out)
     }
+}
+
+/// Analyse l'état `q/Q` d'une suite d'opérateurs : renvoie `(needs_wrap, unclosed_q)`.
+/// `needs_wrap` vaut `true` si un `q` reste ouvert, si un `Q` est en trop ou si un opérateur
+/// d'état graphique est exécuté au niveau racine (`depth == 0`).
+pub(crate) fn ops_q_stats(ops: &[Operation]) -> (bool, usize) {
+    let mut depth = 0i32;
+    let mut dirty = false;
+    for op in ops {
+        match op.operator.as_str() {
+            "q" => depth += 1,
+            "Q" => {
+                if depth == 0 {
+                    dirty = true;
+                } else {
+                    depth -= 1;
+                }
+            }
+            "cm" | "w" | "J" | "j" | "M" | "d" | "ri" | "i" | "gs" | "CS" | "cs" | "SC" | "SCN" | "sc" | "scn"
+            | "G" | "g" | "RG" | "rg" | "K" | "k" | "Tc" | "Tw" | "Tz" | "TL" | "Tf" | "Tr" | "Ts" | "W" | "W*"
+                if depth == 0 =>
+            {
+                dirty = true;
+            }
+            _ => {}
+        }
+    }
+    let unclosed = depth.max(0) as usize;
+    (dirty || unclosed > 0, unclosed)
+}
+
+/// `true` si la suite d'opérateurs laisse un `q` non fermé ou modifie l'état graphique
+/// (matrice, couleur, épaisseur, police, découpe…) au niveau racine (`depth == 0`).
+pub(crate) fn ops_need_q_wrap(ops: &[Operation]) -> bool {
+    ops_q_stats(ops).0
+}
+
+fn streams_q_stats(doc: &Document, refs: &[ObjectId]) -> (bool, usize) {
+    let mut raw = Vec::new();
+    for &id in refs {
+        let Ok(s) = doc.get_object(id).and_then(Object::as_stream) else {
+            return (true, 0);
+        };
+        if let Ok(dec) = s.decompressed_content() {
+            raw.extend_from_slice(&dec);
+            raw.push(b'\n');
+        } else {
+            return (true, 0);
+        }
+    }
+    let Ok(content) = Content::decode(&raw) else {
+        return (true, 0);
+    };
+    ops_q_stats(&content.operations)
 }
 
 /// Fusionne le dictionnaire `/Resources` propre de la page et ceux hérités des parents,
@@ -637,21 +774,32 @@ fn existing_content_refs(doc: &Document, page_id: ObjectId) -> Vec<ObjectId> {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Zone de texte riche
+// 1. Zone de texte riche (balisée `/DawalText` pour réédition sans perte)
 // ---------------------------------------------------------------------------
 
-/// Ajoute une zone de texte formaté sur une page (police, taille, gras, italique,
-/// souligné, barré, couleur, fond et alignement).
-pub fn add_text_box(data: &[u8], spec: &RichTextBox) -> Result<Vec<u8>> {
+fn finite_rect(r: TextRect) -> Result<()> {
+    if r.x.is_finite() && r.y.is_finite() && r.width.is_finite() && r.height.is_finite() {
+        Ok(())
+    } else {
+        Err(DawalError::Edit("coordonnées invalides (non finies)".into()))
+    }
+}
+
+fn build_text_box_ops(
+    spec: &RichTextBox,
+    to_user: Affine,
+    page_rot: i64,
+    font_res: Vec<u8>,
+    doc: &mut Document,
+) -> Result<(Vec<Operation>, Option<ObjectId>)> {
     if spec.text.trim().is_empty() {
         return Err(DawalError::NothingToDo);
     }
+    finite_rect(spec.rect)?;
     if !spec.font_size.is_finite() || !(4.0..=200.0).contains(&spec.font_size) {
         return Err(DawalError::Edit("taille de police invalide (4 à 200 pt)".into()));
     }
-    let mut ctx = PageOverlayContext::open(data, spec.page)?;
-    let font_res = ctx.alloc_name(b"Font", "DawalF");
-    let mut font = RichFont::open(&spec.font_family, spec.bold, spec.italic, font_res.clone());
+    let mut font = RichFont::open(&spec.font_family, spec.bold, spec.italic, font_res);
 
     let size = spec.font_size as f64;
     let line_spacing = if spec.line_spacing.is_finite() && spec.line_spacing >= 0.85 {
@@ -668,17 +816,44 @@ pub fn add_text_box(data: &[u8], spec: &RichTextBox) -> Result<Vec<u8>> {
     let pad = if spec.background_color.is_some() { 4.0 } else { 0.0 };
     let box_w = (spec.rect.width as f64).max(size * 3.0);
     let avail_w = (box_w - 2.0 * pad).max(size * 2.0);
-    let lines = wrap_lines(&spec.text, &mut font, size, avail_w, char_spacing);
+    let clean_text = sanitize(&spec.text);
+    let lines = wrap_lines_meta(&clean_text, &mut font, size, avail_w, char_spacing);
     let content_h = lines.len() as f64 * leading + 2.0 * pad;
     let box_h = (spec.rect.height as f64).max(content_h);
 
-    let mut ops = Vec::new();
     let x0 = spec.rect.x as f64;
     let y0 = spec.rect.y as f64;
 
+    let mut meta = dictionary! {
+        "V" => 1i64,
+        "Rot" => page_rot,
+        "X" => Object::Real(x0),
+        "Y" => Object::Real(y0),
+        "W" => Object::Real(box_w),
+        "H" => Object::Real(box_h),
+        "Font" => Object::String(spec.font_family.as_bytes().to_vec(), StringFormat::Hexadecimal),
+        "Size" => Object::Real(size),
+        "B" => i64::from(spec.bold),
+        "I" => i64::from(spec.italic),
+        "U" => i64::from(spec.underline),
+        "S" => i64::from(spec.strikethrough),
+        "Col" => spec.color as i64,
+        "Align" => spec.align.to_code(),
+        "LS" => Object::Real(line_spacing),
+        "CS" => Object::Real(char_spacing),
+        "Text" => Object::String(clean_text.into_bytes(), StringFormat::Hexadecimal),
+    };
+    if let Some(bg) = spec.background_color {
+        meta.set("Bg", Object::Integer(bg as i64));
+    }
+
+    let mut ops = Vec::new();
+    ops.push(Operation::new("BDC", vec![Object::Name(b"DawalText".to_vec()), Object::Dictionary(meta)]));
+    ops.push(Operation::new("q", vec![]));
+
     if let Some(bg) = spec.background_color {
         ops.push(fill_rgb_op(bg));
-        push_rect_path(&mut ops, ctx.to_user, x0, y0, box_w, box_h);
+        push_rect_path(&mut ops, to_user, x0, y0, box_w, box_h);
         ops.push(Operation::new("f", vec![]));
     }
 
@@ -690,32 +865,80 @@ pub fn add_text_box(data: &[u8], spec: &RichTextBox) -> Result<Vec<u8>> {
     let rule_w = (size * 0.065).clamp(0.5, 4.0);
     ops.push(Operation::new("w", vec![Object::Real(rule_w)]));
 
-    for (idx, line) in lines.iter().enumerate() {
+    let space_w = font.char_width_em(' ') * size + char_spacing;
+
+    for (idx, (line, is_para_end)) in lines.iter().enumerate() {
         if line.is_empty() {
             continue;
         }
         let extra_cs = char_spacing * (line.chars().count().saturating_sub(1) as f64);
         let line_w = (font.text_width(line, size) + extra_cs).max(0.0);
-        let dx = match spec.align {
-            TextAlign::Left => x0 + pad,
-            TextAlign::Center => x0 + pad + ((avail_w - line_w) / 2.0).max(0.0),
-            TextAlign::Right => x0 + pad + (avail_w - line_w).max(0.0),
-        };
         let baseline_y = y0 + pad + size * 0.88 + idx as f64 * leading;
-        let encoded = font.encode_object(line);
-        push_text_line(&mut ops, ctx.to_user, dx, baseline_y, font.resource(), size, encoded);
-        if spec.underline {
-            let uy = baseline_y + size * 0.14;
-            push_line(&mut ops, ctx.to_user, dx, uy, dx + line_w, uy);
-        }
-        if spec.strikethrough {
-            let sy = baseline_y - size * 0.28;
-            push_line(&mut ops, ctx.to_user, dx, sy, dx + line_w, sy);
+
+        // Justification compatible Type0 CIDFont (ISO 32000 §9.3.3 : Tw est ignoré en 2 octets)
+        // et Type1 standard : on répartit l'excédent horizontal entre les mots par positionnement Tm.
+        let words: Vec<&str> = line.split(' ').filter(|w| !w.is_empty()).collect();
+        if spec.align == TextAlign::Justify && !*is_para_end && words.len() >= 2 && avail_w > line_w + 0.5 {
+            let gaps = (words.len() - 1) as f64;
+            let extra_gap = ((avail_w - line_w) / gaps).clamp(0.0, size * 1.15);
+            let mut cur_x = x0 + pad;
+            let start_x = cur_x;
+            for (wi, word) in words.iter().enumerate() {
+                let is_last = wi + 1 == words.len();
+                let chunk = if is_last { word.to_string() } else { format!("{word} ") };
+                let chunk_cs = char_spacing * (chunk.chars().count().saturating_sub(1) as f64);
+                let chunk_w = (font.text_width(&chunk, size) + chunk_cs).max(0.0);
+                let encoded = font.encode_object(&chunk);
+                push_text_line(&mut ops, to_user, cur_x, baseline_y, font.resource(), size, encoded);
+                cur_x += chunk_w;
+                if !is_last {
+                    cur_x += char_spacing + extra_gap;
+                }
+            }
+            let rendered_w = (cur_x - start_x).max(line_w);
+            if spec.underline {
+                let uy = baseline_y + size * 0.14;
+                push_line(&mut ops, to_user, start_x, uy, start_x + rendered_w, uy);
+            }
+            if spec.strikethrough {
+                let sy = baseline_y - size * 0.28;
+                push_line(&mut ops, to_user, start_x, sy, start_x + rendered_w, sy);
+            }
+            let _ = space_w;
+        } else {
+            let dx = match spec.align {
+                TextAlign::Left | TextAlign::Justify => x0 + pad,
+                TextAlign::Center => x0 + pad + ((avail_w - line_w) / 2.0).max(0.0),
+                TextAlign::Right => x0 + pad + (avail_w - line_w).max(0.0),
+            };
+            let encoded = font.encode_object(line);
+            push_text_line(&mut ops, to_user, dx, baseline_y, font.resource(), size, encoded);
+            if spec.underline {
+                let uy = baseline_y + size * 0.14;
+                push_line(&mut ops, to_user, dx, uy, dx + line_w, uy);
+            }
+            if spec.strikethrough {
+                let sy = baseline_y - size * 0.28;
+                push_line(&mut ops, to_user, dx, sy, dx + line_w, sy);
+            }
         }
     }
 
-    if let Some(font_id) = font.build_object(&mut ctx.inc.new_document)? {
-        ctx.add_resource(b"Font", font_res, font_id);
+    ops.push(Operation::new("Q", vec![]));
+    ops.push(Operation::new("EMC", vec![]));
+
+    let font_id = font.build_object(doc)?;
+    Ok((ops, font_id))
+}
+
+/// Ajoute une zone de texte formaté sur une page (police, taille, gras, italique,
+/// souligné, barré, couleur, fond et alignement).
+pub fn add_text_box(data: &[u8], spec: &RichTextBox) -> Result<Vec<u8>> {
+    let mut ctx = PageOverlayContext::open(data, spec.page)?;
+    let font_res = ctx.alloc_name(b"Font", "DawalF");
+    let (ops, font_id) = build_text_box_ops(spec, ctx.to_user, ctx.page_rot, font_res.clone(), &mut ctx.inc.new_document)?;
+    if let Some(id) = font_id {
+        ctx.add_resource(b"Font", font_res, id);
     }
     ctx.finish(ops)
 }
@@ -727,16 +950,24 @@ pub fn add_text_box(data: &[u8], spec: &RichTextBox) -> Result<Vec<u8>> {
 /// Ajoute une annotation graphique (surligneur, souligné, barré, rectangle, ellipse,
 /// ligne, flèche ou dessin à main levée / signature manuscrite).
 pub fn add_shape(data: &[u8], spec: &ShapeSpec) -> Result<Vec<u8>> {
+    finite_rect(spec.rect)?;
+    for stroke in &spec.strokes {
+        for &(px, py) in stroke {
+            if !px.is_finite() || !py.is_finite() {
+                return Err(DawalError::Edit("point de tracé invalide".into()));
+            }
+        }
+    }
     let mut ctx = PageOverlayContext::open(data, spec.page)?;
     let mut ops = Vec::new();
-    let opacity = spec.opacity.clamp(0.05, 1.0);
+    let opacity = if spec.opacity.is_finite() { spec.opacity.clamp(0.05, 1.0) } else { 1.0 };
     let multiply = spec.kind == ShapeKind::Highlight;
     if opacity < 0.999 || multiply {
         let gs = ctx.add_ext_gstate(opacity, multiply);
         ops.push(Operation::new("gs", vec![Object::Name(gs)]));
     }
 
-    let stroke_w = spec.stroke_width.clamp(0.4, 48.0) as f64;
+    let stroke_w = if spec.stroke_width.is_finite() { spec.stroke_width.clamp(0.4, 48.0) as f64 } else { 2.0 };
     ops.push(Operation::new("w", vec![Object::Real(stroke_w)]));
     ops.push(Operation::new("J", vec![Object::Integer(1)])); // bouts arrondis
     ops.push(Operation::new("j", vec![Object::Integer(1)])); // jointures arrondies
@@ -863,7 +1094,103 @@ pub fn add_shape(data: &[u8], spec: &ShapeSpec) -> Result<Vec<u8>> {
         }
     }
 
-    ctx.finish(ops)
+    let kind_name = match spec.kind {
+        ShapeKind::Highlight => "highlight",
+        ShapeKind::Underline => "underline",
+        ShapeKind::Strikethrough => "strikethrough",
+        ShapeKind::Rectangle => "rectangle",
+        ShapeKind::Ellipse => "ellipse",
+        ShapeKind::Line => "line",
+        ShapeKind::Arrow => "arrow",
+        ShapeKind::Freehand => "freehand",
+    };
+    let (bx, by, bw, bh) = shape_display_bounds(spec, stroke_w);
+    let wrapped = wrap_dawal_obj(kind_name, bx, by, bw, bh, ops);
+    ctx.finish(wrapped)
+}
+
+fn shape_display_bounds(spec: &ShapeSpec, stroke_w: f64) -> (f64, f64, f64, f64) {
+    let pad = (stroke_w / 2.0).max(3.0);
+    match spec.kind {
+        ShapeKind::Freehand => {
+            let mut x0 = f64::INFINITY;
+            let mut y0 = f64::INFINITY;
+            let mut x1 = f64::NEG_INFINITY;
+            let mut y1 = f64::NEG_INFINITY;
+            for stroke in &spec.strokes {
+                for &(px, py) in stroke {
+                    x0 = x0.min(px as f64);
+                    y0 = y0.min(py as f64);
+                    x1 = x1.max(px as f64);
+                    y1 = y1.max(py as f64);
+                }
+            }
+            if x0.is_finite() {
+                (x0 - pad, y0 - pad, (x1 - x0 + 2.0 * pad).max(8.0), (y1 - y0 + 2.0 * pad).max(8.0))
+            } else {
+                (spec.rect.x as f64, spec.rect.y as f64, (spec.rect.width as f64).max(8.0), (spec.rect.height as f64).max(8.0))
+            }
+        }
+        ShapeKind::Line | ShapeKind::Arrow => {
+            let (x0, y0, x1, y1) = if let Some(first) = spec.strokes.first()
+                && first.len() >= 2
+            {
+                let a = first[0];
+                let b = first[first.len() - 1];
+                (a.0 as f64, a.1 as f64, b.0 as f64, b.1 as f64)
+            } else {
+                let x = spec.rect.x as f64;
+                let y = spec.rect.y as f64;
+                (x, y, x + spec.rect.width as f64, y + spec.rect.height as f64)
+            };
+            let min_x = x0.min(x1) - pad;
+            let min_y = y0.min(y1) - pad;
+            let max_x = x0.max(x1) + pad;
+            let max_y = y0.max(y1) + pad;
+            (min_x, min_y, (max_x - min_x).max(8.0), (max_y - min_y).max(8.0))
+        }
+        ShapeKind::Underline => {
+            let x = spec.rect.x as f64;
+            let y = spec.rect.y as f64;
+            let w = spec.rect.width as f64;
+            let h = spec.rect.height as f64;
+            let ly = y + h.max(0.0);
+            (x.min(x + w), ly - pad, w.abs().max(8.0), (2.0 * pad).max(8.0))
+        }
+        ShapeKind::Strikethrough => {
+            let x = spec.rect.x as f64;
+            let y = spec.rect.y as f64;
+            let w = spec.rect.width as f64;
+            let h = spec.rect.height as f64;
+            let ly = y + h / 2.0;
+            (x.min(x + w), ly - pad, w.abs().max(8.0), (2.0 * pad).max(8.0))
+        }
+        ShapeKind::Highlight | ShapeKind::Rectangle | ShapeKind::Ellipse => {
+            let x = spec.rect.x as f64;
+            let y = spec.rect.y as f64;
+            let w = spec.rect.width as f64;
+            let h = spec.rect.height as f64;
+            (x.min(x + w), y.min(y + h), w.abs().max(8.0), h.abs().max(8.0))
+        }
+    }
+}
+
+fn wrap_dawal_obj(kind: &str, x: f64, y: f64, w: f64, h: f64, inner: Vec<Operation>) -> Vec<Operation> {
+    let meta = dictionary! {
+        "V" => 1i64,
+        "Kind" => Object::String(kind.as_bytes().to_vec(), StringFormat::Hexadecimal),
+        "X" => Object::Real(x),
+        "Y" => Object::Real(y),
+        "W" => Object::Real(w),
+        "H" => Object::Real(h),
+    };
+    let mut out = Vec::with_capacity(inner.len() + 4);
+    out.push(Operation::new("BDC", vec![Object::Name(b"DawalObj".to_vec()), Object::Dictionary(meta)]));
+    out.push(Operation::new("q", vec![]));
+    out.extend(inner);
+    out.push(Operation::new("Q", vec![]));
+    out.push(Operation::new("EMC", vec![]));
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -873,6 +1200,9 @@ pub fn add_shape(data: &[u8], spec: &ShapeSpec) -> Result<Vec<u8>> {
 /// Insère un tableau mis en forme sur une page : en-tête stylisé, zébrage optionnel,
 /// bordures nettes et retour à la ligne automatique dans chaque cellule.
 pub fn add_table(data: &[u8], spec: &TableSpec) -> Result<Vec<u8>> {
+    if !spec.x.is_finite() || !spec.y.is_finite() || !spec.width.is_finite() {
+        return Err(DawalError::Edit("position ou largeur de tableau invalide".into()));
+    }
     let row_count = spec.rows.len();
     let col_count = spec.rows.iter().map(Vec::len).max().unwrap_or(0);
     if row_count == 0 || col_count == 0 {
@@ -1021,7 +1351,8 @@ pub fn add_table(data: &[u8], spec: &TableSpec) -> Result<Vec<u8>> {
     if let Some(id) = head_font.build_object(&mut ctx.inc.new_document)? {
         ctx.add_resource(b"Font", head_res, id);
     }
-    ctx.finish(ops)
+    let wrapped = wrap_dawal_obj("table", x0, y0, total_w, total_h, ops);
+    ctx.finish(wrapped)
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,6 +1362,7 @@ pub fn add_table(data: &[u8], spec: &TableSpec) -> Result<Vec<u8>> {
 /// Insère une image (PNG avec transparence, JPEG, WebP ou BMP) à la position `rect`
 /// sur la page `page`. Utilisé pour les images, logos et signatures importées.
 pub fn add_image_on_page(data: &[u8], page: usize, rect: TextRect, image_bytes: &[u8]) -> Result<Vec<u8>> {
+    finite_rect(rect)?;
     if rect.width <= 1.0 || rect.height <= 1.0 {
         return Err(DawalError::Edit("taille d'image invalide".into()));
     }
@@ -1286,31 +1618,441 @@ pub fn rotate_page_at(data: &[u8], page: usize, delta_degrees: i32) -> Result<Ve
         .nth(page)
         .ok_or_else(|| DawalError::PageOutOfRange { page: page + 1, count: doc.get_pages().len() })?;
 
-    // Lit l'angle /Rotate actuel (propre à la page ou hérité d'un parent /Pages).
-    let mut cur_rotate = 0i64;
-    let mut cur_id = Some(page_id);
-    let mut guard = 0;
-    while let Some(id) = cur_id {
-        guard += 1;
-        if guard > 64 {
-            break;
+    let cur_rotate = page_rotation_deg(&doc, page_id);
+    let step = delta_degrees.rem_euclid(360);
+    let next_rotate = (cur_rotate + step as i64).rem_euclid(360);
+
+    // Met à jour les cadres `/X /Y /W /H` des objets `/DawalObj` afin que les formes et tableaux
+    // restent sélectionnables à leur nouvelle position après rotation de la page.
+    let updated_ops: Option<Vec<Operation>> = if step != 0 {
+        let raw = doc.get_page_content(page_id);
+        if !raw.is_empty()
+            && let Ok(mut content) = Content::decode(&raw)
+        {
+            let pdf = Pdf::new(Arc::new(data.to_vec())).ok();
+            let (pw, ph) = pdf
+                .as_ref()
+                .and_then(|p| p.pages().get(page))
+                .map(|p| {
+                    let (w, h) = p.render_dimensions();
+                    (w as f64, h as f64)
+                })
+                .unwrap_or((595.28, 841.89));
+            let mut touched = false;
+            for op in &mut content.operations {
+                if op.operator == "BDC"
+                    && op.operands.first().and_then(|o| o.as_name().ok()) == Some(b"DawalObj".as_slice())
+                    && let Some(Object::Dictionary(meta)) = op.operands.get_mut(1)
+                    && let (Some(x), Some(y), Some(w), Some(h)) = (
+                        dict_f64(meta, b"X"),
+                        dict_f64(meta, b"Y"),
+                        dict_f64(meta, b"W"),
+                        dict_f64(meta, b"H"),
+                    )
+                {
+                    let (nx, ny, nw, nh) = match step {
+                        90 => (ph - (y + h), x, h, w),
+                        180 => (pw - (x + w), ph - (y + h), w, h),
+                        270 => (y, pw - (x + w), h, w),
+                        _ => (x, y, w, h),
+                    };
+                    meta.set("X", Object::Real(nx));
+                    meta.set("Y", Object::Real(ny));
+                    meta.set("W", Object::Real(nw));
+                    meta.set("H", Object::Real(nh));
+                    touched = true;
+                }
+            }
+            if touched { Some(content.operations) } else { None }
+        } else {
+            None
         }
-        let Ok(d) = doc.get_dictionary(id) else { break };
-        if let Ok(r) = d.get(b"Rotate").and_then(Object::as_i64) {
-            cur_rotate = r;
-            break;
-        }
-        cur_id = d.get(b"Parent").and_then(Object::as_reference).ok();
-    }
-    let next_rotate = (cur_rotate + delta_degrees as i64).rem_euclid(360);
+    } else {
+        None
+    };
 
     let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
+    let new_stream_id = if let Some(ops) = updated_ops {
+        let mut s = Stream::new(Dictionary::new(), Content { operations: ops }.encode()?);
+        let _ = s.compress();
+        Some(inc.new_document.add_object(s))
+    } else {
+        None
+    };
     inc.opt_clone_object_to_new_document(page_id)?;
-    inc.new_document
-        .get_object_mut(page_id)
-        .and_then(Object::as_dict_mut)?
-        .set("Rotate", Object::Integer(next_rotate));
+    let page_dict = inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut)?;
+    page_dict.set("Rotate", Object::Integer(next_rotate));
+    if let Some(sid) = new_stream_id {
+        page_dict.set("Contents", Object::Reference(sid));
+    }
     let mut out = Vec::with_capacity(data.len() + 2048);
     inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// 6. Lecture, déplacement, remplacement et suppression des objets Dawal
+//    (`/DawalText` et `/DawalObj`)
+// ---------------------------------------------------------------------------
+
+fn dict_f64(d: &Dictionary, key: &[u8]) -> Option<f64> {
+    match d.get(key).ok()? {
+        Object::Real(v) => Some(*v as f64),
+        Object::Integer(v) => Some(*v as f64),
+        _ => None,
+    }
+}
+
+fn dict_i64(d: &Dictionary, key: &[u8]) -> Option<i64> {
+    d.get(key).ok()?.as_i64().ok()
+}
+
+fn dict_str(d: &Dictionary, key: &[u8]) -> Option<String> {
+    match d.get(key).ok()? {
+        Object::String(bytes, _) => String::from_utf8(bytes.clone()).ok(),
+        Object::Name(bytes) => String::from_utf8(bytes.clone()).ok(),
+        _ => None,
+    }
+}
+
+/// Retrouve toutes les zones de texte créées par Dawal (`/DawalText << … >> BDC … EMC`)
+/// dans la liste d'opérateurs de la page.
+pub(crate) fn find_dawal_text_spans(ops: &[Operation], page: usize) -> Vec<DawalTextSpan> {
+    let mut out = Vec::new();
+    let mut mc_depth = 0usize;
+    let mut active: Option<(usize, usize, i64, RichTextBox)> = None;
+
+    for (i, op) in ops.iter().enumerate() {
+        match op.operator.as_str() {
+            "BMC" => {
+                mc_depth += 1;
+            }
+            "BDC" => {
+                let is_dawal_text = active.is_none()
+                    && op.operands.first().and_then(|o| o.as_name().ok()) == Some(b"DawalText".as_slice());
+                if is_dawal_text
+                    && let Some(Object::Dictionary(meta)) = op.operands.get(1)
+                    && let Some((rot, spec)) = parse_dawal_text_meta(meta, page)
+                {
+                    active = Some((i, mc_depth, rot, spec));
+                }
+                mc_depth += 1;
+            }
+            "EMC" => {
+                mc_depth = mc_depth.saturating_sub(1);
+                if let Some((start_op, target_depth, rot, spec)) = active.as_ref()
+                    && mc_depth == *target_depth
+                {
+                    out.push(DawalTextSpan { start_op: *start_op, end_op: i, rot: *rot, spec: spec.clone() });
+                    active = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn parse_dawal_text_meta(meta: &Dictionary, page: usize) -> Option<(i64, RichTextBox)> {
+    let rot = dict_i64(meta, b"Rot").unwrap_or(0).rem_euclid(360);
+    let x = dict_f64(meta, b"X")? as f32;
+    let y = dict_f64(meta, b"Y")? as f32;
+    let width = dict_f64(meta, b"W")? as f32;
+    let height = dict_f64(meta, b"H")? as f32;
+    let font_family = dict_str(meta, b"Font").unwrap_or_else(|| "Arial".to_string());
+    let font_size = dict_f64(meta, b"Size").unwrap_or(14.0) as f32;
+    let bold = dict_i64(meta, b"B").unwrap_or(0) != 0;
+    let italic = dict_i64(meta, b"I").unwrap_or(0) != 0;
+    let underline = dict_i64(meta, b"U").unwrap_or(0) != 0;
+    let strikethrough = dict_i64(meta, b"S").unwrap_or(0) != 0;
+    let color = dict_i64(meta, b"Col").unwrap_or(0) as u32;
+    let background_color = dict_i64(meta, b"Bg").map(|v| v as u32);
+    let align = TextAlign::from_code(dict_i64(meta, b"Align").unwrap_or(0));
+    let line_spacing = dict_f64(meta, b"LS").unwrap_or(1.32) as f32;
+    let char_spacing = dict_f64(meta, b"CS").unwrap_or(0.0) as f32;
+    let text = dict_str(meta, b"Text")?;
+    Some((
+        rot,
+        RichTextBox {
+            page,
+            rect: TextRect { x, y, width, height },
+            text,
+            font_family,
+            font_size,
+            bold,
+            italic,
+            underline,
+            strikethrough,
+            color,
+            background_color,
+            align,
+            line_spacing,
+            char_spacing,
+        },
+    ))
+}
+
+pub(crate) fn find_dawal_obj_spans(ops: &[Operation], page: usize) -> Vec<(usize, usize, PageAnnotation)> {
+    let mut out = Vec::new();
+    let mut mc_depth = 0usize;
+    let mut active: Option<(usize, usize, String, TextRect)> = None;
+
+    for (i, op) in ops.iter().enumerate() {
+        match op.operator.as_str() {
+            "BMC" => {
+                mc_depth += 1;
+            }
+            "BDC" => {
+                let is_obj = active.is_none()
+                    && op.operands.first().and_then(|o| o.as_name().ok()) == Some(b"DawalObj".as_slice());
+                if is_obj
+                    && let Some(Object::Dictionary(meta)) = op.operands.get(1)
+                    && let (Some(kind), Some(x), Some(y), Some(w), Some(h)) = (
+                        dict_str(meta, b"Kind"),
+                        dict_f64(meta, b"X"),
+                        dict_f64(meta, b"Y"),
+                        dict_f64(meta, b"W"),
+                        dict_f64(meta, b"H"),
+                    )
+                {
+                    active = Some((
+                        i,
+                        mc_depth,
+                        kind,
+                        TextRect { x: x as f32, y: y as f32, width: w as f32, height: h as f32 },
+                    ));
+                }
+                mc_depth += 1;
+            }
+            "EMC" => {
+                mc_depth = mc_depth.saturating_sub(1);
+                if let Some((start_op, target_depth, kind, rect)) = active.as_ref()
+                    && mc_depth == *target_depth
+                {
+                    let index = out.len();
+                    out.push((
+                        *start_op,
+                        i,
+                        PageAnnotation { page, index, kind: kind.clone(), rect: *rect },
+                    ));
+                    active = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn write_replaced_page_ops(
+    data: &[u8],
+    doc: Document,
+    page_id: ObjectId,
+    ops: Vec<Operation>,
+    resources: Option<Dictionary>,
+) -> Result<Vec<u8>> {
+    let mut inc = IncrementalDocument::create_from(data.to_vec(), doc);
+    let mut stream = Stream::new(Dictionary::new(), Content { operations: ops }.encode()?);
+    let _ = stream.compress();
+    let stream_id = inc.new_document.add_object(stream);
+    inc.opt_clone_object_to_new_document(page_id)?;
+    if let Some(res) = resources {
+        let res_id = inc.new_document.add_object(res);
+        let page_dict = inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut)?;
+        page_dict.set("Resources", Object::Reference(res_id));
+        page_dict.set("Contents", Object::Reference(stream_id));
+    } else {
+        let page_dict = inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut)?;
+        page_dict.set("Contents", Object::Reference(stream_id));
+    }
+    let mut out = Vec::with_capacity(data.len() + 8192);
+    inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok(out)
+}
+
+/// Supprime la plage d'opérateurs `[start_op..=end_op]` d'une page en une mise à jour incrémentale.
+pub(crate) fn remove_op_range_from_page(
+    data: &[u8],
+    page: usize,
+    start_op: usize,
+    end_op: usize,
+) -> Result<Vec<u8>> {
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = doc
+        .get_pages()
+        .into_values()
+        .nth(page)
+        .ok_or_else(|| DawalError::Edit(format!("la page {} n'existe pas", page + 1)))?;
+    let raw = doc.get_page_content(page_id);
+    let mut content = Content::decode(&raw).map_err(|e| DawalError::Edit(e.to_string()))?;
+    if end_op >= content.operations.len() || start_op > end_op {
+        return Err(DawalError::Edit("plage d'opérateurs invalide".into()));
+    }
+    content.operations.drain(start_op..=end_op);
+    write_replaced_page_ops(data, doc, page_id, content.operations, None)
+}
+
+/// Remplace atomiquement une zone `/DawalText` (`[start_op..=end_op]`) en conservant son
+/// ordre d'empilement (Z-order) et sans laisser aucun résidu (fond, souligné, barré).
+pub(crate) fn replace_dawal_text_box(
+    data: &[u8],
+    page: usize,
+    start_op: usize,
+    end_op: usize,
+    spec: &RichTextBox,
+) -> Result<Vec<u8>> {
+    if spec.text.trim().is_empty() {
+        return remove_op_range_from_page(data, page, start_op, end_op);
+    }
+    let mut ctx = PageOverlayContext::open(data, page)?;
+    let raw = ctx.inc.get_prev_documents().get_page_content(ctx.page_id);
+    let mut content = Content::decode(&raw).map_err(|e| DawalError::Edit(e.to_string()))?;
+    if end_op >= content.operations.len() || start_op > end_op {
+        return Err(DawalError::Edit("zone de texte introuvable".into()));
+    }
+    let font_res = ctx.alloc_name(b"Font", "DawalF");
+    let (new_ops, font_id) = build_text_box_ops(spec, ctx.to_user, ctx.page_rot, font_res.clone(), &mut ctx.inc.new_document)?;
+    if let Some(id) = font_id {
+        ctx.add_resource(b"Font", font_res, id);
+    }
+    content.operations.splice(start_op..=end_op, new_ops);
+
+    let mut stream = Stream::new(Dictionary::new(), Content { operations: content.operations }.encode()?);
+    let _ = stream.compress();
+    let stream_id = ctx.inc.new_document.add_object(stream);
+    ctx.inc.opt_clone_object_to_new_document(ctx.page_id)?;
+    let res_id = ctx.inc.new_document.add_object(ctx.resources);
+    let page_dict = ctx.inc.new_document.get_object_mut(ctx.page_id).and_then(Object::as_dict_mut)?;
+    page_dict.set("Resources", Object::Reference(res_id));
+    page_dict.set("Contents", Object::Reference(stream_id));
+
+    let mut out = Vec::with_capacity(data.len() + 8192);
+    ctx.inc.save_to(&mut out).map_err(|e| DawalError::Edit(e.to_string()))?;
+    Ok(out)
+}
+
+/// Liste toutes les annotations graphiques et tableaux ajoutés sur une page (`/DawalObj`).
+pub fn page_annotations(data: &[u8], page: usize) -> Result<Vec<PageAnnotation>> {
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = doc
+        .get_pages()
+        .into_values()
+        .nth(page)
+        .ok_or_else(|| DawalError::Edit(format!("la page {} n'existe pas", page + 1)))?;
+    let raw = doc.get_page_content(page_id);
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Ok(content) = Content::decode(&raw) else {
+        return Ok(Vec::new());
+    };
+    Ok(find_dawal_obj_spans(&content.operations, page).into_iter().map(|(_, _, a)| a).collect())
+}
+
+/// Déplace l'annotation `/DawalObj` d'indice `index` de `(dx_pt, dy_pt)` (en points PDF affichés).
+pub fn move_annotation(data: &[u8], page: usize, index: usize, dx_pt: f32, dy_pt: f32) -> Result<Vec<u8>> {
+    if !dx_pt.is_finite() || !dy_pt.is_finite() {
+        return Err(DawalError::Edit("déplacement invalide (coordonnées non finies)".into()));
+    }
+    if dx_pt.abs() < 0.25 && dy_pt.abs() < 0.25 {
+        return Ok(data.to_vec());
+    }
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = doc
+        .get_pages()
+        .into_values()
+        .nth(page)
+        .ok_or_else(|| DawalError::Edit(format!("la page {} n'existe pas", page + 1)))?;
+    let pdf = Pdf::new(Arc::new(data.to_vec())).map_err(|_| DawalError::InvalidPdf)?;
+    let to_display: Affine = pdf.pages().get(page).map(|p| p.initial_transform(true).to_kurbo()).unwrap_or_default();
+    let to_user = to_display.inverse();
+    let delta_user = (to_user * Point::new(dx_pt as f64, dy_pt as f64)) - (to_user * Point::ORIGIN);
+
+    let raw = doc.get_page_content(page_id);
+    let mut content = Content::decode(&raw).map_err(|e| DawalError::Edit(e.to_string()))?;
+    let spans = find_dawal_obj_spans(&content.operations, page);
+    let (start_op, end_op, annot) = spans
+        .get(index)
+        .ok_or_else(|| DawalError::Edit("annotation introuvable".into()))?
+        .clone();
+
+    if let Some(Object::Dictionary(meta)) = content.operations[start_op].operands.get_mut(1) {
+        meta.set("X", Object::Real(annot.rect.x as f64 + dx_pt as f64));
+        meta.set("Y", Object::Real(annot.rect.y as f64 + dy_pt as f64));
+    }
+
+    // Si une translation `cm [1 0 0 1 tx ty]` est déjà en place juste après le `q` d'ouverture,
+    // on la cumule directement pour éviter de multiplier les opérateurs sur des déplacements répétés.
+    let mut merged_cm = false;
+    if start_op + 2 < end_op
+        && content.operations[start_op + 1].operator == "q"
+        && content.operations[start_op + 2].operator == "cm"
+        && content.operations[start_op + 2].operands.len() == 6
+    {
+        let num = |o: &Object| o.as_float().ok().map(f64::from).or_else(|| o.as_i64().ok().map(|i| i as f64));
+        let ops_cm = &content.operations[start_op + 2].operands;
+        if let (Some(a), Some(b), Some(c), Some(d), Some(tx), Some(ty)) =
+            (num(&ops_cm[0]), num(&ops_cm[1]), num(&ops_cm[2]), num(&ops_cm[3]), num(&ops_cm[4]), num(&ops_cm[5]))
+            && (a - 1.0).abs() < 1e-5
+            && b.abs() < 1e-5
+            && c.abs() < 1e-5
+            && (d - 1.0).abs() < 1e-5
+        {
+            content.operations[start_op + 2].operands[4] = Object::Real(tx + delta_user.x);
+            content.operations[start_op + 2].operands[5] = Object::Real(ty + delta_user.y);
+            merged_cm = true;
+        }
+    }
+
+    if !merged_cm {
+        let cm_op = Operation::new(
+            "cm",
+            vec![
+                Object::Real(1.0),
+                Object::Real(0.0),
+                Object::Real(0.0),
+                Object::Real(1.0),
+                Object::Real(delta_user.x),
+                Object::Real(delta_user.y),
+            ],
+        );
+        if start_op + 1 < end_op && content.operations[start_op + 1].operator == "q" {
+            content.operations.insert(start_op + 2, cm_op);
+        } else {
+            content.operations.insert(end_op, Operation::new("Q", vec![]));
+            content.operations.insert(start_op + 1, cm_op);
+            content.operations.insert(start_op + 1, Operation::new("q", vec![]));
+        }
+    }
+
+    write_replaced_page_ops(data, doc, page_id, content.operations, None)
+}
+
+/// Supprime l'annotation `/DawalObj` d'indice `index` sur la page `page`.
+pub fn delete_annotation(data: &[u8], page: usize, index: usize) -> Result<Vec<u8>> {
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = doc
+        .get_pages()
+        .into_values()
+        .nth(page)
+        .ok_or_else(|| DawalError::Edit(format!("la page {} n'existe pas", page + 1)))?;
+    let raw = doc.get_page_content(page_id);
+    let content = Content::decode(&raw).map_err(|e| DawalError::Edit(e.to_string()))?;
+    let spans = find_dawal_obj_spans(&content.operations, page);
+    let (start_op, end_op, _) = spans
+        .get(index)
+        .ok_or_else(|| DawalError::Edit("annotation introuvable".into()))?;
+    remove_op_range_from_page(data, page, *start_op, *end_op)
 }

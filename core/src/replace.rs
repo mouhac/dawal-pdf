@@ -545,7 +545,7 @@ impl Default for TextParams {
 pub(crate) struct Segment {
     pub(crate) op_index: usize,
     pub(crate) font: FontState,
-    tc: f64,
+    pub(crate) tc: f64,
     tw: f64,
     pub(crate) th: f64,
     pub(crate) units: Vec<Unit>,
@@ -835,6 +835,7 @@ pub(crate) struct NewText {
     pub(crate) font: FontState,
     pub(crate) matrix: Affine,
     pub(crate) th: f64,
+    pub(crate) tc: f64,
     pub(crate) color: u32,
     pub(crate) text: String,
 }
@@ -1039,21 +1040,18 @@ pub(crate) fn apply_edits(
     }
 
     if !extra.is_empty() {
-        // Le flux d'origine est isolé dans q … Q (sa matrice ne doit pas s'appliquer aux
-        // lignes ajoutées), en refermant les q laissés ouverts.
-        let mut depth = 0i64;
-        for op in &out_ops {
-            match op.operator.as_str() {
-                "q" => depth += 1,
-                "Q" => depth = (depth - 1).max(0),
-                _ => {}
+        // N'enveloppe le flux d'origine dans q … Q que s'il laisse une matrice/état graphique
+        // ou un découpage (W/W*) ouvert au niveau 0 : évite d'empiler des paires q/Q sur chaque déplacement.
+        let (needs_wrap, unclosed) = crate::annotate::ops_q_stats(&out_ops);
+        let mut wrapped = Vec::with_capacity(out_ops.len() + extra.len() * 10 + 4);
+        if needs_wrap {
+            wrapped.push(Operation::new("q", vec![]));
+            wrapped.append(&mut out_ops);
+            for _ in 0..=unclosed {
+                wrapped.push(Operation::new("Q", vec![]));
             }
-        }
-        let mut wrapped = Vec::with_capacity(out_ops.len() + extra.len() * 8 + 4);
-        wrapped.push(Operation::new("q", vec![]));
-        wrapped.append(&mut out_ops);
-        for _ in 0..=depth {
-            wrapped.push(Operation::new("Q", vec![]));
+        } else {
+            wrapped.append(&mut out_ops);
         }
         for (n, unit) in extra.iter().zip(extra_units) {
             let info = &fonts[&n.font.name];
@@ -1065,6 +1063,9 @@ pub(crate) fn apply_edits(
             wrapped.push(Operation::new("Tf", vec![Object::Name(n.font.name.clone()), n.font.size.into()]));
             if (n.th - 1.0).abs() > 1e-3 {
                 wrapped.push(Operation::new("Tz", vec![Object::Real((n.th * 100.0).clamp(25.0, 400.0))]));
+            }
+            if n.tc.abs() > 1e-4 {
+                wrapped.push(Operation::new("Tc", vec![Object::Real(n.tc)]));
             }
             wrapped.push(Operation::new("Tm", m.iter().map(|v| Object::Real(*v)).collect()));
             emit_text_op(&mut wrapped, &Operation::new("Tj", vec![]), vec![unit], &n.font, info);

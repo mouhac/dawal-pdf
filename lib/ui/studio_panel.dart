@@ -244,12 +244,31 @@ class StudioEditPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DawalPalette.of(context);
     final fontList = fonts.contains(studio.fontFamily) ? fonts : [studio.fontFamily, ...fonts];
-    final sizeChoices = const [8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0, 48.0, 64.0];
-    final activeSize = sizeChoices.contains(studio.fontSize) ? studio.fontSize : 14.0;
-    final lineSpacingChoices = const [1.0, 1.15, 1.32, 1.5, 1.8, 2.0];
-    final activeLineSpacing = lineSpacingChoices.contains(studio.lineSpacing) ? studio.lineSpacing : 1.32;
-    final charSpacingChoices = const [0.0, 0.5, 1.0, 2.0, 4.0];
-    final activeCharSpacing = charSpacingChoices.contains(studio.charSpacing) ? studio.charSpacing : 0.0;
+    final sizeChoices = StudioState.fontSizeChoices;
+    final activeSize = sizeChoices.reduce((a, b) => (a - studio.fontSize).abs() < (b - studio.fontSize).abs() ? a : b);
+    final lineSpacingChoices = StudioState.lineSpacingChoices;
+    final activeLineSpacing =
+        lineSpacingChoices.reduce((a, b) => (a - studio.lineSpacing).abs() < (b - studio.lineSpacing).abs() ? a : b);
+    final charSpacingChoices = StudioState.charSpacingChoices;
+    final activeCharSpacing =
+        charSpacingChoices.reduce((a, b) => (a - studio.charSpacing).abs() < (b - studio.charSpacing).abs() ? a : b);
+
+    void stepFontSize(int dir) {
+      final idx = sizeChoices.indexOf(activeSize);
+      final next = (idx + dir).clamp(0, sizeChoices.length - 1);
+      if (sizeChoices[next] != studio.fontSize) {
+        studio.fontSize = sizeChoices[next];
+        onFormatChanged();
+      }
+    }
+
+    void applyPreset({required double size, required bool bold, required double ls}) {
+      studio.fontSize = size;
+      studio.bold = bold;
+      studio.italic = false;
+      studio.lineSpacing = ls;
+      onFormatChanged();
+    }
 
     Widget sectionCard({
       required String title,
@@ -358,6 +377,35 @@ class StudioEditPanel extends StatelessWidget {
                           )
                         : null,
                     children: [
+                      // Styles rapides : Titre, Sous-titre, Corps
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _PresetChip(
+                              label: 'Titre',
+                              active: studio.fontSize >= 22 && studio.bold,
+                              onTap: () => applyPreset(size: 24.0, bold: true, ls: 1.15),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _PresetChip(
+                              label: 'Sous-titre',
+                              active: studio.fontSize >= 16 && studio.fontSize < 22 && studio.bold,
+                              onTap: () => applyPreset(size: 18.0, bold: true, ls: 1.25),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _PresetChip(
+                              label: 'Corps',
+                              active: studio.fontSize <= 14 && !studio.bold,
+                              onTap: () => applyPreset(size: 12.0, bold: false, ls: 1.32),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
                       // Sélecteur de police
                       Container(
                         height: 36,
@@ -391,40 +439,55 @@ class StudioEditPanel extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      // Taille + Couleur texte + Puces + Numéros + Alignement
+                      // Taille (A- / menu / A+) + Couleur texte + Alignement
                       Row(
                         children: [
-                          Container(
-                            width: 66,
-                            height: 34,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            decoration: BoxDecoration(
-                              color: palette.surface,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: palette.border),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<double>(
-                                value: activeSize,
-                                isExpanded: true,
-                                isDense: true,
-                                items: [
-                                  for (final s in sizeChoices)
-                                    DropdownMenuItem(
-                                      value: s,
-                                      child: TapRegion(
-                                        groupId: dawalTextEditTapGroup,
-                                        child: Text('${s.toInt()}', style: const TextStyle(fontSize: 13)),
+                          _ToggleSquare(
+                            tooltip: 'Réduire la taille de police',
+                            active: false,
+                            onTap: () => stepFontSize(-1),
+                            child: const Text('A-', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Container(
+                              height: 32,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              decoration: BoxDecoration(
+                                color: palette.surface,
+                                borderRadius: BorderRadius.circular(7),
+                                border: Border.all(color: palette.border),
+                              ),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<double>(
+                                  value: activeSize,
+                                  isExpanded: true,
+                                  isDense: true,
+                                  items: [
+                                    for (final s in sizeChoices)
+                                      DropdownMenuItem(
+                                        value: s,
+                                        child: TapRegion(
+                                          groupId: dawalTextEditTapGroup,
+                                          child: Text('${s.toInt()} pt', style: const TextStyle(fontSize: 12.5)),
+                                        ),
                                       ),
-                                    ),
-                                ],
-                                onChanged: (v) {
-                                  if (v == null) return;
-                                  studio.fontSize = v;
-                                  onFormatChanged();
-                                },
+                                  ],
+                                  onChanged: (v) {
+                                    if (v == null) return;
+                                    studio.fontSize = v;
+                                    onFormatChanged();
+                                  },
+                                ),
                               ),
                             ),
+                          ),
+                          const SizedBox(width: 4),
+                          _ToggleSquare(
+                            tooltip: 'Augmenter la taille de police',
+                            active: false,
+                            onTap: () => stepFontSize(1),
+                            child: const Text('A+', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
                           ),
                           const SizedBox(width: 6),
                           _ColorPickerChip(
@@ -436,29 +499,7 @@ class StudioEditPanel extends StatelessWidget {
                               onFormatChanged();
                             },
                           ),
-                          const SizedBox(width: 6),
-                          _ToggleSquare(
-                            tooltip: 'Liste à puces',
-                            active: studio.bulletList,
-                            onTap: () {
-                              studio.bulletList = !studio.bulletList;
-                              if (studio.bulletList) studio.numberedList = false;
-                              onFormatChanged();
-                            },
-                            child: const Icon(LucideIcons.list, size: 16),
-                          ),
                           const SizedBox(width: 4),
-                          _ToggleSquare(
-                            tooltip: 'Liste numérotée',
-                            active: studio.numberedList,
-                            onTap: () {
-                              studio.numberedList = !studio.numberedList;
-                              if (studio.numberedList) studio.bulletList = false;
-                              onFormatChanged();
-                            },
-                            child: const Icon(LucideIcons.listOrdered, size: 16),
-                          ),
-                          const Spacer(),
                           _AlignButton(
                             align: studio.textAlign,
                             onChanged: (a) {
@@ -469,7 +510,7 @@ class StudioEditPanel extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      // Gras, Italique, Souligné, Barré, Couleur de fond du texte
+                      // Gras, Italique, Souligné, Barré, Puces, Numéros, Fond
                       Row(
                         children: [
                           _ToggleSquare(
@@ -479,9 +520,9 @@ class StudioEditPanel extends StatelessWidget {
                               studio.bold = !studio.bold;
                               onFormatChanged();
                             },
-                            child: const Text('B', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                            child: const Text('B', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5)),
                           ),
-                          const SizedBox(width: 5),
+                          const SizedBox(width: 4),
                           _ToggleSquare(
                             tooltip: 'Italique',
                             active: studio.italic,
@@ -489,9 +530,9 @@ class StudioEditPanel extends StatelessWidget {
                               studio.italic = !studio.italic;
                               onFormatChanged();
                             },
-                            child: const Text('I', style: TextStyle(fontStyle: FontStyle.italic, fontWeight: FontWeight.w700, fontSize: 14)),
+                            child: const Text('I', style: TextStyle(fontStyle: FontStyle.italic, fontWeight: FontWeight.w700, fontSize: 13.5)),
                           ),
-                          const SizedBox(width: 5),
+                          const SizedBox(width: 4),
                           _ToggleSquare(
                             tooltip: 'Souligné',
                             active: studio.underline,
@@ -501,10 +542,10 @@ class StudioEditPanel extends StatelessWidget {
                             },
                             child: const Text(
                               'U',
-                              style: TextStyle(decoration: TextDecoration.underline, fontWeight: FontWeight.w700, fontSize: 14),
+                              style: TextStyle(decoration: TextDecoration.underline, fontWeight: FontWeight.w700, fontSize: 13.5),
                             ),
                           ),
-                          const SizedBox(width: 5),
+                          const SizedBox(width: 4),
                           _ToggleSquare(
                             tooltip: 'Barré',
                             active: studio.strikethrough,
@@ -514,8 +555,30 @@ class StudioEditPanel extends StatelessWidget {
                             },
                             child: const Text(
                               'S',
-                              style: TextStyle(decoration: TextDecoration.lineThrough, fontWeight: FontWeight.w700, fontSize: 14),
+                              style: TextStyle(decoration: TextDecoration.lineThrough, fontWeight: FontWeight.w700, fontSize: 13.5),
                             ),
+                          ),
+                          const SizedBox(width: 4),
+                          _ToggleSquare(
+                            tooltip: 'Liste à puces',
+                            active: studio.bulletList,
+                            onTap: () {
+                              studio.bulletList = !studio.bulletList;
+                              if (studio.bulletList) studio.numberedList = false;
+                              onFormatChanged();
+                            },
+                            child: const Icon(LucideIcons.list, size: 15),
+                          ),
+                          const SizedBox(width: 4),
+                          _ToggleSquare(
+                            tooltip: 'Liste numérotée',
+                            active: studio.numberedList,
+                            onTap: () {
+                              studio.numberedList = !studio.numberedList;
+                              if (studio.numberedList) studio.bulletList = false;
+                              onFormatChanged();
+                            },
+                            child: const Icon(LucideIcons.listOrdered, size: 15),
                           ),
                           const Spacer(),
                           _OptionalBgChip(
@@ -545,6 +608,7 @@ class StudioEditPanel extends StatelessWidget {
                                   (1.5, '1,5'),
                                   (1.8, '1,8'),
                                   (2.0, '2,0'),
+                                  (2.5, '2,5'),
                                 ])
                                   DropdownMenuItem(
                                     value: e.$1,
@@ -567,6 +631,7 @@ class StudioEditPanel extends StatelessWidget {
                               value: activeCharSpacing,
                               items: [
                                 for (final e in const [
+                                  (-0.5, '-0,5 pt'),
                                   (0.0, '0,0 pt'),
                                   (0.5, '0,5 pt'),
                                   (1.0, '1,0 pt'),
@@ -723,11 +788,46 @@ class StudioEditPanel extends StatelessWidget {
                             onChanged();
                           },
                         ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 68,
+                              child: Text(
+                                'Opacité',
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: palette.muted),
+                              ),
+                            ),
+                            Expanded(
+                              child: Slider(
+                                value: studio.highlightOpacity.clamp(0.15, 0.85),
+                                min: 0.15,
+                                max: 0.85,
+                                onChanged: (v) {
+                                  studio.highlightOpacity = v;
+                                  onChanged();
+                                },
+                              ),
+                            ),
+                            SizedBox(
+                              width: 42,
+                              child: Text(
+                                '${(studio.highlightOpacity * 100).round()}%',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
                       ] else ...[
                         Text('Couleur du trait / pinceau', style: TextStyle(fontSize: 12, color: palette.muted)),
                         const SizedBox(height: 6),
                         _SwatchRow(
-                          colors: studioInkPalette.take(10).toList(),
+                          colors: studioInkPalette,
                           selected: studio.strokeColor,
                           onSelect: (c) {
                             studio.strokeColor = c;
@@ -784,19 +884,22 @@ class StudioEditPanel extends StatelessWidget {
                             ),
                             Expanded(
                               child: Slider(
-                                value: studio.strokeWidth,
+                                value: studio.strokeWidth.clamp(1.0, 16.0),
                                 min: 1.0,
                                 max: 16.0,
+                                divisions: 30,
                                 onChanged: (v) {
-                                  studio.strokeWidth = v;
+                                  studio.strokeWidth = (v * 2).round() / 2.0;
                                   onChanged();
                                 },
                               ),
                             ),
                             SizedBox(
-                              width: 42,
+                              width: 46,
                               child: Text(
-                                '${studio.strokeWidth.toStringAsFixed(0)} pt',
+                                studio.strokeWidth % 1 == 0
+                                    ? '${studio.strokeWidth.toInt()} pt'
+                                    : '${studio.strokeWidth.toStringAsFixed(1).replaceAll('.', ',')} pt',
                                 maxLines: 1,
                                 softWrap: false,
                                 style: const TextStyle(fontSize: 12),
@@ -818,7 +921,7 @@ class StudioEditPanel extends StatelessWidget {
                             ),
                             Expanded(
                               child: Slider(
-                                value: studio.opacity,
+                                value: studio.opacity.clamp(0.15, 1.0),
                                 min: 0.15,
                                 max: 1.0,
                                 onChanged: (v) {
@@ -1061,6 +1164,43 @@ class _ToggleSquare extends StatelessWidget {
   }
 }
 
+class _PresetChip extends StatelessWidget {
+  const _PresetChip({required this.label, required this.active, required this.onTap});
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DawalPalette.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(7),
+      onTap: onTap,
+      child: Container(
+        height: 28,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(
+          color: active ? DawalColors.brand.withValues(alpha: 0.16) : palette.surface,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: active ? DawalColors.brand : palette.border),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+            color: active ? DawalColors.brand : null,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _AlignButton extends StatelessWidget {
   const _AlignButton({required this.align, required this.onChanged});
   final TextAlignDto align;
@@ -1073,6 +1213,7 @@ class _AlignButton extends StatelessWidget {
       TextAlignDto.left => LucideIcons.alignLeft,
       TextAlignDto.center => LucideIcons.alignCenter,
       TextAlignDto.right => LucideIcons.alignRight,
+      TextAlignDto.justify => LucideIcons.alignJustify,
     };
     return PopupMenuButton<TextAlignDto>(
       tooltip: 'Alignement du texte',
@@ -1097,6 +1238,13 @@ class _AlignButton extends StatelessWidget {
           child: TapRegion(
             groupId: dawalTextEditTapGroup,
             child: Row(children: [Icon(LucideIcons.alignRight, size: 16), SizedBox(width: 8), Text('Aligner à droite')]),
+          ),
+        ),
+        PopupMenuItem(
+          value: TextAlignDto.justify,
+          child: TapRegion(
+            groupId: dawalTextEditTapGroup,
+            child: Row(children: [Icon(LucideIcons.alignJustify, size: 16), SizedBox(width: 8), Text('Justifier')]),
           ),
         ),
       ],
@@ -1243,29 +1391,21 @@ class _OptionalBgChip extends StatelessWidget {
         ),
       ],
       child: Container(
+        width: 32,
         height: 32,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
           color: dawal.surface,
           borderRadius: BorderRadius.circular(7),
           border: Border.all(color: color != null ? DawalColors.brand : dawal.border),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 14,
-              height: 14,
-              decoration: BoxDecoration(
-                color: color == null ? Colors.transparent : Color(0xFF000000 | color!),
-                borderRadius: BorderRadius.circular(3),
-                border: Border.all(color: dawal.muted),
-              ),
-              child: color == null ? Icon(LucideIcons.slash, size: 11, color: dawal.muted) : null,
-            ),
-            const SizedBox(width: 5),
-            const Text('Fond', style: TextStyle(fontSize: 12)),
-          ],
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: color == null ? Colors.transparent : Color(0xFF000000 | color!),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: dawal.muted),
+          ),
+          child: color == null ? Icon(LucideIcons.paintBucket, size: 13, color: dawal.muted) : null,
         ),
       ),
     );

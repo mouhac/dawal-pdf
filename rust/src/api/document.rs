@@ -140,9 +140,25 @@ pub struct TextBlockDto {
     pub font_name: String,
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
     pub family: u8,
     pub color: u32,
+    pub background_color: Option<u32>,
+    pub align: TextAlignDto,
+    pub line_spacing: f64,
+    pub char_spacing: f64,
+    pub is_dawal_box: bool,
     pub angle: f64,
+}
+
+/// Annotation graphique ou tableau ajouté dans l'éditeur (sélectionnable, déplaçable, supprimable).
+#[derive(Debug, Clone)]
+pub struct PageAnnotationDto {
+    pub page: u32,
+    pub index: u32,
+    pub kind: String,
+    pub rect: TextRectDto,
 }
 
 /// État des signatures numériques.
@@ -356,6 +372,7 @@ pub enum TextAlignDto {
     Left,
     Center,
     Right,
+    Justify,
 }
 
 impl From<TextAlignDto> for dawal_core::TextAlign {
@@ -364,6 +381,18 @@ impl From<TextAlignDto> for dawal_core::TextAlign {
             TextAlignDto::Left => Self::Left,
             TextAlignDto::Center => Self::Center,
             TextAlignDto::Right => Self::Right,
+            TextAlignDto::Justify => Self::Justify,
+        }
+    }
+}
+
+impl From<dawal_core::TextAlign> for TextAlignDto {
+    fn from(a: dawal_core::TextAlign) -> Self {
+        match a {
+            dawal_core::TextAlign::Left => Self::Left,
+            dawal_core::TextAlign::Center => Self::Center,
+            dawal_core::TextAlign::Right => Self::Right,
+            dawal_core::TextAlign::Justify => Self::Justify,
         }
     }
 }
@@ -694,8 +723,15 @@ impl DawalDocument {
                 font_name: b.font_name,
                 bold: b.bold,
                 italic: b.italic,
+                underline: b.underline,
+                strikethrough: b.strikethrough,
                 family: b.family,
                 color: b.color,
+                background_color: b.background_color,
+                align: b.align.into(),
+                line_spacing: b.line_spacing as f64,
+                char_spacing: b.char_spacing as f64,
+                is_dawal_box: b.is_dawal_box,
                 angle: b.angle as f64,
             })
             .collect())
@@ -859,6 +895,36 @@ impl DawalDocument {
             cell_padding: spec.cell_padding as f32,
         };
         Ok(self.inner.add_table(&core_spec)?)
+    }
+
+    /// Liste les annotations graphiques et tableaux ajoutés dans l'éditeur sur la page `page`.
+    pub fn page_annotations(&self, page: u32) -> anyhow::Result<Vec<PageAnnotationDto>> {
+        Ok(self
+            .inner
+            .page_annotations(page as usize)?
+            .into_iter()
+            .map(|a| PageAnnotationDto {
+                page: a.page as u32,
+                index: a.index as u32,
+                kind: a.kind,
+                rect: TextRectDto {
+                    x: a.rect.x as f64,
+                    y: a.rect.y as f64,
+                    width: a.rect.width as f64,
+                    height: a.rect.height as f64,
+                },
+            })
+            .collect())
+    }
+
+    /// Déplace une annotation graphique ou tableau ajouté sur la page `page`.
+    pub fn move_annotation(&mut self, page: u32, index: u32, dx_pt: f64, dy_pt: f64) -> anyhow::Result<()> {
+        Ok(self.inner.move_annotation(page as usize, index as usize, dx_pt as f32, dy_pt as f32)?)
+    }
+
+    /// Supprime une annotation graphique ou tableau ajouté sur la page `page`.
+    pub fn delete_annotation(&mut self, page: u32, index: u32) -> anyhow::Result<()> {
+        Ok(self.inner.delete_annotation(page as usize, index as usize)?)
     }
 
     /// Insère une image (ou signature image) depuis un fichier sur une page.

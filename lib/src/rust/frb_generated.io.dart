@@ -136,6 +136,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OutlineItemDto> dco_decode_list_outline_item_dto(dynamic raw);
 
   @protected
+  List<PageAnnotationDto> dco_decode_list_page_annotation_dto(dynamic raw);
+
+  @protected
   List<PageImageDto> dco_decode_list_page_image_dto(dynamic raw);
 
   @protected
@@ -206,6 +209,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OutlineItemDto dco_decode_outline_item_dto(dynamic raw);
+
+  @protected
+  PageAnnotationDto dco_decode_page_annotation_dto(dynamic raw);
 
   @protected
   PageImageDto dco_decode_page_image_dto(dynamic raw);
@@ -430,6 +436,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PageAnnotationDto> sse_decode_list_page_annotation_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PageImageDto> sse_decode_list_page_image_dto(
     SseDeserializer deserializer,
   );
@@ -520,6 +531,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OutlineItemDto sse_decode_outline_item_dto(SseDeserializer deserializer);
+
+  @protected
+  PageAnnotationDto sse_decode_page_annotation_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PageImageDto sse_decode_page_image_dto(SseDeserializer deserializer);
@@ -786,6 +802,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_page_annotation_dto(
+    List<PageAnnotationDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_page_image_dto(
     List<PageImageDto> self,
     SseSerializer serializer,
@@ -911,6 +933,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_outline_item_dto(
     OutlineItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_page_annotation_dto(
+    PageAnnotationDto self,
     SseSerializer serializer,
   );
 

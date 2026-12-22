@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../src/rust/api/document.dart';
@@ -255,11 +255,16 @@ class StudioState {
 
   // Surlignage, soulignement, formes et coloriage
   int highlightColor = 0xFFE63B;
+  double highlightOpacity = 0.40;
   int strokeColor = 0xE5483B;
   int fillColor = 0xFEE2E2;
   bool useFill = false;
   double strokeWidth = 2.5;
   double opacity = 1.0;
+
+  static const fontSizeChoices = <double>[6, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72];
+  static const lineSpacingChoices = <double>[1.0, 1.15, 1.32, 1.5, 1.8, 2.0, 2.5];
+  static const charSpacingChoices = <double>[-0.5, 0.0, 0.5, 1.0, 2.0, 4.0];
 
   // Tableau, signature et image prêts à poser
   TableDraft? pendingTable;
@@ -310,5 +315,118 @@ class StudioState {
   Future<void> _persistSignatures() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_sigsKey, jsonEncode([for (final s in savedSignatures) s.toJson()]));
+  }
+}
+
+/// Vrai si le texte ne contient que des préfixes de liste vides (`•`, `1.`) sans contenu réel.
+bool isListPrefixOnly(String raw) {
+  final lines = raw.replaceAll('\r\n', '\n').split('\n');
+  for (final l in lines) {
+    final stripped = l.replaceFirst(RegExp(r'^\s*(?:•|\d+\.)\s*'), '').trim();
+    if (stripped.isNotEmpty) return false;
+  }
+  return true;
+}
+
+/// Retire les préfixes de liste à puces (`• `) ou numérotées (`1. `) de chaque ligne.
+String stripListPrefixes(String raw) {
+  return raw
+      .replaceAll('\r\n', '\n')
+      .split('\n')
+      .map((l) => l.replaceFirst(RegExp(r'^\s*(?:•\s*|\d+\.\s*)'), ''))
+      .join('\n');
+}
+
+/// Applique le mode liste (puces ou numérotée) ou le retire proprement si désactivé.
+String applyListFormatting(String raw, {required bool bullet, required bool numbered, bool stripIfOff = false}) {
+  final lines = raw.replaceAll('\r\n', '\n').split('\n');
+  if (bullet) {
+    return [
+      for (final l in lines)
+        if (l.trim().isEmpty)
+          l
+        else
+          '• ${l.replaceFirst(RegExp(r'^\s*(?:•\s*|\d+\.\s*)'), '')}',
+    ].join('\n');
+  }
+  if (numbered) {
+    var n = 1;
+    return [
+      for (final l in lines)
+        if (l.trim().isEmpty)
+          l
+        else
+          '${n++}. ${l.replaceFirst(RegExp(r'^\s*(?:•\s*|\d+\.\s*)'), '')}',
+    ].join('\n');
+  }
+  return stripIfOff ? stripListPrefixes(raw) : raw;
+}
+
+/// Détecte si un bloc existant est formaté en liste à puces ou numérotée.
+(bool bullet, bool numbered) detectListMode(String raw) {
+  final nonEmpty = raw.replaceAll('\r\n', '\n').split('\n').where((l) => l.trim().isNotEmpty).toList();
+  if (nonEmpty.isEmpty) return (false, false);
+  final allBullets = nonEmpty.every((l) => l.trimLeft().startsWith('•'));
+  if (allBullets) return (true, false);
+  final allNumbers = nonEmpty.every((l) => RegExp(r'^\s*\d+\.\s').hasMatch(l));
+  if (allNumbers) return (false, true);
+  return (false, false);
+}
+
+/// Continue automatiquement une liste à puces (`• `) ou numérotée (`N. `) à l'appui sur Entrée.
+class ListAutoContinueFormatter extends TextInputFormatter {
+  const ListAutoContinueFormatter({required this.bullet, required this.numbered});
+
+  final bool bullet;
+  final bool numbered;
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    if (newValue.text.length != oldValue.text.length + 1) return newValue;
+    final pos = newValue.selection.baseOffset;
+    if (pos <= 0 || pos > newValue.text.length || newValue.text[pos - 1] != '\n') return newValue;
+
+    final before = newValue.text.substring(0, pos - 1);
+    final lineStart = before.lastIndexOf('\n') + 1;
+    final prevLine = before.substring(lineStart);
+    final after = newValue.text.substring(pos);
+
+    String? prefix;
+    final numMatch = RegExp(r'^(\s*)(\d+)\.\s+(.*)$').firstMatch(prevLine);
+    final bulletMatch = RegExp(r'^(\s*)•\s+(.*)$').firstMatch(prevLine);
+
+    if (numMatch != null) {
+      if (numMatch.group(3)!.trim().isEmpty) {
+        // Entrée sur un élément numéroté vide : termine la liste proprement.
+        final trimmedBefore = newValue.text.substring(0, lineStart);
+        return TextEditingValue(
+          text: '$trimmedBefore$after',
+          selection: TextSelection.collapsed(offset: trimmedBefore.length),
+        );
+      }
+      final nextNum = (int.tryParse(numMatch.group(2)!) ?? 0) + 1;
+      prefix = '${numMatch.group(1)}$nextNum. ';
+    } else if (bulletMatch != null) {
+      if (bulletMatch.group(2)!.trim().isEmpty) {
+        final trimmedBefore = newValue.text.substring(0, lineStart);
+        return TextEditingValue(
+          text: '$trimmedBefore$after',
+          selection: TextSelection.collapsed(offset: trimmedBefore.length),
+        );
+      }
+      prefix = '${bulletMatch.group(1)}• ';
+    } else if (bullet && prevLine.trim().isNotEmpty) {
+      prefix = '• ';
+    } else if (numbered && prevLine.trim().isNotEmpty) {
+      final count = before.split('\n').where((l) => l.trim().isNotEmpty).length;
+      prefix = '${count + 1}. ';
+    }
+
+    if (prefix == null) return newValue;
+    final updated = '${newValue.text.substring(0, pos)}$prefix$after';
+    return TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: pos + prefix.length),
+    );
   }
 }

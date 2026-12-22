@@ -69,9 +69,10 @@ class _ViewerPageState extends State<ViewerPage> {
   int _currentPage = 0;
   bool _showThumbnails = true;
 
-  // Liens et signets
+  // Liens, images, annotations et signets
   Map<int, List<PageLinkDto>> _linksByPage = const {};
   Map<int, List<PageImageDto>> _imagesByPage = const {};
+  Map<int, List<PageAnnotationDto>> _annotationsByPage = const {};
   List<OutlineItemDto> _outline = const [];
   bool _showOutline = false;
 
@@ -97,12 +98,16 @@ class _ViewerPageState extends State<ViewerPage> {
   // Outil « Modifier » & atelier Acrobat Pro (texte riche, surlignage, formes, tableaux, signature)
   bool _editMode = false;
   int _editRevision = 0;
+  int _liveStyleRevision = 0;
   final StudioState _studio = StudioState();
   List<String> _fonts = const ['Arial', 'Calibri', 'Times New Roman', 'Cambria', 'Courier New'];
   bool _studioBusy = false;
   TextBlockDto? _selectedTextBlock;
-  String _selectedTextDraft = '';
   int? _imageSelectedOnPage;
+  (int, int)? _selectedAnnotation;
+
+  /// Vrai lorsqu'une opération de mutation/enregistrement est déjà en cours.
+  bool get _anyBusy => _studioBusy || _historyBusy || _replacing || _ocrRunning || _saving;
 
   // Modifications / enregistrement
   SignatureInfoDto _signature = const SignatureInfoDto(signed: false, signatures: 0);
@@ -233,6 +238,10 @@ class _ViewerPageState extends State<ViewerPage> {
       if (path != null) _refreshScannedPages(loaded);
       _backStack.clear();
       _loadLinks(loaded, withOutline: true);
+      if (_editMode) {
+        _loadImages(loaded);
+        _loadAnnotations(loaded);
+      }
       if (path != null) _runPendingTool(path);
     } catch (e) {
       if (mounted) setState(() => _openError = e);
@@ -639,23 +648,31 @@ class _ViewerPageState extends State<ViewerPage> {
       _modified = doc.isModified;
       _editRevision++;
       _selectedTextBlock = null;
-      _selectedTextDraft = '';
       _imageSelectedOnPage = null;
+      _selectedAnnotation = null;
     });
     AppScope.read(context).setTabModified(widget.tabId, doc.isModified);
+    // Restaure le focus du lecteur pour que Ctrl+Z / Ctrl+Y fonctionnent immédiatement
+    // après toute édition, ajout, déplacement ou suppression.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_isEditingTextField()) _focus.requestFocus();
+    });
     // Correctif H6 : ne relance la recherche que si la barre de recherche est ouverte.
     if (_searchOpen && _search.query.isNotEmpty) {
       _search.run(keepIndex: keepIndex);
     }
     _loadLinks(doc, withOutline: newSizes.length != oldCount);
-    if (_editMode) _loadImages(doc);
+    if (_editMode) {
+      _loadImages(doc);
+      _loadAnnotations(doc);
+    }
   }
 
   // ---------- Outils riches (Atelier Acrobat Pro) ----------
 
   Future<void> _runStudioOp(Future<void> Function(DawalDocument doc) op, {String? successMessage}) async {
     final doc = _doc;
-    if (doc == null || _studioBusy) return;
+    if (doc == null || _anyBusy) return;
     if (!await _ensureEditAllowed()) return;
     setState(() => _studioBusy = true);
     try {
@@ -683,94 +700,70 @@ class _ViewerPageState extends State<ViewerPage> {
   void _onTextBlockSelected(TextBlockDto? block, String currentText) {
     final changedBlock = _selectedTextBlock?.page != block?.page || _selectedTextBlock?.index != block?.index;
     _selectedTextBlock = block;
-    _selectedTextDraft = currentText;
     if (block != null && changedBlock) {
-      // Synchronise le panneau gauche « Mettre en forme le texte » avec le bloc sélectionné.
+      // Synchronise INTÉGRALEMENT le panneau gauche avec le bloc sélectionné sans perdre la
+      // précision exacte de la taille, de l'interligne ou de l'espacement.
       var fam = block.fontName;
       final dash = fam.indexOf('-');
       if (dash > 0) fam = fam.substring(0, dash);
       fam = fam.replaceAll(RegExp(r'(MT|PS|PSMT)$'), '');
-      if (fam.isNotEmpty) {
-        final match = _fonts.where((f) => f.toLowerCase() == fam.toLowerCase()).firstOrNull;
-        if (match != null) _studio.fontFamily = match;
+      final match = fam.isNotEmpty
+          ? _fonts.where((f) => f.toLowerCase() == fam.toLowerCase()).firstOrNull
+          : null;
+      if (match != null) {
+        _studio.fontFamily = match;
+      } else {
+        final fallback = switch (block.family) {
+          1 => 'Times New Roman',
+          2 => 'Courier New',
+          _ => 'Arial',
+        };
+        _studio.fontFamily = _fonts.contains(fallback) ? fallback : (_fonts.isNotEmpty ? _fonts.first : fallback);
       }
-      final sizes = const [8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0, 48.0, 64.0];
-      _studio.fontSize = sizes.reduce((a, b) => (a - block.fontSize).abs() < (b - block.fontSize).abs() ? a : b);
+      _studio.fontSize = block.fontSize.clamp(4.0, 200.0);
       _studio.bold = block.bold;
       _studio.italic = block.italic;
+      _studio.underline = block.underline;
+      _studio.strikethrough = block.strikethrough;
       _studio.textColor = block.color;
+      _studio.textBgColor = block.backgroundColor;
+      _studio.textAlign = block.align;
+      _studio.lineSpacing = block.lineSpacing.clamp(0.85, 3.5);
+      _studio.charSpacing = block.charSpacing.clamp(-2.0, 20.0);
+      final (bullet, numbered) = detectListMode(block.text);
+      _studio.bulletList = bullet;
+      _studio.numberedList = numbered;
+    } else if (block == null && changedBlock) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_isEditingTextField()) _focus.requestFocus();
+      });
     }
     if (mounted && changedBlock) setState(() {});
   }
 
-  String _applyListPrefixes(String raw) {
-    final lines = raw.replaceAll('\r\n', '\n').split('\n');
-    if (_studio.bulletList) {
-      return [
-        for (final l in lines)
-          if (l.trim().isEmpty) l else if (l.trimLeft().startsWith('•')) l else '• ${l.replaceFirst(RegExp(r'^\s*\d+\.\s+'), '')}',
-      ].join('\n');
-    }
-    if (_studio.numberedList) {
-      var n = 1;
-      return [
-        for (final l in lines)
-          if (l.trim().isEmpty)
-            l
-          else
-            '${n++}. ${l.replaceFirst(RegExp(r'^\s*(?:•\s+|\d+\.\s+)'), '')}',
-      ].join('\n');
-    }
-    return raw;
-  }
-
-  Future<void> _onFormatControlChanged() async {
-    final block = _selectedTextBlock;
-    if (block != null && _studio.tool == StudioTool.selectEdit) {
-      // Applique immédiatement la mise en forme (y compris puces/numéros) au paragraphe sélectionné !
-      final baseText = _selectedTextDraft.trim().isEmpty ? block.text : _selectedTextDraft;
-      final text = _applyListPrefixes(baseText);
-      final pageW = _sizes.isNotEmpty ? _sizes[block.page.clamp(0, _sizes.length - 1)].width : 595.0;
-      final grow = (_studio.fontSize / math.max(6.0, block.fontSize)).clamp(1.0, 3.0);
-      final targetW = block.lineCount == 1
-          ? math.min(pageW - block.rect.x - 16.0, math.max(block.rect.width * grow + 24.0, 120.0))
-          : math.max(block.rect.width, 80.0);
-      await _runStudioOp(
-        (doc) => doc.restyleBlock(
-          page: block.page,
-          index: block.index,
-          expected: block.text,
-          spec: RichTextBoxDto(
-            page: block.page,
-            rect: TextRectDto(
-              x: block.rect.x,
-              y: block.rect.y,
-              width: math.max(60.0, targetW),
-              height: block.rect.height,
-            ),
-            text: text,
-            fontFamily: _studio.fontFamily,
-            fontSize: _studio.fontSize,
-            bold: _studio.bold,
-            italic: _studio.italic,
-            underline: _studio.underline,
-            strikethrough: _studio.strikethrough,
-            color: _studio.textColor,
-            backgroundColor: _studio.textBgColor,
-            align: _studio.textAlign,
-            lineSpacing: _studio.lineSpacing,
-            charSpacing: _studio.charSpacing,
-          ),
-        ),
-      );
+  void _onFormatControlChanged() {
+    if (_selectedTextBlock != null && _studio.tool == StudioTool.selectEdit) {
+      // Aperçu WYSIWYG en direct dans TextEditLayer sans fermer la saisie ni créer
+      // d'étapes d'annulation intermédiaires : tout est validé atomiquement au commit !
+      setState(() => _liveStyleRevision++);
       return;
     }
     setState(() {
       if (_studio.tool != StudioTool.addText) {
         _studio.tool = StudioTool.addText;
       }
+      _liveStyleRevision++;
     });
   }
+
+  Future<void> _restyleTextBlock(TextBlockDto block, RichTextBoxDto spec) => _runStudioOp(
+        (doc) => doc.restyleBlock(
+          page: block.page,
+          index: block.index,
+          expected: block.text,
+          spec: spec,
+        ),
+      );
 
   Future<void> _moveTextBlock(TextBlockDto block, double dxPt, double dyPt) => _runStudioOp(
         (doc) => doc.moveBlock(
@@ -1006,26 +999,50 @@ class _ViewerPageState extends State<ViewerPage> {
     }
   }
 
+  Future<void> _loadAnnotations(DawalDocument doc) async {
+    final byPage = <int, List<PageAnnotationDto>>{};
+    final count = doc.pageCount;
+    for (var p = 0; p < count; p++) {
+      try {
+        final list = await doc.pageAnnotations(page: p);
+        if (list.isNotEmpty) byPage[p] = list;
+      } catch (_) {}
+    }
+    if (mounted && identical(doc, _doc)) setState(() => _annotationsByPage = byPage);
+  }
+
+  Future<void> _moveAnnotation(PageAnnotationDto a, double dxPt, double dyPt) => _runStudioOp(
+        (doc) => doc.moveAnnotation(page: a.page, index: a.index, dxPt: dxPt, dyPt: dyPt),
+      );
+
+  Future<void> _deleteAnnotation(PageAnnotationDto a) => _runStudioOp(
+        (doc) => doc.deleteAnnotation(page: a.page, index: a.index),
+      );
+
   Future<void> _transformImage(PageImageDto im, TextRectDto? target) async {
     final doc = _doc;
-    if (doc == null || !await _ensureEditAllowed()) return;
+    if (doc == null || _anyBusy || !await _ensureEditAllowed()) return;
+    setState(() => _studioBusy = true);
     try {
       await doc.transformImage(page: im.page, placement: im.placement, name: im.name, target: target);
       if (mounted) _afterEdit(doc);
     } catch (e) {
       if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _studioBusy = false);
     }
   }
 
   Future<void> _replaceImageFile(PageImageDto im) async {
     final doc = _doc;
-    if (doc == null || !await _ensureEditAllowed()) return;
+    if (doc == null || _anyBusy || !await _ensureEditAllowed()) return;
     final file = await openFile(
       acceptedTypeGroups: const [
         XTypeGroup(label: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp']),
       ],
     );
-    if (file == null) return;
+    if (file == null || !mounted) return;
+    setState(() => _studioBusy = true);
     try {
       await doc.replaceImage(objectId: im.objectId, objectGen: im.objectGen, imagePath: file.path);
       if (mounted) {
@@ -1034,6 +1051,8 @@ class _ViewerPageState extends State<ViewerPage> {
       }
     } catch (e) {
       if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _studioBusy = false);
     }
   }
 
@@ -1100,7 +1119,7 @@ class _ViewerPageState extends State<ViewerPage> {
   Future<void> _replaceCurrent() async {
     final doc = _doc;
     final hit = _search.currentHit;
-    if (doc == null || hit == null || _replacing) return;
+    if (doc == null || hit == null || _anyBusy) return;
     if (!await _ensureEditAllowed()) return;
     final index = _search.current;
     setState(() => _replacing = true);
@@ -1138,8 +1157,9 @@ class _ViewerPageState extends State<ViewerPage> {
     double? dxPt,
   }) async {
     final doc = _doc;
-    if (doc == null) return false;
+    if (doc == null || _anyBusy) return false;
     if (!await _ensureEditAllowed()) return false;
+    setState(() => _studioBusy = true);
     try {
       final report = await doc.replaceBlock(
         page: line.page,
@@ -1163,6 +1183,8 @@ class _ViewerPageState extends State<ViewerPage> {
     } catch (e) {
       if (mounted) showError(context, e);
       return false;
+    } finally {
+      if (mounted) setState(() => _studioBusy = false);
     }
   }
 
@@ -1171,7 +1193,7 @@ class _ViewerPageState extends State<ViewerPage> {
   /// Annuler (Ctrl+Z) ou Rétablir (Ctrl+Y) la dernière modification du document.
   Future<void> _undoRedo({required bool redo}) async {
     final doc = _doc;
-    if (doc == null || _historyBusy) return;
+    if (doc == null || _anyBusy) return;
     if ((redo ? doc.redoLabel : doc.undoLabel) == null) return;
     setState(() => _historyBusy = true);
     try {
@@ -1187,13 +1209,16 @@ class _ViewerPageState extends State<ViewerPage> {
   void _toggleEditMode() {
     setState(() => _editMode = !_editMode);
     final doc = _doc;
-    if (_editMode && doc != null) _loadImages(doc);
+    if (_editMode && doc != null) {
+      _loadImages(doc);
+      _loadAnnotations(doc);
+    }
     _focus.requestFocus();
   }
 
   Future<void> _replaceAll() async {
     final doc = _doc;
-    if (doc == null || !_search.hasHits || _replacing) return;
+    if (doc == null || !_search.hasHits || _anyBusy) return;
     if (!await _ensureEditAllowed()) return;
     setState(() => _replacing = true);
     try {
@@ -1300,7 +1325,7 @@ class _ViewerPageState extends State<ViewerPage> {
 
   Future<void> _save({bool saveAs = false}) async {
     final doc = _doc;
-    if (doc == null || _saving) return;
+    if (doc == null || _anyBusy) return;
     final oldPath = _path;
     final mustPrompt = saveAs || oldPath == null;
     var target = oldPath ?? '';
@@ -1937,6 +1962,38 @@ class _ViewerPageState extends State<ViewerPage> {
                                         ),
                                         child: _PageTile(cache: _cache!, index: i, scale: renderScale),
                                       );
+                                final pageAnnots = _annotationsByPage[i] ?? const [];
+                                final selectedAnnotIdx =
+                                    _selectedAnnotation?.$1 == i ? _selectedAnnotation!.$2 : null;
+                                final annotLayer = Positioned.fill(
+                                  key: ValueKey('annot_$i'),
+                                  child: AnnotationEditLayer(
+                                    annotations: pageAnnots,
+                                    pxPerPt: pxPerPt,
+                                    selectedIndex: selectedAnnotIdx,
+                                    onSelectIndex: (idx) {
+                                      setState(() {
+                                        _selectedAnnotation = idx == null ? null : (i, idx);
+                                      });
+                                      if (idx == null) {
+                                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                                          if (mounted && !_isEditingTextField()) _focus.requestFocus();
+                                        });
+                                      }
+                                    },
+                                    onMove: _moveAnnotation,
+                                    onDelete: _deleteAnnotation,
+                                  ),
+                                );
+                                final annotHandles = Positioned.fill(
+                                  key: ValueKey('annot_handles_$i'),
+                                  child: AnnotationCornerHandlesLayer(
+                                    annotations: pageAnnots,
+                                    pxPerPt: pxPerPt,
+                                    selectedIndex: selectedAnnotIdx,
+                                    onSelect: (idx) => setState(() => _selectedAnnotation = (i, idx)),
+                                  ),
+                                );
                                 final imgLayer = Positioned.fill(
                                   key: ValueKey('img_$i'),
                                   child: ImageEditLayer(
@@ -1944,9 +2001,17 @@ class _ViewerPageState extends State<ViewerPage> {
                                     pxPerPt: pxPerPt,
                                     onTransform: _transformImage,
                                     onReplace: _replaceImageFile,
-                                    onSelectionActive: (active) => setState(() {
-                                      _imageSelectedOnPage = active ? i : (_imageSelectedOnPage == i ? null : _imageSelectedOnPage);
-                                    }),
+                                    onSelectionActive: (active) {
+                                      setState(() {
+                                        _imageSelectedOnPage =
+                                            active ? i : (_imageSelectedOnPage == i ? null : _imageSelectedOnPage);
+                                      });
+                                      if (!active) {
+                                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                                          if (mounted && !_isEditingTextField()) _focus.requestFocus();
+                                        });
+                                      }
+                                    },
                                   ),
                                 );
                                 final txtLayer = Positioned.fill(
@@ -1956,7 +2021,10 @@ class _ViewerPageState extends State<ViewerPage> {
                                     page: i,
                                     pxPerPt: pxPerPt,
                                     revision: _editRevision,
+                                    studio: _studio,
+                                    styleRevision: _liveStyleRevision,
                                     onCommit: _commitLine,
+                                    onRestyle: _restyleTextBlock,
                                     onMove: _moveTextBlock,
                                     onDelete: _deleteTextBlock,
                                     onSelectionChanged: _onTextBlockSelected,
@@ -1979,7 +2047,20 @@ class _ViewerPageState extends State<ViewerPage> {
                                               Positioned.fill(key: ValueKey('tile_$i'), child: tile),
                                               if (_studio.tool == StudioTool.selectEdit) ...[
                                                 // Clés explicites pour préserver l'état de sélection lors de l'élévation !
-                                                if (_imageSelectedOnPage == i) ...[txtLayer, imgLayer] else ...[imgLayer, txtLayer],
+                                                if (_imageSelectedOnPage == i) ...[
+                                                  annotLayer,
+                                                  txtLayer,
+                                                  imgLayer,
+                                                ] else if (selectedAnnotIdx != null) ...[
+                                                  imgLayer,
+                                                  txtLayer,
+                                                  annotLayer,
+                                                ] else ...[
+                                                  annotLayer,
+                                                  imgLayer,
+                                                  txtLayer,
+                                                  if (_selectedTextBlock == null && pageAnnots.isNotEmpty) annotHandles,
+                                                ],
                                               ],
                                               // Toujours monté pour que `didUpdateWidget` valide un texte en cours lors d'un changement d'outil.
                                               Positioned.fill(
@@ -1989,6 +2070,8 @@ class _ViewerPageState extends State<ViewerPage> {
                                                   pageWidthPt: _sizes[i].width,
                                                   pageHeightPt: _sizes[i].height,
                                                   pxPerPt: pxPerPt,
+                                                  revision: _editRevision,
+                                                  styleRevision: _liveStyleRevision,
                                                   activeTool: _studio.tool,
                                                   studio: _studio,
                                                   onAddTextBox: _addTextBox,
@@ -1999,6 +2082,11 @@ class _ViewerPageState extends State<ViewerPage> {
                                                   onNeedTable: _openTableBuilder,
                                                   onNeedSignature: _openSignatureStudio,
                                                   onNeedImage: _pickImageToPlace,
+                                                  onCancelFocus: () {
+                                                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                                                      if (mounted && !_isEditingTextField()) _focus.requestFocus();
+                                                    });
+                                                  },
                                                 ),
                                               ),
                                             ],

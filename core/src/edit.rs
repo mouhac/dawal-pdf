@@ -24,6 +24,10 @@ use hayro::hayro_syntax::Pdf;
 use hayro::kurbo::{Affine, Point, Rect, Vec2};
 use lopdf::{Document, IncrementalDocument, Object};
 
+use crate::annotate::{
+    DawalTextSpan, TextAlign, find_dawal_obj_spans, find_dawal_text_spans, page_rotation_deg,
+    remove_op_range_from_page, replace_dawal_text_box,
+};
 use crate::error::{DawalError, Result};
 use crate::replace::{Edit, NewText, ReplaceReport, Segment, Unit, apply_edits, apply_page_change, prepare_page};
 use crate::text::TextRect;
@@ -255,6 +259,44 @@ fn rule_between(rules: &[VRule], a: Point, b: Point, size: f64) -> bool {
     rules.iter().any(|r| r.x > x0 - 0.5 && r.x < x1 + 0.5 && r.y0 <= y && r.y1 >= y)
 }
 
+fn dawal_span_of_op(op_index: usize, spans: &[DawalTextSpan]) -> Option<usize> {
+    spans.iter().position(|s| op_index >= s.start_op && op_index <= s.end_op)
+}
+
+fn dawal_span_of_line(line: &RawLine, segs: &[Segment], spans: &[DawalTextSpan]) -> Option<usize> {
+    dawal_span_of_op(segs[line.first_seg].op_index, spans)
+}
+
+fn dawal_span_of_block(block: &[usize], lines: &[RawLine], segs: &[Segment], spans: &[DawalTextSpan]) -> Option<usize> {
+    let first = *block.first()?;
+    dawal_span_of_line(&lines[first], segs, spans)
+}
+
+fn effective_block_text(
+    lines: &[RawLine],
+    block: &[usize],
+    segs: &[Segment],
+    spans: &[DawalTextSpan],
+) -> String {
+    if let Some(si) = dawal_span_of_block(block, lines, segs, spans) {
+        return spans[si].spec.text.clone();
+    }
+    block_text(lines, block)
+}
+
+fn active_dawal_spans(doc: &Document, page_id: lopdf::ObjectId, ops: &[lopdf::content::Operation], page: usize) -> Vec<DawalTextSpan> {
+    let cur_rot = page_rotation_deg(doc, page_id);
+    find_dawal_text_spans(ops, page).into_iter().filter(|s| s.rot == cur_rot).collect()
+}
+
+fn dawal_obj_ranges(ops: &[lopdf::content::Operation], page: usize) -> Vec<(usize, usize)> {
+    find_dawal_obj_spans(ops, page).into_iter().map(|(s, e, _)| (s, e)).collect()
+}
+
+fn op_inside_ranges(op_index: usize, ranges: &[(usize, usize)]) -> bool {
+    ranges.iter().any(|&(s, e)| op_index >= s && op_index <= e)
+}
+
 /// Découpe les segments de texte de la page en lignes.
 pub(crate) fn group_lines(
     segs: &[Segment],
@@ -262,17 +304,31 @@ pub(crate) fn group_lines(
     mcids: &HashMap<usize, i64>,
     parents: &HashMap<i64, lopdf::ObjectId>,
 ) -> Vec<RawLine> {
+    group_lines_with_spans(segs, rules, mcids, parents, &[], &[])
+}
+
+fn group_lines_with_spans(
+    segs: &[Segment],
+    rules: &[VRule],
+    mcids: &HashMap<usize, i64>,
+    parents: &HashMap<i64, lopdf::ObjectId>,
+    dawal_spans: &[DawalTextSpan],
+    skip_ranges: &[(usize, usize)],
+) -> Vec<RawLine> {
     let mut lines: Vec<RawLine> = Vec::new();
     let mut prev: Option<(Point, Point, Vec2, f64)> = None;
     let mut prev_mcid: Option<i64> = None;
+    let mut prev_span: Option<usize> = None;
     for (si, s) in segs.iter().enumerate() {
-        // Ne jamais exposer le texte invisible (`3 Tr`, couche OCR consultable) comme
-        // texte modifiable : sa modification ne produirait aucun changement visible.
-        if s.invisible {
+        // Ne jamais exposer le texte invisible (`3 Tr`, couche OCR consultable) ni le texte
+        // interne d'un objet composite `/DawalObj` (ex. tableau Dawal atomique).
+        if s.invisible || op_inside_ranges(s.op_index, skip_ranges) {
             prev = None;
             prev_mcid = None;
+            prev_span = None;
             continue;
         }
+        let cur_span = dawal_span_of_op(s.op_index, dawal_spans);
         let up = Vec2::new(-s.dir.y, s.dir.x) * s.size_dev;
         for (ui, u) in s.units.iter().enumerate() {
             let Unit::Code { text, .. } = u else { continue };
@@ -301,7 +357,8 @@ pub(crate) fn group_lines(
                     _ => false,
                 };
                 let other_cell = other_block && along > size * 0.3;
-                let split = other_cell || (horizontal && rule_between(rules, pend, o, size));
+                let other_dawal = cur_span != prev_span;
+                let split = other_dawal || other_cell || (horizontal && rule_between(rules, pend, o, size));
                 let forward_ok = along >= -size * 0.5 || (step > 0.0 && step <= size * COLUMN_GAP);
                 if !split && across <= size * 0.6 && forward_ok && along <= size * COLUMN_GAP {
                     new_line = false;
@@ -318,6 +375,7 @@ pub(crate) fn group_lines(
                 if text.chars().all(char::is_whitespace) {
                     prev = None;
                     prev_mcid = None;
+                    prev_span = None;
                     continue;
                 }
                 lines.push(RawLine {
@@ -343,6 +401,7 @@ pub(crate) fn group_lines(
             }
             prev = Some((o, e, s.dir, s.size_dev));
             prev_mcid = mcids.get(&s.op_index).copied();
+            prev_span = cur_span;
         }
     }
     lines.retain(|l| !l.corners.is_empty() && l.chars.iter().any(|c| !c.is_whitespace()));
@@ -605,8 +664,16 @@ pub struct TextBlock {
     pub font_name: String,
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
     pub family: u8,
     pub color: u32,
+    pub background_color: Option<u32>,
+    pub align: TextAlign,
+    pub line_spacing: f32,
+    pub char_spacing: f32,
+    /// `true` si la zone a été créée ou restylée par Dawal (`/DawalText`), donc rééditable sans perte.
+    pub is_dawal_box: bool,
     pub angle: f32,
 }
 
@@ -689,6 +756,7 @@ fn same_rgb(a: u32, b: u32) -> bool {
 
 /// Regroupe les lignes (dans l'ordre du flux) en paragraphes. Dans un PDF balisé, deux
 /// lignes de deux éléments de structure différents ne sont jamais réunies.
+/// Les lignes appartenant à une même zone `/DawalText` forment toujours un bloc unique.
 fn group_blocks(
     lines: &[RawLine],
     segs: &[Segment],
@@ -696,6 +764,7 @@ fn group_blocks(
     colors: &HashMap<usize, u32>,
     parents: &HashMap<i64, lopdf::ObjectId>,
     rules: &Rules,
+    dawal_spans: &[DawalTextSpan],
 ) -> Vec<Vec<usize>> {
     let style_of = |l: &RawLine| -> (bool, bool, u32) {
         let seg = &segs[dominant_seg(l, segs)];
@@ -706,13 +775,26 @@ fn group_blocks(
         (bold, italic, color)
     };
     let styles: Vec<(bool, bool, u32)> = lines.iter().map(style_of).collect();
+    let line_spans: Vec<Option<usize>> = lines.iter().map(|l| dawal_span_of_line(l, segs, dawal_spans)).collect();
     let mut blocks: Vec<Vec<usize>> = Vec::new();
     for (i, cur) in lines.iter().enumerate() {
+        let cur_span = line_spans[i];
+        if let Some(si) = cur_span {
+            if let Some(k) = (0..blocks.len()).rev().find(|&k| line_spans[blocks[k][0]] == Some(si)) {
+                blocks[k].push(i);
+            } else {
+                blocks.push(vec![i]);
+            }
+            continue;
+        }
         let (cur_bold, cur_italic, cur_color) = styles[i];
         // Le bloc précédent d'abord, puis les autres (une ligne ajoutée par Dawal est écrite
         // à la fin du flux, loin de son paragraphe).
         let fits = |block: &Vec<usize>| {
             let prev_idx = *block.last().expect("bloc non vide");
+            if line_spans[prev_idx].is_some() {
+                return false;
+            }
             let prev = &lines[prev_idx];
             let (prev_bold, prev_italic, prev_color) = styles[prev_idx];
             let same_style = prev_bold == cur_bold && prev_italic == cur_italic && same_rgb(prev_color, cur_color);
@@ -720,7 +802,7 @@ fn group_blocks(
             let size = prev.size.max(cur.size);
             let same_size = (prev.size - cur.size).abs() <= size * 0.12;
             let down = (prev.origin - cur.origin).dot(prev.up());
-            let step_ok = down >= size * 0.9 && down <= size * 2.0;
+            let step_ok = down >= size * 0.9 && down <= size * 2.15;
             // Interligne régulier dans le paragraphe.
             let regular = block.len() < 2 || {
                 let a = &lines[block[block.len() - 2]];
@@ -838,6 +920,25 @@ fn display_rect(to_display: Affine, corners: impl IntoIterator<Item = Point>) ->
     TextRect { x: r.x0 as f32, y: r.y0 as f32, width: r.width() as f32, height: r.height() as f32 }
 }
 
+fn family_code_from_name(name: &str) -> u8 {
+    let low = name.to_ascii_lowercase();
+    if low.contains("courier") || low.contains("mono") || low.contains("consolas") || low.contains("cousine") {
+        2
+    } else if (low.contains("times")
+        || low.contains("serif")
+        || low.contains("georgia")
+        || low.contains("cambria")
+        || low.contains("garamond")
+        || low.contains("palatino")
+        || low.contains("tinos"))
+        && !low.contains("sans")
+    {
+        1
+    } else {
+        0
+    }
+}
+
 /// Paragraphes éditables de la page `page` (à partir de 0).
 pub fn text_blocks(data: &[u8], page: usize) -> Result<Vec<TextBlock>> {
     let doc = Document::load_mem(data)?;
@@ -852,18 +953,61 @@ pub fn text_blocks(data: &[u8], page: usize) -> Result<Vec<TextBlock>> {
     let colors = fill_colors(&prep.operations);
     let rules = page_rules(&prep.operations);
     let parents = mcid_parents(&doc, page_id);
-    let lines = group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents);
+    let dawal_spans = active_dawal_spans(&doc, page_id, &prep.operations, page);
+    let obj_ranges = dawal_obj_ranges(&prep.operations, page);
+    let lines = group_lines_with_spans(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents, &dawal_spans, &obj_ranges);
     let scale = (to_display * Point::new(0.0, 1.0) - to_display * Point::ORIGIN).hypot();
     let mut out = Vec::new();
-    for (index, block) in group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules).into_iter().enumerate() {
+    for (index, block) in
+        group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules, &dawal_spans).into_iter().enumerate()
+    {
         let first = &lines[block[0]];
+        let d = to_display * Point::new(first.dir.x, first.dir.y) - to_display * Point::ORIGIN;
+        let angle = d.y.atan2(d.x).to_degrees() as f32;
+        if let Some(si) = dawal_span_of_block(&block, &lines, &prep.segs, &dawal_spans) {
+            let spec = &dawal_spans[si].spec;
+            let ls = if spec.line_spacing.is_finite() && spec.line_spacing >= 0.85 {
+                spec.line_spacing
+            } else {
+                1.32
+            };
+            out.push(TextBlock {
+                page,
+                index,
+                text: spec.text.clone(),
+                rect: spec.rect,
+                line_count: block.len(),
+                leading: spec.font_size * ls,
+                font_size: spec.font_size,
+                font_name: spec.font_family.clone(),
+                bold: spec.bold,
+                italic: spec.italic,
+                underline: spec.underline,
+                strikethrough: spec.strikethrough,
+                family: family_code_from_name(&spec.font_family),
+                color: spec.color,
+                background_color: spec.background_color,
+                align: spec.align,
+                line_spacing: ls,
+                char_spacing: spec.char_spacing,
+                is_dawal_box: true,
+                angle,
+            });
+            continue;
+        }
         let seg = &prep.segs[dominant_seg(first, &prep.segs)];
         let info = &prep.fonts[&seg.font.name];
-        let d = to_display * Point::new(first.dir.x, first.dir.y) - to_display * Point::ORIGIN;
         let leading = if block.len() > 1 {
             (first.origin - lines[block[1]].origin).dot(first.up())
         } else {
             first.size * 1.2
+        };
+        let font_size_disp = (seg.size_dev * scale) as f32;
+        let leading_disp = (leading * scale) as f32;
+        let line_spacing = if font_size_disp > 0.5 {
+            (leading_disp / font_size_disp).clamp(0.9, 3.0)
+        } else {
+            1.32
         };
         out.push(TextBlock {
             page,
@@ -871,14 +1015,21 @@ pub fn text_blocks(data: &[u8], page: usize) -> Result<Vec<TextBlock>> {
             text: block_text(&lines, &block),
             rect: display_rect(to_display, block.iter().flat_map(|&i| lines[i].corners.iter().copied())),
             line_count: block.len(),
-            leading: (leading * scale) as f32,
-            font_size: (seg.size_dev * scale) as f32,
+            leading: leading_disp,
+            font_size: font_size_disp,
             font_name: names.get(&seg.font.name).cloned().unwrap_or_default(),
             bold: info.fallback.bold,
             italic: info.fallback.italic,
+            underline: false,
+            strikethrough: false,
             family: info.fallback.family,
             color: colors.get(&seg.op_index).copied().unwrap_or(0),
-            angle: d.y.atan2(d.x).to_degrees() as f32,
+            background_color: None,
+            align: TextAlign::Left,
+            line_spacing,
+            char_spacing: (seg.tc * scale) as f32,
+            is_dawal_box: false,
+            angle,
         });
     }
     Ok(out)
@@ -948,6 +1099,9 @@ pub fn replace_block_in_box(
     max_width_pt: Option<f32>,
     dx_pt: f32,
 ) -> Result<(Vec<u8>, ReplaceReport)> {
+    if !dx_pt.is_finite() || max_width_pt.is_some_and(|w| !w.is_finite() || w <= 0.0) {
+        return Err(DawalError::Edit("dimensions de bloc invalides".into()));
+    }
     let doc = Document::load_mem(data)?;
     if doc.is_encrypted() {
         return Err(DawalError::Encrypted);
@@ -963,15 +1117,38 @@ pub fn replace_block_in_box(
     let rules = page_rules(&prep.operations);
     let parents = mcid_parents(&doc, page_id);
     let colors = fill_colors(&prep.operations);
-    let lines = group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents);
-    let blocks = group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules);
+    let dawal_spans = active_dawal_spans(&doc, page_id, &prep.operations, page);
+    let obj_ranges = dawal_obj_ranges(&prep.operations, page);
+    let lines = group_lines_with_spans(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents, &dawal_spans, &obj_ranges);
+    let blocks = group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules, &dawal_spans);
     let block = blocks
         .get(index)
-        .filter(|b| block_text(&lines, b) == expected)
+        .filter(|b| {
+            effective_block_text(&lines, b, &prep.segs, &dawal_spans) == expected
+                || block_text(&lines, b) == expected
+        })
         .ok_or_else(|| DawalError::Edit("le paragraphe a changé depuis la sélection : réessayez".into()))?
         .clone();
     let new_text = new_text.replace("\r\n", "\n").replace(['\r', '\t'], " ");
     let shifted_left = dx_pt.abs() >= 0.5;
+    if let Some(si) = dawal_span_of_block(&block, &lines, &prep.segs, &dawal_spans) {
+        let span = &dawal_spans[si];
+        let width_changed = max_width_pt.is_some_and(|w| (w - span.spec.rect.width).abs() >= 0.5);
+        if new_text == span.spec.text && !width_changed && !shifted_left {
+            return Ok((data.to_vec(), ReplaceReport::default()));
+        }
+        let mut updated = span.spec.clone();
+        updated.text = new_text;
+        if shifted_left {
+            updated.rect.x += dx_pt;
+        }
+        if let Some(w) = max_width_pt {
+            updated.rect.width = w.max(updated.font_size * 3.0);
+        }
+        updated.rect.height = 0.0;
+        let out = replace_dawal_text_box(data, page, span.start_op, span.end_op, &updated)?;
+        return Ok((out, ReplaceReport { replaced: 1, pages: vec![page], ..ReplaceReport::default() }));
+    }
     if new_text == expected && max_width_pt.is_none() && !shifted_left {
         return Ok((data.to_vec(), ReplaceReport::default()));
     }
@@ -1003,7 +1180,7 @@ pub fn replace_block_in_box(
     let first_real_w = (first.end - first.origin).dot(first.dir);
     let first_raw_w = raw_width_of(&first.text());
     let width_scale = if first_raw_w > 1.0 && first_real_w > 1.0 {
-        (first_real_w / first_raw_w).clamp(0.95, 1.35)
+        (first_real_w / first_raw_w).clamp(0.95, 1.12)
     } else {
         1.0
     };
@@ -1060,6 +1237,7 @@ pub fn replace_block_in_box(
                 font: seg.font.clone(),
                 matrix: Affine::translate(p.to_vec2()) * linear,
                 th,
+                tc: seg.tc,
                 color,
                 text: text.clone(),
             });
@@ -1093,6 +1271,7 @@ pub fn replace_block_in_box(
                 font: last_seg.font.clone(),
                 matrix: Affine::translate(p.to_vec2()) * linear,
                 th,
+                tc: last_seg.tc,
                 color,
                 text: text.clone(),
             });
@@ -1134,13 +1313,23 @@ pub fn delete_block(data: &[u8], page: usize, index: usize, expected: &str) -> R
     let rules = page_rules(&prep.operations);
     let parents = mcid_parents(&doc, page_id);
     let colors = fill_colors(&prep.operations);
-    let lines = group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents);
-    let blocks = group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules);
+    let dawal_spans = active_dawal_spans(&doc, page_id, &prep.operations, page);
+    let obj_ranges = dawal_obj_ranges(&prep.operations, page);
+    let lines = group_lines_with_spans(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents, &dawal_spans, &obj_ranges);
+    let blocks = group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules, &dawal_spans);
     let block = blocks
         .get(index)
-        .filter(|b| block_text(&lines, b) == expected)
+        .filter(|b| {
+            effective_block_text(&lines, b, &prep.segs, &dawal_spans) == expected
+                || block_text(&lines, b) == expected
+        })
         .ok_or_else(|| DawalError::Edit("le paragraphe a changé depuis la sélection : réessayez".into()))?
         .clone();
+
+    if let Some(si) = dawal_span_of_block(&block, &lines, &prep.segs, &dawal_spans) {
+        let span = &dawal_spans[si];
+        return remove_op_range_from_page(data, page, span.start_op, span.end_op);
+    }
 
     let mut edits = Vec::new();
     for &li in &block {
@@ -1175,6 +1364,9 @@ pub fn move_block(
     dx_pt: f32,
     dy_pt: f32,
 ) -> Result<Vec<u8>> {
+    if !dx_pt.is_finite() || !dy_pt.is_finite() {
+        return Err(DawalError::Edit("déplacement invalide (coordonnées non finies)".into()));
+    }
     if dx_pt.abs() < 0.25 && dy_pt.abs() < 0.25 {
         return Ok(data.to_vec());
     }
@@ -1194,14 +1386,28 @@ pub fn move_block(
     let rules = page_rules(&prep.operations);
     let parents = mcid_parents(&doc, page_id);
     let colors = fill_colors(&prep.operations);
-    let lines = group_lines(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents);
-    let blocks = group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules);
+    let dawal_spans = active_dawal_spans(&doc, page_id, &prep.operations, page);
+    let obj_ranges = dawal_obj_ranges(&prep.operations, page);
+    let lines = group_lines_with_spans(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents, &dawal_spans, &obj_ranges);
+    let blocks = group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules, &dawal_spans);
     let block = blocks
         .get(index)
-        .filter(|b| block_text(&lines, b) == expected)
+        .filter(|b| {
+            effective_block_text(&lines, b, &prep.segs, &dawal_spans) == expected
+                || block_text(&lines, b) == expected
+        })
         .ok_or_else(|| DawalError::Edit("le paragraphe a changé depuis la sélection : réessayez".into()))?
         .clone();
 
+    if let Some(si) = dawal_span_of_block(&block, &lines, &prep.segs, &dawal_spans) {
+        let span = &dawal_spans[si];
+        let mut updated = span.spec.clone();
+        updated.rect.x += dx_pt;
+        updated.rect.y += dy_pt;
+        return replace_dawal_text_box(data, page, span.start_op, span.end_op, &updated);
+    }
+
+    let safe_th = |th: f64| if (0.70..=1.30).contains(&th) { th } else { 1.0 };
     let mut edits = Vec::new();
     let mut extra = Vec::new();
     for &li in &block {
@@ -1223,7 +1429,8 @@ pub fn move_block(
             extra.push(NewText {
                 font: seg.font.clone(),
                 matrix: Affine::translate(p.to_vec2()) * linear,
-                th: seg.th,
+                th: safe_th(seg.th),
+                tc: seg.tc,
                 color,
                 text,
             });
@@ -1252,11 +1459,37 @@ pub fn restyle_block(
     expected: &str,
     spec: &crate::annotate::RichTextBox,
 ) -> Result<Vec<u8>> {
+    let mut normalized = spec.clone();
+    normalized.page = page;
+    // Si le bloc est une zone `/DawalText`, on la remplace atomiquement à sa position dans
+    // le flux (conserve le Z-order et supprime fond/souligné/barré sans laisser de résidu).
+    let doc = Document::load_mem(data)?;
+    if doc.is_encrypted() {
+        return Err(DawalError::Encrypted);
+    }
+    let page_id = page_id_at(&doc, page)?;
+    if let Some(prep) = prepare_page(&doc, page_id)? {
+        let rules = page_rules(&prep.operations);
+        let parents = mcid_parents(&doc, page_id);
+        let colors = fill_colors(&prep.operations);
+        let dawal_spans = active_dawal_spans(&doc, page_id, &prep.operations, page);
+        let obj_ranges = dawal_obj_ranges(&prep.operations, page);
+        let lines = group_lines_with_spans(&prep.segs, &rules.v, &marked_ids(&prep.operations), &parents, &dawal_spans, &obj_ranges);
+        let blocks = group_blocks(&lines, &prep.segs, &prep.fonts, &colors, &parents, &rules, &dawal_spans);
+        if let Some(block) = blocks.get(index).filter(|b| {
+            effective_block_text(&lines, b, &prep.segs, &dawal_spans) == expected
+                || block_text(&lines, b) == expected
+        }) && let Some(si) = dawal_span_of_block(block, &lines, &prep.segs, &dawal_spans)
+        {
+            let span = &dawal_spans[si];
+            return replace_dawal_text_box(data, page, span.start_op, span.end_op, &normalized);
+        }
+    }
     let erased = delete_block(data, page, index, expected)?;
-    if spec.text.trim().is_empty() {
+    if normalized.text.trim().is_empty() {
         return Ok(erased);
     }
-    crate::annotate::add_text_box(&erased, spec)
+    crate::annotate::add_text_box(&erased, &normalized)
 }
 
 #[cfg(test)]

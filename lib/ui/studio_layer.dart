@@ -19,6 +19,8 @@ class StudioCanvasLayer extends StatefulWidget {
     required this.pageWidthPt,
     required this.pageHeightPt,
     required this.pxPerPt,
+    required this.revision,
+    required this.styleRevision,
     required this.activeTool,
     required this.studio,
     required this.onAddTextBox,
@@ -29,12 +31,15 @@ class StudioCanvasLayer extends StatefulWidget {
     required this.onNeedTable,
     required this.onNeedSignature,
     required this.onNeedImage,
+    this.onCancelFocus,
   });
 
   final int page;
   final double pageWidthPt;
   final double pageHeightPt;
   final double pxPerPt;
+  final int revision;
+  final int styleRevision;
   final StudioTool activeTool;
   final StudioState studio;
 
@@ -47,6 +52,7 @@ class StudioCanvasLayer extends StatefulWidget {
   final VoidCallback onNeedTable;
   final VoidCallback onNeedSignature;
   final VoidCallback onNeedImage;
+  final VoidCallback? onCancelFocus;
 
   @override
   State<StudioCanvasLayer> createState() => _StudioCanvasLayerState();
@@ -62,17 +68,48 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
   final _textCtrl = TextEditingController();
   final _textFocus = FocusNode();
   bool _submitting = false;
+  bool _prevBullet = false;
+  bool _prevNumbered = false;
 
   @override
   void didUpdateWidget(covariant StudioCanvasLayer old) {
     super.didUpdateWidget(old);
+    if (old.revision != widget.revision && _textBoxPt != null) {
+      // Annuler / Rétablir ou modification externe : ferme proprement le brouillon ouvert.
+      _textBoxPt = null;
+      _textCtrl.clear();
+      return;
+    }
     // Correctif C7 : compare la prop immuable `activeTool` et valide/ferme proprement.
     if (old.activeTool != widget.activeTool && widget.activeTool != StudioTool.addText && _textBoxPt != null) {
-      if (_textCtrl.text.trim().isNotEmpty) {
+      if (!isListPrefixOnly(_textCtrl.text)) {
         _commitTextBox();
       } else {
         _cancelTextBox();
       }
+      return;
+    }
+    if (old.styleRevision != widget.styleRevision && _textBoxPt != null) {
+      final s = widget.studio;
+      if (s.bulletList != _prevBullet || s.numberedList != _prevNumbered) {
+        final formatted = applyListFormatting(
+          _textCtrl.text,
+          bullet: s.bulletList,
+          numbered: s.numberedList,
+          stripIfOff: true,
+        );
+        _prevBullet = s.bulletList;
+        _prevNumbered = s.numberedList;
+        if (formatted != _textCtrl.text) {
+          _textCtrl.value = TextEditingValue(
+            text: formatted,
+            selection: TextSelection.collapsed(offset: formatted.length),
+          );
+        }
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _textBoxPt != null) _textFocus.requestFocus();
+      });
     }
   }
 
@@ -114,6 +151,8 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
         : math.min(280.0, math.max(80.0, widget.pageWidthPt - xPt - 12.0));
     setState(() {
       _textBoxPt = Rect.fromLTWH(xPt, yPt, wPt, widget.studio.fontSize * 1.6);
+      _prevBullet = widget.studio.bulletList;
+      _prevNumbered = widget.studio.numberedList;
       _textCtrl.text = widget.studio.bulletList
           ? '• '
           : widget.studio.numberedList
@@ -129,38 +168,21 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
       _textBoxPt = null;
       _textCtrl.clear();
     });
-  }
-
-  String _formatListText(String raw) {
-    final lines = raw.replaceAll('\r\n', '\n').split('\n');
-    if (widget.studio.bulletList) {
-      return [
-        for (final l in lines)
-          if (l.trim().isEmpty) l else if (l.trimLeft().startsWith('•')) l else '• $l',
-      ].join('\n');
-    }
-    if (widget.studio.numberedList) {
-      var n = 1;
-      return [
-        for (final l in lines)
-          if (l.trim().isEmpty)
-            l
-          else if (RegExp(r'^\s*\d+\.\s').hasMatch(l))
-            () {
-              n++;
-              return l;
-            }()
-          else
-            '${n++}. $l',
-      ].join('\n');
-    }
-    return raw;
+    widget.onCancelFocus?.call();
   }
 
   Future<void> _commitTextBox() async {
     final box = _textBoxPt;
     if (box == null || _submitting) return;
-    final formatted = _formatListText(_textCtrl.text);
+    if (isListPrefixOnly(_textCtrl.text)) {
+      _cancelTextBox();
+      return;
+    }
+    final formatted = applyListFormatting(
+      _textCtrl.text,
+      bullet: widget.studio.bulletList,
+      numbered: widget.studio.numberedList,
+    );
     if (formatted.trim().isEmpty) {
       _cancelTextBox();
       return;
@@ -170,7 +192,7 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
       await widget.onAddTextBox(
         RichTextBoxDto(
           page: widget.page,
-          rect: TextRectDto(x: box.left, y: box.top, width: box.width, height: box.height),
+          rect: TextRectDto(x: box.left, y: box.top, width: box.width, height: 0.0),
           text: formatted,
           fontFamily: widget.studio.fontFamily,
           fontSize: widget.studio.fontSize,
@@ -345,7 +367,7 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
             strokeColor: null,
             fillColor: widget.studio.highlightColor,
             strokeWidth: 1.0,
-            opacity: 0.4,
+            opacity: widget.studio.highlightOpacity.clamp(0.15, 0.85),
           ),
         );
       case StudioTool.underline:
@@ -507,73 +529,142 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
 
   /// Correctif H3 : le champ de texte est placé EXACTEMENT à `(left, top)` et la mini-barre
   /// flotte au-dessus à `top - 38` (ou en dessous si proche du haut) → zéro saut vertical à la validation.
+  /// Inclut poignées gauche/droite pour ajuster la largeur et poignée « Déplacer » avant validation.
   List<Widget> _buildTextEditorWidgets(BuildContext context, Rect boxPt) {
     final s = widget.studio;
+    const handleHit = 14.0;
+    const handleHalf = handleHit / 2;
+    const minWidthPt = 64.0;
+
     final left = boxPt.left * _f;
     final top = boxPt.top * _f;
-    final width = math.max(140.0, boxPt.width * _f);
+    final width = math.max(minWidthPt * _f, boxPt.width * _f);
     final align = switch (s.textAlign) {
       TextAlignDto.left => TextAlign.left,
       TextAlignDto.center => TextAlign.center,
       TextAlignDto.right => TextAlign.right,
+      TextAlignDto.justify => TextAlign.justify,
     };
     final deco = TextDecoration.combine([
       if (s.underline) TextDecoration.underline,
       if (s.strikethrough) TextDecoration.lineThrough,
     ]);
-    final toolbarTop = top >= 42 ? top - 38 : top + math.max(36.0, boxPt.height * _f) + 8;
+    final estLines = math.max(1, _textCtrl.text.split('\n').length);
+    final estHeightPx = math.max(36.0, estLines * s.fontSize * s.lineSpacing * _f + 12.0);
+    final toolbarTop = top >= 42 ? top - 38 : top + estHeightPx + 8;
 
-    return [
-      Positioned(
-        left: left - 4,
-        top: top - 2,
-        width: width + 8,
-        child: TapRegion(
-          groupId: dawalTextEditTapGroup,
-          child: CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.escape): _cancelTextBox,
-              const SingleActivator(LogicalKeyboardKey.enter, control: true): _commitTextBox,
+    Widget resizeHandle({required bool isLeft}) {
+      return Tooltip(
+        message: 'Glisser pour ajuster la largeur du cadre',
+        waitDuration: const Duration(milliseconds: 700),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.resizeLeftRight,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanUpdate: (d) {
+              final cur = _textBoxPt;
+              if (cur == null) return;
+              final dxPt = d.delta.dx / _f;
+              setState(() {
+                if (isLeft) {
+                  final rightEdge = cur.right;
+                  final newLeft = (cur.left + dxPt).clamp(4.0, rightEdge - minWidthPt).toDouble();
+                  _textBoxPt = Rect.fromLTWH(newLeft, cur.top, rightEdge - newLeft, cur.height);
+                } else {
+                  final maxW = math.max(minWidthPt, widget.pageWidthPt - cur.left - 4.0);
+                  final newW = (cur.width + dxPt).clamp(minWidthPt, maxW).toDouble();
+                  _textBoxPt = Rect.fromLTWH(cur.left, cur.top, newW, cur.height);
+                }
+              });
             },
-            child: Material(
-              color: s.textBgColor != null
-                  ? Color(0xFF000000 | s.textBgColor!)
-                  : Colors.white.withValues(alpha: 0.94),
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(3),
-                side: const BorderSide(color: Color(0xFF1473E6), width: 1.8),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: TextField(
-                  controller: _textCtrl,
-                  focusNode: _textFocus,
-                  enabled: !_submitting,
-                  maxLines: null,
-                  textAlign: align,
-                  style: TextStyle(
-                    fontFamily: s.fontFamily,
-                    fontSize: s.fontSize * _f,
-                    fontWeight: s.bold ? FontWeight.w700 : FontWeight.w400,
-                    fontStyle: s.italic ? FontStyle.italic : FontStyle.normal,
-                    decoration: deco,
-                    letterSpacing: s.charSpacing * _f,
-                    height: s.lineSpacing,
-                    color: Color(0xFF000000 | s.textColor),
-                  ),
-                  decoration: const InputDecoration.collapsed(
-                    hintText: 'Saisissez votre texte… (Ctrl+Entrée pour valider)',
-                    hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-                  ),
+            onPanEnd: (_) => _textFocus.requestFocus(),
+            child: Center(
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFF1473E6), width: 1.6),
                 ),
               ),
             ),
           ),
         ),
+      );
+    }
+
+    return [
+      Positioned(
+        left: left - 4 - handleHalf,
+        top: top - 2,
+        width: width + 8 + handleHit,
+        child: TapRegion(
+          groupId: dawalTextEditTapGroup,
+          onTapOutside: (_) {
+            if (ModalRoute.of(context)?.isCurrent != true) return;
+            if (_textBoxPt != null && !_submitting) {
+              _commitTextBox();
+            }
+          },
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: handleHalf),
+                child: CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.escape): _cancelTextBox,
+                    const SingleActivator(LogicalKeyboardKey.enter, control: true): _commitTextBox,
+                    const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true): _commitTextBox,
+                  },
+                  child: Material(
+                    color: s.textBgColor != null
+                        ? Color(0xFF000000 | s.textBgColor!)
+                        : Colors.white.withValues(alpha: 0.94),
+                    elevation: 2,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(3),
+                      side: const BorderSide(color: Color(0xFF1473E6), width: 1.8),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: TextField(
+                        controller: _textCtrl,
+                        focusNode: _textFocus,
+                        enabled: !_submitting,
+                        maxLines: null,
+                        textAlign: align,
+                        inputFormatters: [
+                          ListAutoContinueFormatter(bullet: s.bulletList, numbered: s.numberedList),
+                        ],
+                        style: TextStyle(
+                          fontFamily: s.fontFamily,
+                          fontSize: s.fontSize * _f,
+                          fontWeight: s.bold ? FontWeight.w700 : FontWeight.w400,
+                          fontStyle: s.italic ? FontStyle.italic : FontStyle.normal,
+                          decoration: deco,
+                          letterSpacing: s.charSpacing * _f,
+                          height: s.lineSpacing,
+                          color: Color(0xFF000000 | s.textColor),
+                        ),
+                        decoration: const InputDecoration.collapsed(
+                          hintText: 'Saisissez votre texte… (Ctrl+Entrée pour valider)',
+                          hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(left: 0, top: 0, bottom: 0, width: handleHit, child: resizeHandle(isLeft: true)),
+              Positioned(right: 0, top: 0, bottom: 0, width: handleHit, child: resizeHandle(isLeft: false)),
+            ],
+          ),
+        ),
       ),
       Positioned(
-        left: left - 4,
+        left: (left - 4).clamp(4.0, math.max(4.0, widget.pageWidthPt * _f - 240.0)).toDouble(),
         top: toolbarTop,
         child: TapRegion(
           groupId: dawalTextEditTapGroup,
@@ -582,15 +673,38 @@ class _StudioCanvasLayerState extends State<StudioCanvasLayer> {
             borderRadius: BorderRadius.circular(8),
             color: DawalPalette.of(context).surface,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  Tooltip(
+                    message: 'Glisser pour repositionner le cadre',
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.move,
+                      child: GestureDetector(
+                        onPanUpdate: (d) {
+                          final cur = _textBoxPt;
+                          if (cur == null) return;
+                          final nx = (cur.left + d.delta.dx / _f)
+                              .clamp(4.0, math.max(4.0, widget.pageWidthPt - cur.width - 4.0))
+                              .toDouble();
+                          final ny = (cur.top + d.delta.dy / _f)
+                              .clamp(4.0, math.max(4.0, widget.pageHeightPt - 20.0))
+                              .toDouble();
+                          setState(() => _textBoxPt = Rect.fromLTWH(nx, ny, cur.width, cur.height));
+                        },
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                          child: Icon(LucideIcons.move, size: 14, color: Color(0xFF1473E6)),
+                        ),
+                      ),
+                    ),
+                  ),
                   Text(
                     '${s.fontFamily} · ${s.fontSize.toInt()} pt',
                     style: TextStyle(fontSize: 11.5, color: DawalPalette.of(context).muted),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   IconButton(
                     tooltip: 'Valider (Ctrl+Entrée)',
                     visualDensity: VisualDensity.compact,
@@ -665,7 +779,7 @@ class _DraftOverlayPainter extends CustomPainter {
       case StudioTool.highlight:
         canvas.drawRect(
           rect,
-          Paint()..color = Color(0xFF000000 | studio.highlightColor).withValues(alpha: 0.42),
+          Paint()..color = Color(0xFF000000 | studio.highlightColor).withValues(alpha: studio.highlightOpacity.clamp(0.15, 0.85)),
         );
       case StudioTool.underline:
         canvas.drawLine(

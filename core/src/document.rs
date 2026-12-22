@@ -296,6 +296,9 @@ impl PdfDocument {
     /// Déplace un paragraphe de texte (en conservant sa police et sa couleur d'origine).
     pub fn move_block(&mut self, page: usize, index: usize, expected: &str, dx_pt: f32, dy_pt: f32) -> Result<()> {
         self.check_modify()?;
+        if dx_pt.is_finite() && dy_pt.is_finite() && dx_pt.abs() < 0.25 && dy_pt.abs() < 0.25 {
+            return Ok(());
+        }
         let bytes = crate::edit::move_block(&self.data, page, index, expected, dx_pt, dy_pt)?;
         self.commit(bytes, "Déplacer le texte")
     }
@@ -443,6 +446,28 @@ impl PdfDocument {
         self.check_modify()?;
         let bytes = crate::annotate::add_table(&self.data, spec)?;
         self.commit(bytes, "Insérer un tableau")
+    }
+
+    /// Liste les annotations graphiques et tableaux ajoutés dans l'éditeur sur la page `page`.
+    pub fn page_annotations(&self, page: usize) -> Result<Vec<crate::annotate::PageAnnotation>> {
+        crate::annotate::page_annotations(&self.data, page)
+    }
+
+    /// Déplace l'annotation graphique ou tableau d'indice `index` de `(dx_pt, dy_pt)`.
+    pub fn move_annotation(&mut self, page: usize, index: usize, dx_pt: f32, dy_pt: f32) -> Result<()> {
+        self.check_modify()?;
+        if dx_pt.is_finite() && dy_pt.is_finite() && dx_pt.abs() < 0.25 && dy_pt.abs() < 0.25 {
+            return Ok(());
+        }
+        let bytes = crate::annotate::move_annotation(&self.data, page, index, dx_pt, dy_pt)?;
+        self.commit(bytes, "Déplacer l'annotation")
+    }
+
+    /// Supprime l'annotation graphique ou tableau d'indice `index` sur la page `page`.
+    pub fn delete_annotation(&mut self, page: usize, index: usize) -> Result<()> {
+        self.check_modify()?;
+        let bytes = crate::annotate::delete_annotation(&self.data, page, index)?;
+        self.commit(bytes, "Supprimer l'annotation")
     }
 
     /// Insère une image ou signature image sur une page.

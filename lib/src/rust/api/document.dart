@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'tools.dart';
 
 // These functions are ignored because they are not marked as `pub`: `split_target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// `true` si le fichier demande un mot de passe pour s'ouvrir.
 Future<bool> pdfNeedsPassword({required String path}) =>
@@ -81,6 +81,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
   /// Les droits permettent-ils de modifier le document ?
   bool get canModify;
 
+  /// Supprime une annotation graphique ou tableau ajouté sur la page `page`.
+  Future<void> deleteAnnotation({required int page, required int index});
+
   /// Supprime un paragraphe de texte existant ou ajouté.
   Future<void> deleteBlock({
     required int page,
@@ -116,6 +119,14 @@ abstract class DawalDocument implements RustOpaqueInterface {
 
   /// Liens cliquables de toutes les pages (annotations du PDF + adresses écrites en clair).
   Future<List<PageLinkDto>> links();
+
+  /// Déplace une annotation graphique ou tableau ajouté sur la page `page`.
+  Future<void> moveAnnotation({
+    required int page,
+    required int index,
+    required double dxPt,
+    required double dyPt,
+  });
 
   /// Déplace un paragraphe de texte en conservant sa police et sa couleur d'origine.
   Future<void> moveBlock({
@@ -161,6 +172,9 @@ abstract class DawalDocument implements RustOpaqueInterface {
 
   /// Sommaire (signets) aplati ; vide si le PDF n'en a pas.
   Future<List<OutlineItemDto>> outline();
+
+  /// Liste les annotations graphiques et tableaux ajoutés dans l'éditeur sur la page `page`.
+  Future<List<PageAnnotationDto>> pageAnnotations({required int page});
 
   int get pageCount;
 
@@ -423,6 +437,35 @@ class OutlineItemDto {
           uri == other.uri &&
           destPage == other.destPage &&
           destTop == other.destTop;
+}
+
+/// Annotation graphique ou tableau ajouté dans l'éditeur (sélectionnable, déplaçable, supprimable).
+class PageAnnotationDto {
+  final int page;
+  final int index;
+  final String kind;
+  final TextRectDto rect;
+
+  const PageAnnotationDto({
+    required this.page,
+    required this.index,
+    required this.kind,
+    required this.rect,
+  });
+
+  @override
+  int get hashCode =>
+      page.hashCode ^ index.hashCode ^ kind.hashCode ^ rect.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageAnnotationDto &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          index == other.index &&
+          kind == other.kind &&
+          rect == other.rect;
 }
 
 /// Image placée sur une page.
@@ -1118,7 +1161,7 @@ class TableSpecDto {
 }
 
 /// Alignement horizontal d'une zone de texte riche.
-enum TextAlignDto { left, center, right }
+enum TextAlignDto { left, center, right, justify }
 
 /// Paragraphe éditable (outil « Modifier le texte ») : une ou plusieurs lignes.
 class TextBlockDto {
@@ -1140,8 +1183,15 @@ class TextBlockDto {
   final String fontName;
   final bool bold;
   final bool italic;
+  final bool underline;
+  final bool strikethrough;
   final int family;
   final int color;
+  final int? backgroundColor;
+  final TextAlignDto align;
+  final double lineSpacing;
+  final double charSpacing;
+  final bool isDawalBox;
   final double angle;
 
   const TextBlockDto({
@@ -1155,8 +1205,15 @@ class TextBlockDto {
     required this.fontName,
     required this.bold,
     required this.italic,
+    required this.underline,
+    required this.strikethrough,
     required this.family,
     required this.color,
+    this.backgroundColor,
+    required this.align,
+    required this.lineSpacing,
+    required this.charSpacing,
+    required this.isDawalBox,
     required this.angle,
   });
 
@@ -1172,8 +1229,15 @@ class TextBlockDto {
       fontName.hashCode ^
       bold.hashCode ^
       italic.hashCode ^
+      underline.hashCode ^
+      strikethrough.hashCode ^
       family.hashCode ^
       color.hashCode ^
+      backgroundColor.hashCode ^
+      align.hashCode ^
+      lineSpacing.hashCode ^
+      charSpacing.hashCode ^
+      isDawalBox.hashCode ^
       angle.hashCode;
 
   @override
@@ -1191,8 +1255,15 @@ class TextBlockDto {
           fontName == other.fontName &&
           bold == other.bold &&
           italic == other.italic &&
+          underline == other.underline &&
+          strikethrough == other.strikethrough &&
           family == other.family &&
           color == other.color &&
+          backgroundColor == other.backgroundColor &&
+          align == other.align &&
+          lineSpacing == other.lineSpacing &&
+          charSpacing == other.charSpacing &&
+          isDawalBox == other.isDawalBox &&
           angle == other.angle;
 }
 

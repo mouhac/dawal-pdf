@@ -109,6 +109,8 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
   late int _headerText;
   late int _zebraBg;
   late int _borderColor;
+  late double _borderWidth;
+  late int _textColor;
   late String _fontFamily;
   late double _fontSize;
   late bool _bold;
@@ -126,12 +128,15 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
     _headerText = init?.headerTextColor ?? _tablePresets.first.headerText;
     _zebraBg = init?.zebraBg ?? _tablePresets.first.zebraBg;
     _borderColor = init?.borderColor ?? _tablePresets.first.borderColor;
+    _borderWidth = init?.borderWidth ?? 0.75;
+    _textColor = init?.textColor ?? 0x111827;
     _fontFamily = init?.fontFamily ?? (widget.fonts.isNotEmpty ? widget.fonts.first : 'Arial');
     _fontSize = init?.fontSize ?? 11.0;
     _bold = init?.bold ?? false;
     _italic = init?.italic ?? false;
     _underline = init?.underline ?? false;
-    _widthPt = (init?.widthPt ?? (widget.maxPageWidthPt * 0.84)).clamp(160.0, widget.maxPageWidthPt);
+    final maxW = math.max(160.0, widget.maxPageWidthPt);
+    _widthPt = (init?.widthPt ?? (maxW * 0.84)).clamp(160.0, maxW);
 
     if (init != null && init.rows.isNotEmpty) {
       _grid = [
@@ -221,10 +226,10 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
         cellBg: 0xFFFFFF,
         zebraBg: _zebra ? _zebraBg : null,
         borderColor: _borderColor,
-        borderWidth: 0.75,
+        borderWidth: _borderWidth,
         fontFamily: _fontFamily,
         fontSize: _fontSize,
-        textColor: 0x111827,
+        textColor: _textColor,
         bold: _bold,
         italic: _italic,
         underline: _underline,
@@ -350,6 +355,60 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                         if (v != null) setState(() => _fontSize = v);
                       },
                     ),
+                    DropdownButton<double>(
+                      value: _borderWidth,
+                      isDense: true,
+                      underline: const SizedBox.shrink(),
+                      items: const [
+                        DropdownMenuItem(value: 0.5, child: Text('Bord 0,5 pt', style: TextStyle(fontSize: 12.5))),
+                        DropdownMenuItem(value: 0.75, child: Text('Bord 0,75 pt', style: TextStyle(fontSize: 12.5))),
+                        DropdownMenuItem(value: 1.5, child: Text('Bord 1,5 pt', style: TextStyle(fontSize: 12.5))),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _borderWidth = v);
+                      },
+                    ),
+                    PopupMenuButton<int>(
+                      tooltip: 'Couleur du texte des cellules',
+                      onSelected: (c) => setState(() => _textColor = c),
+                      itemBuilder: (_) => [
+                        for (final c in const [0x111827, 0x334155, 0x1E3A8A, 0x0F766E, 0x991B1B, 0x6B21A8])
+                          PopupMenuItem<int>(
+                            value: c,
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 16,
+                                  height: 16,
+                                  decoration: BoxDecoration(
+                                    color: Color(0xFF000000 | c),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: palette.border),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text('#${c.toRadixString(16).toUpperCase().padLeft(6, '0')}'),
+                              ],
+                            ),
+                          ),
+                      ],
+                      child: Container(
+                        width: 26,
+                        height: 26,
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: palette.surface,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: palette.border),
+                        ),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Color(0xFF000000 | _textColor),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                      ),
+                    ),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -395,7 +454,7 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(minWidth: 740),
                         child: Table(
-                          border: TableBorder.all(color: Color(0xFF000000 | _borderColor), width: 1),
+                          border: TableBorder.all(color: Color(0xFF000000 | _borderColor), width: _borderWidth.clamp(0.5, 2.0)),
                           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                           children: [
                             for (var r = 0; r < _rows; r++)
@@ -420,7 +479,7 @@ class _TableBuilderDialogState extends State<_TableBuilderDialog> {
                                           decoration: _underline ? TextDecoration.underline : TextDecoration.none,
                                           color: _headerRow && r == 0
                                               ? Color(0xFF000000 | _headerText)
-                                              : const Color(0xFF111827),
+                                              : Color(0xFF000000 | _textColor),
                                         ),
                                         decoration: InputDecoration.collapsed(
                                           hintText: r == 0 && _headerRow ? 'En-tête' : 'Cellule…',

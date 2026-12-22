@@ -39,8 +39,9 @@ mod system;
 mod text;
 
 pub use annotate::{
-    RichTextBox, ShapeKind, ShapeSpec, TableSpec, TextAlign, add_image_on_page, add_shape, add_table, add_text_box,
-    append_image_page, delete_page_at, insert_blank_page, rotate_page_at,
+    PageAnnotation, RichTextBox, ShapeKind, ShapeSpec, TableSpec, TextAlign, add_image_on_page, add_shape, add_table,
+    add_text_box, append_image_page, delete_annotation, delete_page_at, insert_blank_page, move_annotation,
+    page_annotations, rotate_page_at,
 };
 pub use compress::{CompressLevel, CompressOptions, CompressReport, compress_pdf, compress_pdf_bytes};
 pub use fonts::available_font_families;
